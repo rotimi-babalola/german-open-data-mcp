@@ -1,0 +1,10 @@
+dist/
+coverage/
+.wrangler/
+node_modules/
+package-lock.json
+src/types/worker-configuration.d.ts
+worker-configuration.d.ts
+AGENTS.md
+CAPABILITY-MAP.md
+SPEC-*.md

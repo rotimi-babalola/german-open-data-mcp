@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build & distribution artifacts
+dist/
+*.tsbuildinfo
+
+# Test coverage
+coverage/
+
+# Cloudflare Wrangler local state
+.wrangler/
+
+# Local secrets & environment variables (never commit API keys)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS & editor metadata
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
