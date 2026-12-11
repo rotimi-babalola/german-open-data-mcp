@@ -32,6 +32,19 @@ export default tseslint.config(
           ],
         },
       ],
+      "no-restricted-globals": [
+        "error",
+        {
+          name: "process",
+          message:
+            "Shared Web-Standard and Worker modules must not access 'process'. Confine process.argv and process.env to src/cli.ts.",
+        },
+        {
+          name: "Buffer",
+          message:
+            "Shared Web-Standard and Worker modules must not use Node 'Buffer'. Use Web-Standard Uint8Array or TextEncoder/TextDecoder.",
+        },
+      ],
     },
   },
   eslintConfigPrettier,

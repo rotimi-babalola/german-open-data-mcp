@@ -28,10 +28,10 @@ describe("built CLI & package script boundary", () => {
     expect(existsSync(distDtsPath)).toBe(true);
 
     const content = readFileSync(distCliPath, "utf8");
-    const [firstLine, secondLine] = content.split(/\r?\n/);
+    const [firstLine] = content.split(/\r?\n/);
 
     expect(firstLine).toBe("#!/usr/bin/env node");
-    expect(secondLine?.startsWith("#!")).toBe(false);
+    expect(content.match(/^#!.*$/gm)).toEqual(["#!/usr/bin/env node"]);
   });
 
   it("executes cleanly under Node 20+ with zero stdout or stderr pollution", () => {

@@ -21,7 +21,7 @@
     "dev:worker": "wrangler dev",
     "deploy:worker": "wrangler deploy",
     "build": "tsup",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
