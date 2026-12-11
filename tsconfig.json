@@ -4,7 +4,7 @@
     "lib": ["ES2022"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": ["node"],
+    "types": [],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
@@ -15,12 +15,6 @@
     "verbatimModuleSyntax": true,
     "noEmit": true
   },
-  "include": [
-    "src/**/*.ts",
-    "src/types/node-edge-cache.d.ts",
-    "tests/**/*.ts",
-    "tsup.config.ts",
-    "vitest.config.ts"
-  ],
-  "exclude": ["src/worker.ts", "src/types/worker-configuration.d.ts"]
+  "files": [],
+  "references": [{ "path": "./tsconfig.worker.json" }, { "path": "./tsconfig.node.json" }]
 }

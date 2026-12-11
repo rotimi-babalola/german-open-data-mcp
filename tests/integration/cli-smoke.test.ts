@@ -2,27 +2,15 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, "../..");
 const distCliPath = resolve(repoRoot, "dist/cli.js");
+const distCliExtensionlessPath = resolve(repoRoot, "dist/cli");
 const distDtsPath = resolve(repoRoot, "dist/cli.d.ts");
 
 describe("built CLI & package script boundary", () => {
-  beforeAll(() => {
-    const buildResult = spawnSync("npm", ["run", "build"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
-
-    if (buildResult.status !== 0) {
-      throw new Error(
-        `npm run build failed (exit ${String(buildResult.status)}):\n${buildResult.stdout}\n${buildResult.stderr}`,
-      );
-    }
-  }, 30_000);
-
   it("emits dist/cli.js with a single Node shebang and TypeScript declarations", () => {
     expect(existsSync(distCliPath)).toBe(true);
     expect(existsSync(distDtsPath)).toBe(true);
@@ -34,15 +22,21 @@ describe("built CLI & package script boundary", () => {
     expect(content.match(/^#!.*$/gm)).toEqual(["#!/usr/bin/env node"]);
   });
 
-  it("executes cleanly under Node 20+ with zero stdout or stderr pollution", () => {
-    const runResult = spawnSync(process.execPath, [distCliPath], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
+  it.each([
+    ["explicit .js path", distCliPath],
+    ["extensionless path", distCliExtensionlessPath],
+  ])(
+    "executes cleanly via %s under Node 20+ with zero stdout or stderr pollution",
+    (_label, targetPath) => {
+      const runResult = spawnSync(process.execPath, [targetPath], {
+        cwd: repoRoot,
+        encoding: "utf8",
+      });
 
-    expect(runResult.error).toBeUndefined();
-    expect(runResult.status).toBe(0);
-    expect(runResult.stdout).toBe("");
-    expect(runResult.stderr).toBe("");
-  });
+      expect(runResult.error).toBeUndefined();
+      expect(runResult.status).toBe(0);
+      expect(runResult.stdout).toBe("");
+      expect(runResult.stderr).toBe("");
+    },
+  );
 });
