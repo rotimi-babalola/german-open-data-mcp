@@ -1,6 +1,6 @@
 # Capability Map: `german-open-data-mcp`
 
-Publishable `npx`-ready TypeScript MCP server wrapping open German & EU government/public APIs with a zero-key core, opt-in keyed packs, TTL caching, rate-limit hygiene, and dual `stdio` / Streamable HTTP transports.
+Zero-install Cloudflare Workers remote MCP server and `npx`-ready TypeScript CLI wrapping open German & EU government/public APIs with a zero-key core, default-off opt-in keyed packs (unlocked via user HTTP headers on the cloud or local env vars), TTL/edge caching, rate-limit hygiene, and `stdio` + Streamable HTTP transports.
 
 ## Module Table
 
@@ -12,40 +12,48 @@ Publishable `npx`-ready TypeScript MCP server wrapping open German & EU governme
 | `pack-mobility-energy` | Autobahn & electricity grid tools (`verkehr.autobahn.de`, `smard.de`) | `mcp-core` | [SPEC-pack-mobility-energy.md](./SPEC-pack-mobility-energy.md) |
 | `pack-business-civic` | Finance, VAT, news & civic tools (`frankfurter.dev`, EU VIES, `tagesschau.de/api2u`, `abgeordnetenwatch.de`) | `mcp-core` | [SPEC-pack-business-civic.md](./SPEC-pack-business-civic.md) |
 | `pack-keyed-optional` | Env-gated tools (`tankerkoenig.de`, `dip.bundestag.de`, `lobbyregister.bundestag.de`) | `mcp-core` | [SPEC-pack-keyed-optional.md](./SPEC-pack-keyed-optional.md) |
-| `server-cli` | `npx`-ready TypeScript CLI binary, `@modelcontextprotocol/sdk` server (`stdio` + Streamable HTTP), `de://status` resource, client setup docs (Antigravity, Claude Desktop, Cursor) | `mcp-core`, all `pack-*` | [SPEC-server-cli.md](./SPEC-server-cli.md) |
+| `server-cli` | Shared runtime-agnostic `createMcpServer()` (`de://status` resource), `npx`-ready TypeScript CLI binary (`stdio` + local Streamable HTTP), client setup docs (hosted cloud URL first, plus local `npx` for Antigravity, Claude Desktop, Cursor) | `mcp-core`, all `pack-*` | [SPEC-server-cli.md](./SPEC-server-cli.md) |
+| `cloud-worker` | Hosted Cloudflare Workers remote MCP server (`WebStandardStreamableHTTPServerTransport`), per-request `X-*-Api-Key` header unlock, CORS, per-IP rate limiting, Edge Cache, and GitHub Actions CD | `mcp-core`, all `pack-*`, `server-cli` | [SPEC-cloudflare-worker.md](./SPEC-cloudflare-worker.md) |
 
-**Build order:** `mcp-core` → `pack-geo-calendar`, `pack-weather-safety`, `pack-mobility-energy`, `pack-business-civic`, `pack-keyed-optional` (parallel) → `server-cli`
+**Build order:** `mcp-core` → `pack-geo-calendar`, `pack-weather-safety`, `pack-mobility-energy`, `pack-business-civic`, `pack-keyed-optional` (parallel) → `server-cli` → `cloud-worker`
 
 ---
 
 ## Shared Project Architecture & Conventions
 
 ### Tech Stack
-- **Runtime:** Node.js 20+ (native `fetch`, ESM `"type": "module"`)
-- **Language:** TypeScript 5+ (`strict: true`)
-- **MCP SDK:** `@modelcontextprotocol/sdk` (McpServer, StdioServerTransport, StreamableHTTPServerTransport)
+- **Runtimes:** Cloudflare Workers (V8 Web Standards — primary zero-install cloud host) & Node.js 20+ (local CLI, native `fetch`, ESM `"type": "module"`)
+- **Language:** TypeScript 5+ (`strict: true`); `src/core/**`, `src/packs/**`, and `src/server.ts` MUST use strictly Web-Standard APIs (`fetch`, `URL`, `Headers`, `AbortSignal.timeout`, `crypto.subtle`) with zero `node:*` imports so they run identically in Workers and Node
+- **MCP SDK:** `@modelcontextprotocol/sdk` (`McpServer`, `WebStandardStreamableHTTPServerTransport`, `StdioServerTransport`, `StreamableHTTPServerTransport`)
 - **Schema Validation:** `zod` (used both for MCP tool input schemas and external API payload validation)
+- **Cloud Hosting & Deploy:** Cloudflare Workers (`wrangler` dev/deploy + Edge `caches.default`, automated via GitHub Actions)
 - **Build / Bundling:** `tsup` (builds clean ESM CLI binary with shebang `#!/usr/bin/env node` + type declarations)
-- **Testing:** `vitest` (unit + mocked upstream contract tests + MCP in-memory transport integration tests)
+- **Testing:** `vitest` (unit + mocked upstream contract tests + MCP `InMemoryTransport` & Worker integration tests)
 - **Linting / Formatting:** ESLint + Prettier
 
 ### Commands
 ```bash
-Dev (stdio): npm run dev               # tsx src/cli.ts
-Dev (http):  npm run dev:http          # tsx src/cli.ts --transport http --port 3333
-Build:       npm run build             # tsup
-Typecheck:   npm run typecheck         # tsc --noEmit
-Lint:        npm run lint              # eslint .
-Test:        npm test                  # vitest run
-Test Watch:  npm run test:watch        # vitest
-Coverage:    npm run test:coverage     # vitest run --coverage
-Inspect:     npm run inspect           # npx @modelcontextprotocol/inspector node dist/cli.js
+Dev (stdio):  npm run dev               # tsx src/cli.ts
+Dev (http):   npm run dev:http          # tsx src/cli.ts --transport http --port 3333
+Dev (worker): npm run dev:worker        # wrangler dev
+Deploy:       npm run deploy:worker     # wrangler deploy
+Build:        npm run build             # tsup
+Typecheck:    npm run typecheck         # tsc --noEmit
+Lint:         npm run lint              # eslint .
+Test:         npm test                  # vitest run
+Test Watch:   npm run test:watch        # vitest
+Coverage:     npm run test:coverage     # vitest run --coverage
+Inspect:      npm run inspect           # npx @modelcontextprotocol/inspector node dist/cli.js
 ```
 
 ### Project Structure
 ```text
+.github/workflows/
+├── ci.yml                     # Lint, typecheck, coverage >=85%, build, wrangler dry-run
+└── deploy-cloudflare.yml      # Automated Cloudflare Workers deployment + live smoke test
+wrangler.jsonc                 # Cloudflare Workers configuration (zero server-side API keys)
 src/
-├── core/                      # mcp-core: http client, cache, rate limiter, formatting, pack registry, config
+├── core/                      # mcp-core: Web-Standard http client, cache, rate limiter, formatting, registry, config
 │   ├── http.ts
 │   ├── cache.ts
 │   ├── rate-limiter.ts
@@ -58,12 +66,13 @@ src/
 │   ├── mobility-energy/       # verkehr.autobahn.de, smard.de
 │   ├── business-civic/        # frankfurter, eu vies, tagesschau, abgeordnetenwatch
 │   └── keyed-optional/        # tankerkoenig, bundestag dip, lobbyregister
-├── server.ts                  # McpServer assembly, pack registration, de://status resource
-└── cli.ts                     # CLI entry point (stdio + Streamable HTTP)
+├── server.ts                  # Runtime-agnostic createMcpServer(), pack registration, de://status resource
+├── worker.ts                  # Cloudflare Workers fetch entrypoint (/mcp, /healthz, CORS, IP rate limit)
+└── cli.ts                     # Node CLI entry point (stdio + local Streamable HTTP)
 tests/
 ├── fixtures/                  # Recorded upstream JSON fixtures per API
 ├── unit/                      # Core & per-pack unit/contract tests
-└── integration/               # End-to-end MCP client ↔ server tests via InMemoryTransport
+└── integration/               # End-to-end InMemoryTransport, Node HTTP, and Cloudflare Worker tests
 ```
 
 ### Code Style
@@ -106,15 +115,17 @@ export const lookupPostcodeTool: ToolDefinition = {
 ### Boundaries
 - **Always do:**
   - Validate every tool input and upstream payload with `zod`.
+  - Keep `src/core/**`, `src/packs/**`, and `src/server.ts` 100% Web-Standard (confine `node:*` imports and `process.argv` to `src/cli.ts`) so Cloudflare Workers and Node 20+ share the exact same runtime code.
   - Keep `stdout` completely clean in `stdio` mode (logs go exclusively to `stderr`).
-  - Enforce timeouts (default 8s), TTL caching, and fair-use per-host rate limits on every upstream request.
+  - Enforce timeouts (default 8s), TTL/edge caching (with SHA-256 key-fingerprinted isolation for keyed requests), and fair-use per-host & per-IP rate limits.
   - Run `npm run typecheck`, `npm run lint`, and `npm test` before completing any task.
 - **Ask first:**
   - Adding non-read-only tools or state-mutating endpoints.
   - Adding new external runtime dependencies beyond `@modelcontextprotocol/sdk` and `zod`.
-  - Publishing to npm or adding remote auth / database layers.
+  - Publishing to npm or adding remote OAuth / database layers.
 - **Never do:**
-  - Log or echo API keys (`TANKERKOENIG_API_KEY`, `BUNDESTAG_DIP_API_KEY`, `LOBBYREGISTER_API_KEY`) in tool outputs, errors, `de://status`, or stderr logs.
+  - Log, echo, or share across users via edge cache any API keys—whether from env vars (`TANKERKOENIG_API_KEY`, `BUNDESTAG_DIP_API_KEY`, `LOBBYREGISTER_API_KEY`) or user HTTP headers (`X-Tankerkoenig-Api-Key`, `X-Bundestag-Dip-Api-Key`, `X-Lobbyregister-Api-Key`).
+  - Store server-side API keys for `pack-keyed-optional` on the public Cloudflare Worker (keyed tools stay off by default unless the caller sends their own header).
   - Write to `stdout` in `stdio` mode.
   - Commit `.env` files or real credentials.
   - Delete or skip failing tests.

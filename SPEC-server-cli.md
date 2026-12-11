@@ -4,7 +4,7 @@
 **Map:** [CAPABILITY-MAP.md](./CAPABILITY-MAP.md)
 
 ## Objective
-Package all packs into an `npx`-ready TypeScript CLI and MCP server (`german-open-data-mcp`) supporting both local `stdio` and optional Streamable HTTP transports, a live `de://status` resource, and copy-paste client setup documentation for Antigravity, Claude Desktop, and Cursor.
+Assemble the shared, runtime-agnostic `createMcpServer()` (`src/server.ts`) reused by both the hosted Cloudflare Workers server ([SPEC-cloudflare-worker.md](./SPEC-cloudflare-worker.md)) and the `npx`-ready local CLI (`german-open-data-mcp`), expose the live `de://status` resource, and provide copy-paste client setup documentation (hosted remote URL first, plus local `npx` fallback) for Antigravity, Claude Desktop, and Cursor.
 
 ## CLI Interface & Packaging
 - **Binary:** `"bin": { "german-open-data-mcp": "dist/cli.js" }` in `package.json` (`files: ["dist", "README.md", "LICENSE"]`).
@@ -27,20 +27,23 @@ Package all packs into an `npx`-ready TypeScript CLI and MCP server (`german-ope
   - `--help` / `--version`: Print usage/version and exit 0.
 
 ## MCP Server Capabilities
-- **Tools:** Registers all active tools from enabled packs (16 zero-key tools by default + up to 3 keyed tools when env vars are set).
+- **Shared Server Factory (`src/server.ts`):** `createMcpServer(config)` MUST remain 100% Web-Standard / runtime-agnostic (zero `node:*` imports) so both `src/cli.ts` and Cloudflare Workers `src/worker.ts` share the exact same tool & resource registration logic.
+- **Tools:** Registers all active tools from enabled packs (16 zero-key tools by default + up to 3 keyed tools when env vars or per-request `X-*-Api-Key` headers are provided).
 - **Resources:**
-  - `de://status` (`application/json`): Reports server version, active packs, registered tool names, cache stats, and unconfigured optional keyed packs (env var name + official docs URL — never secret values).
-- **Transports:**
+  - `de://status` (`application/json`): Reports server version, active packs, registered tool names, cache stats, and unconfigured optional keyed packs (`headerName`, `envVar`, and official docs URL — never secret values).
+- **Transports (`src/cli.ts`):**
   - `stdio`: Connects `StdioServerTransport`; guarantees zero non-protocol writes to `stdout`; graceful shutdown on `SIGINT`/`SIGTERM`.
-  - `http`: Starts Node `http.Server` serving Streamable HTTP MCP endpoint at `/mcp` plus `GET /healthz` returning `{ status: "ok", tools: <count> }`.
+  - `http`: Starts Node `http.Server` serving Streamable HTTP MCP endpoint at `/mcp` (honoring per-request `X-*-Api-Key` headers and `?packs=` / `X-Mcp-Packs`) plus `GET /healthz` returning `{ status: "ok", tools: <count> }`.
 
 ## Documentation (`README.md`)
-Must include ready-to-paste config snippets for:
-1. **Antigravity** (`mcp_config.json`)
-2. **Claude Desktop** (`claude_desktop_config.json`)
-3. **Cursor** (`.cursor/mcp.json`)
-4. **Optional API key setup** (links to free registration for Tankerkönig, Bundestag DIP, Lobbyregister)
-5. **Pack filtering examples** (`--packs geo,weather`) for minimal token overhead.
+Must include ready-to-paste config snippets with **Zero-Install Hosted Cloud URL first** and local `npx` second:
+1. **Zero-Install Cloud Setup (Recommended — Cloudflare Workers `https://.../mcp`):**
+   - Ready-to-paste remote MCP config for **Antigravity** (`mcp_config.json`), **Claude Desktop** (`claude_desktop_config.json`), and **Cursor** (`.cursor/mcp.json`)
+   - Example `"headers"` snippet showing how users optionally pass `X-Tankerkoenig-Api-Key`, `X-Bundestag-Dip-Api-Key`, or `X-Lobbyregister-Api-Key` (off by default on the hosted server)
+   - Pack filtering via URL query (`https://.../mcp?packs=geo,weather`) for minimal token overhead
+2. **Local / Self-Hosted `npx` Setup (Optional Fallback):**
+   - Config snippets for Antigravity, Claude Desktop, and Cursor running `npx -y german-open-data-mcp` (`--packs geo,weather`, `--transport http`)
+3. **Optional API Key Registration:** Links to free registration for Tankerkönig, Bundestag DIP, and Lobbyregister.
 
 ## Testing & Success Criteria
 - Integration tests (`tests/integration/mcp-server.test.ts`) using `@modelcontextprotocol/sdk`'s `InMemoryTransport`:
