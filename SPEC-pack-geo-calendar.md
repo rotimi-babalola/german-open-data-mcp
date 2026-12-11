@@ -1,0 +1,39 @@
+# Spec: `pack-geo-calendar`
+
+**Module ID:** `pack-geo-calendar` (pack key: `geo`, depends on: `mcp-core`)
+**Map:** [CAPABILITY-MAP.md](./CAPABILITY-MAP.md)
+
+## Objective
+Provide zero-key German geographic lookup (postcodes, streets, localities, geocoding, Bundesland mapping) and calendar tools (state-specific public holidays & school vacations).
+
+## Upstream APIs (All Zero-Key)
+1. **OpenPLZ:** `https://openplzapi.org/de/Localities`, `/de/Streets`, `/de/FederalStates`
+2. **Photon (Komoot):** `https://photon.komoot.io/api/` & `/reverse` (bounded to Germany `bbox=5.86,47.27,15.04,55.06`)
+3. **Feiertage API:** `https://feiertage-api.de/api/?jahr={year}&nur_land={state}`
+4. **Mehr-Schulferien:** `https://www.mehr-schulferien.de/api/v2.1/federal-states/{slug}/periods`
+
+## Tools Exposed (4)
+
+### 1. `de_lookup_postcode`
+- **Input:** `{ postalCode?: string, locality?: string, street?: string, limit?: number (1–50, default 15) }` — requires at least one of `postalCode`, `locality`, or `street`.
+- **Behavior:** Queries OpenPLZ `/de/Streets` when `street` is provided, else `/de/Localities`. Returns normalized `{ postalCode, locality, municipality, district, federalState: { code, name }, street? }[]`.
+- **Cache TTL:** 24h.
+
+### 2. `de_geocode`
+- **Input:** Either `{ mode: "forward", query: string, lang?: "de" | "en", limit?: number (default 5) }` OR `{ mode: "reverse", lat: number, lon: number, lang?: "de" | "en" }`.
+- **Behavior:** Calls Photon bounded to Germany (optional `germanyOnly: boolean = true`). Returns normalized `{ label, name, street?, postcode?, city?, state?, country, lat, lon }[]`.
+- **Cache TTL:** 1h.
+
+### 3. `de_public_holidays`
+- **Input:** `{ year: number (2020–2035), state?: BundeslandCode | "NATIONAL" }`
+- **Behavior:** Calls `feiertage-api.de`, normalizes into chronological `{ name, date, note?, state }[]`, and computes `isTodayHoliday` + `nextHoliday` helper fields when querying the current year.
+- **Cache TTL:** 24h.
+
+### 4. `de_school_holidays`
+- **Input:** `{ state: BundeslandCode, startDate?: string (YYYY-MM-DD), endDate?: string (YYYY-MM-DD) }`
+- **Behavior:** Maps `BundeslandCode` (e.g., `BY` → `bayern`, `NW` → `nordrhein-westfalen`) to `mehr-schulferien.de` slug, fetches `type=vacation` periods, and returns `{ name, startDate, endDate, durationDays, isActiveToday }[]`.
+- **Cache TTL:** 24h.
+
+## Testing & Success Criteria
+- Unit tests verify all 16 Bundesland code ↔ slug mappings (`BW`..`TH`), OpenPLZ street vs. locality endpoint routing, Photon forward & reverse normalization, and holiday chronological sorting.
+- Invalid inputs (e.g., `de_lookup_postcode` with no filter fields, or invalid `state` code) fail cleanly with a clear validation message before hitting the network.
