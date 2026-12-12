@@ -334,7 +334,7 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
         customLogs.push(`${msg} ${JSON.stringify(meta ?? {})}`),
     };
     const mockHttp: HttpClient = {
-      async fetchJson<T>(_url: string, options: { schema: z.ZodType<T> }) {
+      async fetchJson(_url, options) {
         return {
           data: options.schema.parse({}),
           cached: false,

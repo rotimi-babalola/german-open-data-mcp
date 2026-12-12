@@ -1,0 +1,149 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { resolveRequestConfig } from "../../src/core/config.js";
+import { formatToolResult } from "../../src/core/format.js";
+import { createHttpClient } from "../../src/core/http.js";
+import { createStderrLogger } from "../../src/core/logger.js";
+import {
+  READ_ONLY_TOOL_ANNOTATIONS,
+  defineTool,
+  registerToolPacks,
+  type ToolPack,
+} from "../../src/core/registry.js";
+
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+    ...init,
+  });
+}
+
+describe("HTTP client + MCP server end-to-end integration (InMemoryTransport)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("serves validated responses and secret-redacted isError results through registerToolPacks and McpServer", async () => {
+    const secret = "tk-mcp-e2e-secret";
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ stations: [{ name: "Berlin Mitte", e10: 1.719 }] }))
+      .mockResolvedValueOnce(new Response(`Unauthorized ${secret}`, { status: 401 }))
+      .mockResolvedValueOnce(new Response("Upstream down", { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse({ stations: "not-an-array" }))
+      .mockRejectedValueOnce(new DOMException(`Timed out for ${secret}`, "TimeoutError"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const stderrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    const config = resolveRequestConfig({
+      headers: new Headers({ "X-Tankerkoenig-Api-Key": secret }),
+    });
+    const logger = createStderrLogger({ secrets: [secret] });
+    const http = createHttpClient({
+      requestTimeoutMs: config.requestTimeoutMs,
+      logger,
+      secrets: [secret],
+    });
+
+    const packs: ToolPack[] = [
+      {
+        id: "keyed",
+        description: "Keyed test pack",
+        tools: [
+          defineTool({
+            name: "de_fuel_prices",
+            pack: "keyed",
+            title: "Fuel Prices",
+            description: "Fetch fuel prices",
+            inputSchema: { city: z.string() },
+            annotations: READ_ONLY_TOOL_ANNOTATIONS,
+            requiredKey: "tankerkoenig",
+            docsUrl: "https://creativecommons.tankerkoenig.de/",
+            async execute(input, ctx) {
+              const res = await ctx.http!.fetchJson(
+                `https://creativecommons.tankerkoenig.de/json/list.php?city=${encodeURIComponent(input.city)}&apikey=${ctx.config.keys.tankerkoenig}`,
+                {
+                  schema: z.object({
+                    stations: z.array(z.object({ name: z.string(), e10: z.number() })),
+                  }),
+                },
+              );
+              return formatToolResult({
+                source: "tankerkoenig.de",
+                cached: res.cached,
+                retrievedAt: res.retrievedAt,
+                data: res.data,
+              });
+            },
+          }),
+        ],
+      },
+    ];
+
+    const server = new McpServer({ name: "test-http-mcp", version: "0.1.0" });
+    registerToolPacks(server, packs, config, { logger, http });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "0.1.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const ok = await client.callTool({ name: "de_fuel_prices", arguments: { city: "Berlin" } });
+      expect(ok.isError).toBeUndefined();
+      const okJson = JSON.parse((ok as { content: Array<{ text: string }> }).content[0]!.text) as {
+        source: string;
+        cached: boolean;
+        data: { stations: Array<{ name: string }> };
+      };
+      expect(okJson.source).toBe("tankerkoenig.de");
+      expect(okJson.cached).toBe(false);
+      expect(okJson.data.stations[0]?.name).toBe("Berlin Mitte");
+
+      const authErr = await client.callTool({
+        name: "de_fuel_prices",
+        arguments: { city: "Munich" },
+      });
+      expect(authErr.isError).toBe(true);
+      const authText = (authErr as { content: Array<{ text: string }> }).content[0]!.text;
+      expect(authText).not.toContain(secret);
+      expect(JSON.parse(authText).error.code).toBe("UPSTREAM_AUTH_ERROR");
+
+      const srvErr = await client.callTool({
+        name: "de_fuel_prices",
+        arguments: { city: "Hamburg" },
+      });
+      expect(srvErr.isError).toBe(true);
+      const srvText = (srvErr as { content: Array<{ text: string }> }).content[0]!.text;
+      expect(JSON.parse(srvText).error.code).toBe("UPSTREAM_SERVER_ERROR");
+
+      const zodErr = await client.callTool({
+        name: "de_fuel_prices",
+        arguments: { city: "Cologne" },
+      });
+      expect(zodErr.isError).toBe(true);
+      const zodText = (zodErr as { content: Array<{ text: string }> }).content[0]!.text;
+      expect(JSON.parse(zodText).error.code).toBe("UPSTREAM_SCHEMA_ERROR");
+
+      const timeoutErr = await client.callTool({
+        name: "de_fuel_prices",
+        arguments: { city: "Frankfurt" },
+      });
+      expect(timeoutErr.isError).toBe(true);
+      const timeoutText = (timeoutErr as { content: Array<{ text: string }> }).content[0]!.text;
+      expect(timeoutText).not.toContain(secret);
+      expect(JSON.parse(timeoutText).error.code).toBe("UPSTREAM_TIMEOUT");
+
+      expect(stderrSpy.mock.calls.flat().join(" ")).not.toContain(secret);
+      expect(stdoutSpy).not.toHaveBeenCalled();
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  });
+});

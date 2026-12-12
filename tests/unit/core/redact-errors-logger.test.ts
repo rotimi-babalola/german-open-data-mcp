@@ -1,11 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   RateLimitError,
   UpstreamHttpError,
   collectErrorMessages,
+  getTimeoutErrorName,
+  isTimeoutError,
 } from "../../../src/core/errors.js";
 import { createStderrLogger } from "../../../src/core/logger.js";
-import { redactHeaders, redactSecrets, serializeRedactedJson } from "../../../src/core/redact.js";
+import {
+  redactHeaders,
+  redactSecrets,
+  scrubZodError,
+  serializeRedactedJson,
+} from "../../../src/core/redact.js";
 
 describe("redactSecrets", () => {
   it("redacts apikey, api_key, and key query parameters case-insensitively and when URL-encoded", () => {
@@ -149,6 +157,39 @@ describe("errors", () => {
     expect(collectErrorMessages(circular)).toContain("Loop");
 
     expect(collectErrorMessages({ message: "plain object error" })).toBe("plain object error");
+  });
+
+  it("classifies TimeoutError and AbortError canonically via getTimeoutErrorName and isTimeoutError", () => {
+    const timeoutErr = new DOMException("Timed out", "TimeoutError");
+    const abortErr = new DOMException("Aborted", "AbortError");
+    const genericErr = new Error("Other");
+
+    expect(getTimeoutErrorName(timeoutErr)).toBe("TimeoutError");
+    expect(getTimeoutErrorName(abortErr)).toBe("AbortError");
+    expect(getTimeoutErrorName(genericErr)).toBeUndefined();
+    expect(getTimeoutErrorName(null)).toBeUndefined();
+
+    expect(isTimeoutError(timeoutErr)).toBe(true);
+    expect(isTimeoutError(abortErr)).toBe(true);
+    expect(isTimeoutError(genericErr)).toBe(false);
+  });
+
+  it("scrubZodError redacts secrets from message, path, received, and nested unionErrors", () => {
+    const secret = "zod-deep-secret-999";
+    const schema = z.record(
+      z.union([
+        z.literal("expected"),
+        z.string().refine((v) => v === "ok", { message: `Denied for apikey=${secret}` }),
+      ]),
+    );
+
+    const parsed = schema.safeParse({ [secret]: secret });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      const scrubbed = scrubZodError(parsed.error, [secret]);
+      expect(JSON.stringify(scrubbed.issues)).not.toContain(secret);
+      expect(JSON.stringify(scrubbed.issues)).toContain("[REDACTED]");
+    }
   });
 });
 

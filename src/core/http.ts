@@ -1,0 +1,309 @@
+import { ZodError, type z } from "zod";
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "./config.js";
+import {
+  UpstreamHttpError,
+  collectErrorMessages,
+  getTimeoutErrorName,
+  normalizeRetryAfterSeconds,
+} from "./errors.js";
+import { createStderrLogger, type Logger } from "./logger.js";
+import {
+  isSensitiveHeader,
+  isSensitiveQueryParam,
+  redactSecrets,
+  scrubZodError,
+} from "./redact.js";
+
+export const DEFAULT_VERSION = "0.1.0";
+export const PROJECT_REPO_URL = "https://github.com/rotimi-babalola/german-open-data-mcp";
+
+export function buildUserAgent(version: string = DEFAULT_VERSION): string {
+  return `german-open-data-mcp/${version} (+${PROJECT_REPO_URL})`;
+}
+
+export interface FetchJsonOptions<T> {
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  ttlSeconds?: number;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
+  method?: "GET" | "POST";
+  body?: unknown;
+  cacheKey?: string;
+}
+
+export interface FetchJsonResult<T> {
+  data: T;
+  cached: boolean;
+  retrievedAt: string;
+}
+
+export interface HttpClient {
+  fetchJson<T>(url: string, options: FetchJsonOptions<T>): Promise<FetchJsonResult<T>>;
+}
+
+export interface CreateHttpClientOptions {
+  requestTimeoutMs?: number;
+  version?: string;
+  userAgent?: string;
+  logger?: Logger;
+  secrets?: readonly string[];
+  now?: () => number;
+}
+
+interface PreparedRequest {
+  parsedUrl: URL;
+  redactedUrl: string;
+  method: "GET" | "POST";
+  headers: Headers;
+  body?: string;
+  timeoutMs: number;
+  secrets: string[];
+}
+
+function resolvePositiveFinite(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function extractRequestSecrets(
+  parsedUrl: URL,
+  headers: Readonly<Record<string, string>> | undefined,
+  baseSecrets: readonly string[],
+): string[] {
+  const secrets = new Set<string>();
+
+  for (const secret of baseSecrets) {
+    if (secret.length > 0) {
+      secrets.add(secret);
+    }
+  }
+
+  for (const [key, value] of parsedUrl.searchParams.entries()) {
+    const trimmed = value.trim();
+    if (isSensitiveQueryParam(key) && trimmed.length > 0) {
+      secrets.add(value);
+      secrets.add(trimmed);
+    }
+  }
+
+  if (headers) {
+    for (const [name, value] of Object.entries(headers)) {
+      const trimmed = value.trim();
+      if (!isSensitiveHeader(name) || trimmed.length === 0) {
+        continue;
+      }
+      secrets.add(trimmed);
+      const spaceIdx = trimmed.indexOf(" ");
+      if (spaceIdx !== -1) {
+        const token = trimmed.slice(spaceIdx + 1).trim();
+        if (token.length > 0) {
+          secrets.add(token);
+        }
+      }
+    }
+  }
+
+  return [...secrets];
+}
+
+function prepareRequest<T>(
+  url: string,
+  callOptions: FetchJsonOptions<T>,
+  defaults: {
+    userAgent: string;
+    defaultTimeoutMs: number;
+    baseSecrets: readonly string[];
+  },
+): PreparedRequest {
+  const parsedUrl = new URL(url);
+  const secrets = extractRequestSecrets(parsedUrl, callOptions.headers, defaults.baseSecrets);
+  const redactedUrl = redactSecrets(parsedUrl.toString(), secrets);
+  const method = callOptions.method ?? "GET";
+  const timeoutMs = resolvePositiveFinite(callOptions.timeoutMs, defaults.defaultTimeoutMs);
+
+  const headers = new Headers();
+  headers.set("User-Agent", defaults.userAgent);
+  headers.set("Accept", "application/json");
+  if (callOptions.headers) {
+    for (const [key, value] of Object.entries(callOptions.headers)) {
+      headers.set(key, value);
+    }
+  }
+
+  let body: string | undefined;
+  if (method === "POST" && callOptions.body !== undefined) {
+    body =
+      typeof callOptions.body === "string" ? callOptions.body : JSON.stringify(callOptions.body);
+    if (!headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+  }
+
+  return {
+    parsedUrl,
+    redactedUrl,
+    method,
+    headers,
+    ...(body !== undefined ? { body } : {}),
+    timeoutMs,
+    secrets,
+  };
+}
+
+function parseRetryAfterHeader(raw: string | null, nowMs: number): number | undefined {
+  if (raw === null) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+
+  if (/^[+-]?\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return seconds > 0 ? normalizeRetryAfterSeconds(seconds) : undefined;
+  }
+
+  const parsedDateMs = Date.parse(trimmed);
+  if (!Number.isFinite(parsedDateMs)) {
+    return undefined;
+  }
+  const deltaSeconds = (parsedDateMs - nowMs) / 1000;
+  return deltaSeconds > 0 ? normalizeRetryAfterSeconds(deltaSeconds) : undefined;
+}
+
+function createNamedError(name: string, message: string): Error {
+  const err = new Error(message);
+  err.name = name;
+  return err;
+}
+
+function rethrowTransportFailure(
+  error: unknown,
+  redactedUrl: string,
+  timeoutMs: number,
+  requestSecrets: readonly string[],
+  logger: Logger,
+): never {
+  const safeDetail = redactSecrets(collectErrorMessages(error), requestSecrets);
+  const timeoutName = getTimeoutErrorName(error);
+  if (timeoutName !== undefined) {
+    const message = safeDetail || `Request timed out after ${timeoutMs}ms for ${redactedUrl}`;
+    logger.error("Upstream request timed out", {
+      url: redactedUrl,
+      timeoutMs,
+      error: message,
+    });
+    throw createNamedError(timeoutName, message);
+  }
+  const message = safeDetail
+    ? `Network error for ${redactedUrl}: ${safeDetail}`
+    : `Network error for ${redactedUrl}`;
+  logger.error("Upstream network request failed", { url: redactedUrl, error: message });
+  throw new Error(message);
+}
+
+async function executeUpstreamFetch<T>(
+  prepared: PreparedRequest,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  now: () => number,
+  logger: Logger,
+): Promise<T> {
+  const { parsedUrl, redactedUrl, method, headers, body, timeoutMs, secrets } = prepared;
+
+  let response: Response;
+  try {
+    response = await fetch(parsedUrl.toString(), {
+      method,
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+      ...(body !== undefined ? { body } : {}),
+    });
+  } catch (error: unknown) {
+    rethrowTransportFailure(error, redactedUrl, timeoutMs, secrets, logger);
+  }
+
+  if (!response.ok) {
+    const retryAfterSeconds = parseRetryAfterHeader(response.headers.get("retry-after"), now());
+    const statusSuffix = response.statusText ? ` ${response.statusText}` : "";
+    const safeMessage = redactSecrets(
+      `Upstream HTTP ${response.status}${statusSuffix} for ${redactedUrl}`,
+      secrets,
+    );
+    await response.body?.cancel().catch(() => {});
+    logger.warn("Upstream HTTP error response", {
+      url: redactedUrl,
+      status: response.status,
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    });
+    throw new UpstreamHttpError(response.status, safeMessage, {
+      url: redactedUrl,
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    });
+  }
+
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (error: unknown) {
+    rethrowTransportFailure(error, redactedUrl, timeoutMs, secrets, logger);
+  }
+
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(rawText) as unknown;
+  } catch {
+    const safeMessage = redactSecrets(`Invalid JSON response from ${redactedUrl}`, secrets);
+    logger.warn("Upstream returned invalid JSON", { url: redactedUrl });
+    throw new UpstreamHttpError(502, safeMessage, { url: redactedUrl });
+  }
+
+  try {
+    return schema.parse(rawJson);
+  } catch (error: unknown) {
+    if (error instanceof ZodError) {
+      const scrubbedError = scrubZodError(error, secrets);
+      const safeSummary = scrubbedError.issues
+        .slice(0, 5)
+        .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+        .join("; ");
+      logger.warn("Upstream payload failed schema validation", {
+        url: redactedUrl,
+        issues: safeSummary,
+      });
+      throw scrubbedError;
+    }
+    throw error;
+  }
+}
+
+export function createHttpClient(options: CreateHttpClientOptions = {}): HttpClient {
+  const defaultTimeoutMs = resolvePositiveFinite(
+    options.requestTimeoutMs,
+    DEFAULT_REQUEST_TIMEOUT_MS,
+  );
+  const userAgent = options.userAgent ?? buildUserAgent(options.version);
+  const baseSecrets = options.secrets ?? [];
+  const logger = options.logger ?? createStderrLogger({ secrets: baseSecrets });
+  const now = options.now ?? Date.now;
+
+  async function fetchJson<T>(
+    url: string,
+    callOptions: FetchJsonOptions<T>,
+  ): Promise<FetchJsonResult<T>> {
+    const prepared = prepareRequest(url, callOptions, {
+      userAgent,
+      defaultTimeoutMs,
+      baseSecrets,
+    });
+
+    const data = await executeUpstreamFetch(prepared, callOptions.schema, now, logger);
+
+    return {
+      data,
+      cached: false,
+      retrievedAt: new Date(now()).toISOString(),
+    };
+  }
+
+  return { fetchJson };
+}

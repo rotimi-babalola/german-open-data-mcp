@@ -1,3 +1,4 @@
+import { ZodError, type ZodIssue } from "zod";
 import { KEY_HEADERS } from "./config.js";
 
 export const REDACTED = "[REDACTED]";
@@ -6,8 +7,16 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const SENSITIVE_QUERY_PARAM_NAMES = ["apikey", "api_key", "key"] as const;
+
+const SENSITIVE_QUERY_PARAM_SET = new Set<string>(SENSITIVE_QUERY_PARAM_NAMES);
+
 const SENSITIVE_QUERY_PARAM_PATTERN =
   /(^|[?&\s"'`(]|%3[fF]|%26)((?:apikey|api(?:_|%5[fF])key|key)(?:=|%3[dD]))((?:(?!%26|%23)[^&#\s"'`,;)}])+)/gi;
+
+export function isSensitiveQueryParam(name: string): boolean {
+  return SENSITIVE_QUERY_PARAM_SET.has(name.toLowerCase());
+}
 
 const SENSITIVE_HEADER_NAMES = [
   "authorization",
@@ -85,4 +94,72 @@ export function serializeRedactedJson(value: unknown, extraSecrets?: readonly st
   } catch {
     return redactSecrets(String(value), extraSecrets);
   }
+}
+
+function redactUnknownValue(
+  value: unknown,
+  secrets: readonly string[] | undefined,
+  seen: WeakSet<object>,
+): unknown {
+  if (typeof value === "string") {
+    return redactSecrets(value, secrets);
+  }
+  if (value instanceof ZodError) {
+    return scrubZodError(value, secrets, seen);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    return value.map((item) => redactUnknownValue(item, secrets, seen));
+  }
+  if (value !== null && typeof value === "object") {
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      const safeKey = redactSecrets(key, secrets);
+      sanitized[safeKey] = isSensitiveHeader(key)
+        ? REDACTED
+        : redactUnknownValue(val, secrets, seen);
+    }
+    return sanitized;
+  }
+  return value;
+}
+
+function scrubZodIssue(
+  issue: ZodIssue,
+  secrets: readonly string[] | undefined,
+  seen: WeakSet<object>,
+): ZodIssue {
+  const scrubbed: Record<string, unknown> = { code: issue.code };
+  for (const [key, value] of Object.entries(issue as unknown as Record<string, unknown>)) {
+    if (key === "code") {
+      continue;
+    }
+    if (key === "path" && Array.isArray(value)) {
+      scrubbed[key] = value.map((segment) =>
+        typeof segment === "string" ? redactSecrets(segment, secrets) : segment,
+      );
+      continue;
+    }
+    scrubbed[key] = redactUnknownValue(value, secrets, seen);
+  }
+  return scrubbed as unknown as ZodIssue;
+}
+
+export function scrubZodError(
+  error: ZodError,
+  secrets?: readonly string[],
+  seen: WeakSet<object> = new WeakSet<object>(),
+): ZodError {
+  if (seen.has(error)) {
+    return new ZodError([]);
+  }
+  seen.add(error);
+  return new ZodError(error.issues.map((issue) => scrubZodIssue(issue, secrets, seen)));
 }
