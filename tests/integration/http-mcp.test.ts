@@ -29,7 +29,7 @@ describe("HTTP client + MCP server end-to-end integration (InMemoryTransport)", 
     vi.restoreAllMocks();
   });
 
-  it("serves validated responses and secret-redacted isError results through registerToolPacks and McpServer", async () => {
+  it("serves cached responses and secret-redacted isError results through registerToolPacks and McpServer", async () => {
     const secret = "tk-mcp-e2e-secret";
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -105,6 +105,16 @@ describe("HTTP client + MCP server end-to-end integration (InMemoryTransport)", 
       expect(okJson.source).toBe("tankerkoenig.de");
       expect(okJson.cached).toBe(false);
       expect(okJson.data.stations[0]?.name).toBe("Berlin Mitte");
+
+      const cachedCall = await client.callTool({
+        name: "de_fuel_prices",
+        arguments: { city: "Berlin" },
+      });
+      expect(cachedCall.isError).toBeUndefined();
+      const cachedJson = JSON.parse(
+        (cachedCall as { content: Array<{ text: string }> }).content[0]!.text,
+      ) as { cached: boolean };
+      expect(cachedJson.cached).toBe(true);
 
       const authErr = await client.callTool({
         name: "de_fuel_prices",
