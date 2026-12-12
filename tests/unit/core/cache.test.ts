@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_CACHE_MAX_ENTRIES, TtlLruCache } from "../../../src/core/cache.js";
+import {
+  DEFAULT_CACHE_MAX_ENTRIES,
+  TtlLruCache,
+  fingerprintApiKey,
+} from "../../../src/core/cache.js";
 
 describe("TtlLruCache (bounded 500-entry LRU + TTL cache)", () => {
   afterEach(() => {
@@ -88,5 +92,20 @@ describe("TtlLruCache (bounded 500-entry LRU + TTL cache)", () => {
     expect(cache.get("fresh")).toBe("new-val");
     expect(cache.get("expiring-soon")).toBeUndefined();
     expect(cache.getStats().size).toBe(2);
+  });
+
+  it("fingerprints API keys deterministically with Web Crypto SHA-256 without exposing raw key text", async () => {
+    const secretA = "tk-super-secret-alpha-123";
+    const secretB = "tk-super-secret-beta-456";
+
+    const hashA1 = await fingerprintApiKey(secretA);
+    const hashA2 = await fingerprintApiKey(secretA);
+    const hashB = await fingerprintApiKey(secretB);
+
+    expect(hashA1).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashA1).toBe(hashA2);
+    expect(hashA1).not.toBe(hashB);
+    expect(hashA1).not.toContain(secretA);
+    expect(hashB).not.toContain(secretB);
   });
 });

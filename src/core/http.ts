@@ -3,9 +3,11 @@ import {
   TtlLruCache,
   readCachedJson,
   resolveCachePlan,
+  resolveDefaultEdgeCache,
   writeCachedJson,
   type CacheStats,
   type CachedJsonEnvelope,
+  type EdgeCache,
 } from "./cache.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "./config.js";
 import {
@@ -37,6 +39,8 @@ export interface FetchJsonOptions<T> {
   method?: "GET" | "POST";
   body?: unknown;
   cacheKey?: string;
+  apiKey?: string;
+  keyed?: boolean;
 }
 
 export interface FetchJsonResult<T> {
@@ -54,6 +58,7 @@ export interface CreateHttpClientOptions {
   version?: string;
   userAgent?: string;
   cache?: TtlLruCache<CachedJsonEnvelope>;
+  edgeCache?: EdgeCache | null;
   logger?: Logger;
   secrets?: readonly string[];
   now?: () => number;
@@ -63,6 +68,11 @@ export interface PoliteHttpClient extends HttpClient {
   getCacheStats(): CacheStats;
 }
 
+interface RequestCredentials {
+  material: string[];
+  secrets: string[];
+}
+
 interface PreparedRequest {
   parsedUrl: URL;
   redactedUrl: string;
@@ -70,18 +80,25 @@ interface PreparedRequest {
   headers: Headers;
   body?: string;
   timeoutMs: number;
-  secrets: string[];
+  isKeyed: boolean;
+  credentials: RequestCredentials;
 }
 
 function resolvePositiveFinite(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function extractRequestSecrets(
+function compareEntryPairs([aKey, aVal]: [string, string], [bKey, bVal]: [string, string]): number {
+  return aKey === bKey ? aVal.localeCompare(bVal) : aKey.localeCompare(bKey);
+}
+
+function extractRequestCredentials(
   parsedUrl: URL,
   headers: Readonly<Record<string, string>> | undefined,
+  explicitApiKey: string | undefined,
   baseSecrets: readonly string[],
-): string[] {
+): RequestCredentials {
+  const material: string[] = [];
   const secrets = new Set<string>();
 
   for (const secret of baseSecrets) {
@@ -90,20 +107,34 @@ function extractRequestSecrets(
     }
   }
 
+  const trimmedExplicit = explicitApiKey?.trim();
+  if (trimmedExplicit && trimmedExplicit.length > 0) {
+    material.push(`apiKey:${trimmedExplicit}`);
+    secrets.add(trimmedExplicit);
+  }
+
+  const queryEntries: Array<[string, string]> = [];
   for (const [key, value] of parsedUrl.searchParams.entries()) {
     const trimmed = value.trim();
     if (isSensitiveQueryParam(key) && trimmed.length > 0) {
+      queryEntries.push([key.toLowerCase(), trimmed]);
       secrets.add(value);
       secrets.add(trimmed);
     }
   }
+  queryEntries.sort(compareEntryPairs);
+  for (const [key, value] of queryEntries) {
+    material.push(`query:${key}=${value}`);
+  }
 
   if (headers) {
+    const headerEntries: Array<[string, string]> = [];
     for (const [name, value] of Object.entries(headers)) {
       const trimmed = value.trim();
       if (!isSensitiveHeader(name) || trimmed.length === 0) {
         continue;
       }
+      headerEntries.push([name.toLowerCase(), trimmed]);
       secrets.add(trimmed);
       const spaceIdx = trimmed.indexOf(" ");
       if (spaceIdx !== -1) {
@@ -113,9 +144,13 @@ function extractRequestSecrets(
         }
       }
     }
+    headerEntries.sort(compareEntryPairs);
+    for (const [name, value] of headerEntries) {
+      material.push(`header:${name}=${value}`);
+    }
   }
 
-  return [...secrets];
+  return { material, secrets: [...secrets] };
 }
 
 function prepareRequest<T>(
@@ -128,9 +163,18 @@ function prepareRequest<T>(
   },
 ): PreparedRequest {
   const parsedUrl = new URL(url);
-  const secrets = extractRequestSecrets(parsedUrl, callOptions.headers, defaults.baseSecrets);
-  const redactedUrl = redactSecrets(parsedUrl.toString(), secrets);
+  const credentials = extractRequestCredentials(
+    parsedUrl,
+    callOptions.headers,
+    callOptions.apiKey,
+    defaults.baseSecrets,
+  );
+  const redactedUrl = redactSecrets(parsedUrl.toString(), credentials.secrets);
   const method = callOptions.method ?? "GET";
+  const isKeyed =
+    Boolean(callOptions.keyed) ||
+    callOptions.apiKey !== undefined ||
+    credentials.material.length > 0;
   const timeoutMs = resolvePositiveFinite(callOptions.timeoutMs, defaults.defaultTimeoutMs);
 
   const headers = new Headers();
@@ -158,7 +202,8 @@ function prepareRequest<T>(
     headers,
     ...(body !== undefined ? { body } : {}),
     timeoutMs,
-    secrets,
+    isKeyed,
+    credentials,
   };
 }
 
@@ -221,7 +266,7 @@ async function executeUpstreamFetch<T>(
   now: () => number,
   logger: Logger,
 ): Promise<{ data: T; rawJson: unknown }> {
-  const { parsedUrl, redactedUrl, method, headers, body, timeoutMs, secrets } = prepared;
+  const { parsedUrl, redactedUrl, method, headers, body, timeoutMs, credentials } = prepared;
 
   let response: Response;
   try {
@@ -232,7 +277,7 @@ async function executeUpstreamFetch<T>(
       ...(body !== undefined ? { body } : {}),
     });
   } catch (error: unknown) {
-    rethrowTransportFailure(error, redactedUrl, timeoutMs, secrets, logger);
+    rethrowTransportFailure(error, redactedUrl, timeoutMs, credentials.secrets, logger);
   }
 
   if (!response.ok) {
@@ -240,7 +285,7 @@ async function executeUpstreamFetch<T>(
     const statusSuffix = response.statusText ? ` ${response.statusText}` : "";
     const safeMessage = redactSecrets(
       `Upstream HTTP ${response.status}${statusSuffix} for ${redactedUrl}`,
-      secrets,
+      credentials.secrets,
     );
     await response.body?.cancel().catch(() => {});
     logger.warn("Upstream HTTP error response", {
@@ -258,14 +303,17 @@ async function executeUpstreamFetch<T>(
   try {
     rawText = await response.text();
   } catch (error: unknown) {
-    rethrowTransportFailure(error, redactedUrl, timeoutMs, secrets, logger);
+    rethrowTransportFailure(error, redactedUrl, timeoutMs, credentials.secrets, logger);
   }
 
   let rawJson: unknown;
   try {
     rawJson = JSON.parse(rawText) as unknown;
   } catch {
-    const safeMessage = redactSecrets(`Invalid JSON response from ${redactedUrl}`, secrets);
+    const safeMessage = redactSecrets(
+      `Invalid JSON response from ${redactedUrl}`,
+      credentials.secrets,
+    );
     logger.warn("Upstream returned invalid JSON", { url: redactedUrl });
     throw new UpstreamHttpError(502, safeMessage, { url: redactedUrl });
   }
@@ -275,7 +323,7 @@ async function executeUpstreamFetch<T>(
     return { data, rawJson };
   } catch (error: unknown) {
     if (error instanceof ZodError) {
-      const scrubbedError = scrubZodError(error, secrets);
+      const scrubbedError = scrubZodError(error, credentials.secrets);
       const safeSummary = scrubbedError.issues
         .slice(0, 5)
         .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
@@ -301,6 +349,13 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
   const now = options.now ?? Date.now;
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
 
+  const resolveEdgeCache = (): EdgeCache | undefined => {
+    if (options.edgeCache === null) {
+      return undefined;
+    }
+    return options.edgeCache ?? resolveDefaultEdgeCache();
+  };
+
   async function fetchJson<T>(
     url: string,
     callOptions: FetchJsonOptions<T>,
@@ -311,19 +366,27 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
       baseSecrets,
     });
 
-    const cachePlan = resolveCachePlan({
+    const edgeCache = resolveEdgeCache();
+    const cachePlan = await resolveCachePlan({
       method: prepared.method,
       parsedUrl: prepared.parsedUrl,
       ...(prepared.body !== undefined ? { body: prepared.body } : {}),
       ...(callOptions.cacheKey !== undefined ? { customCacheKey: callOptions.cacheKey } : {}),
       ...(callOptions.ttlSeconds !== undefined ? { ttlSeconds: callOptions.ttlSeconds } : {}),
+      isKeyed: prepared.isKeyed,
+      credentialMaterial: prepared.credentials.material,
+      ...(edgeCache !== undefined ? { edgeCache } : {}),
     });
 
     if (cachePlan !== undefined) {
-      const hit = readCachedJson({
+      const hit = await readCachedJson({
         plan: cachePlan,
         memoryCache: cache,
         schema: callOptions.schema,
+        now,
+        redactedUrl: prepared.redactedUrl,
+        requestSecrets: prepared.credentials.secrets,
+        logger,
       });
       if (hit !== undefined) {
         return { ...hit, cached: true };
@@ -334,10 +397,13 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
 
     const retrievedAt = new Date(now()).toISOString();
     if (cachePlan !== undefined) {
-      writeCachedJson({
+      await writeCachedJson({
         plan: cachePlan,
         memoryCache: cache,
         envelope: { raw: rawJson, retrievedAt },
+        redactedUrl: prepared.redactedUrl,
+        requestSecrets: prepared.credentials.secrets,
+        logger,
       });
     }
 
