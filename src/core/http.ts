@@ -11,12 +11,14 @@ import {
 } from "./cache.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "./config.js";
 import {
+  RateLimitError,
   UpstreamHttpError,
   collectErrorMessages,
   getTimeoutErrorName,
   normalizeRetryAfterSeconds,
 } from "./errors.js";
 import { createStderrLogger, type Logger } from "./logger.js";
+import { HostRateLimiter } from "./rate-limiter.js";
 import {
   isSensitiveHeader,
   isSensitiveQueryParam,
@@ -58,6 +60,7 @@ export interface CreateHttpClientOptions {
   version?: string;
   userAgent?: string;
   cache?: TtlLruCache<CachedJsonEnvelope>;
+  rateLimiter?: HostRateLimiter;
   edgeCache?: EdgeCache | null;
   logger?: Logger;
   secrets?: readonly string[];
@@ -348,6 +351,7 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
   const logger = options.logger ?? createStderrLogger({ secrets: baseSecrets });
   const now = options.now ?? Date.now;
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
+  const rateLimiter = options.rateLimiter ?? new HostRateLimiter({ now });
 
   const resolveEdgeCache = (): EdgeCache | undefined => {
     if (options.edgeCache === null) {
@@ -391,6 +395,18 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
       if (hit !== undefined) {
         return { ...hit, cached: true };
       }
+    }
+
+    try {
+      rateLimiter.consume(prepared.parsedUrl.hostname);
+    } catch (error: unknown) {
+      if (error instanceof RateLimitError) {
+        logger.warn("Per-host fair-use rate limit exceeded", {
+          host: error.host,
+          retryAfterSeconds: error.retryAfterSeconds,
+        });
+      }
+      throw error;
     }
 
     const { data, rawJson } = await executeUpstreamFetch(prepared, callOptions.schema, now, logger);
