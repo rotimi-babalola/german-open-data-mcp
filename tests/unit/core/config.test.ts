@@ -87,6 +87,49 @@ describe("resolveRequestConfig", () => {
     expect(() => resolveRequestConfig({ headers: new Headers({ "X-Mcp-Packs": "   " }) })).toThrow(
       ConfigValidationError,
     );
+
+    expect(() => resolveRequestConfig({ url: "http://[invalid" })).toThrow(ConfigValidationError);
+  });
+
+  it("supports repeated ?packs= query params, relative URLs, string[] headers, baseConfig inheritance, and DE_MCP_PORT", () => {
+    const repeatedQuery = resolveRequestConfig({
+      url: "/mcp?packs=geo&packs=weather",
+    });
+    expect([...repeatedQuery.enabledPacks]).toEqual(["geo", "weather"]);
+
+    const arrayHeader = resolveRequestConfig({
+      headers: { "X-Mcp-Packs": ["mobility", "business"] },
+      baseEnv: { DE_MCP_PORT: "4100" },
+    });
+    expect([...arrayHeader.enabledPacks]).toEqual(["mobility", "business"]);
+    expect(arrayHeader.port).toBe(4100);
+
+    const basePacks = new Set(["geo", "civic"] as const);
+    const inherited = resolveRequestConfig({
+      baseConfig: {
+        port: 4500,
+        host: "0.0.0.0",
+        enabledPacks: new Set(basePacks),
+        requestTimeoutMs: 5000,
+        maxResponseChars: 8000,
+        keys: { tankerkoenig: "base-tk-key" },
+      },
+      headers: { "X-Bundestag-Dip-Api-Key": "header-dip-key" },
+    });
+
+    expect(inherited.port).toBe(4500);
+    expect(inherited.host).toBe("0.0.0.0");
+    expect(inherited.requestTimeoutMs).toBe(5000);
+    expect(inherited.maxResponseChars).toBe(8000);
+    expect([...inherited.enabledPacks]).toEqual(["geo", "civic"]);
+    expect(inherited.keys).toEqual({
+      tankerkoenig: "base-tk-key",
+      bundestagDip: "header-dip-key",
+    });
+
+    // Mutating returned enabledPacks must not mutate caller's baseConfig set
+    inherited.enabledPacks.add("weather");
+    expect([...basePacks]).toEqual(["geo", "civic"]);
   });
 });
 

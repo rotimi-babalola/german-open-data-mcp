@@ -1,95 +1,18 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError } from "zod";
-import { DEFAULT_MAX_RESPONSE_CHARS, KEY_HEADERS } from "./config.js";
-
-const REDACTED = "[REDACTED]";
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-const SENSITIVE_QUERY_PARAM_PATTERN =
-  /(^|[?&\s"'`(]|%3[fF]|%26)((?:apikey|api(?:_|%5[fF])key|key)(?:=|%3[dD]))((?:(?!%26|%23)[^&#\s"'`,;)}])+)/gi;
-
-const SENSITIVE_HEADER_NAMES = [
-  "authorization",
-  ...Object.values(KEY_HEADERS).map((name) => name.toLowerCase()),
-] as const;
-
-const SENSITIVE_HEADER_SET = new Set<string>(SENSITIVE_HEADER_NAMES);
-
-const SENSITIVE_HEADER_ALTERNATION = SENSITIVE_HEADER_NAMES.map(escapeRegExp).join("|");
-
-const SENSITIVE_HEADER_JSON_PATTERN = new RegExp(
-  `("(?:${SENSITIVE_HEADER_ALTERNATION})"\\s*:\\s*")([^"]*)(")`,
-  "gi",
-);
-
-const SENSITIVE_HEADER_LINE_PATTERN = new RegExp(
-  `(\\b(?:${SENSITIVE_HEADER_ALTERNATION})\\s*[:=]\\s*)([^\\r\\n}]+)`,
-  "gi",
-);
+import { DEFAULT_MAX_RESPONSE_CHARS } from "./config.js";
+import {
+  RateLimitError,
+  UpstreamHttpError,
+  collectErrorMessages,
+  normalizeRetryAfterSeconds,
+} from "./errors.js";
+import { redactSecrets } from "./redact.js";
 
 const TRUNCATION_HINT =
   "Response truncated to fit maxResponseChars. Narrow your query filters or pass a smaller limit.";
-
-export class RateLimitError extends Error {
-  readonly host: string;
-  readonly retryAfterSeconds: number;
-
-  constructor(host: string, retryAfterSeconds: number, message?: string) {
-    super(
-      message ??
-        `Rate limit reached for ${host}. Retry after ${Math.max(1, Math.ceil(retryAfterSeconds))}s.`,
-    );
-    this.name = "RateLimitError";
-    this.host = host;
-    this.retryAfterSeconds = Math.max(1, Math.ceil(retryAfterSeconds));
-  }
-}
-
-export class UpstreamHttpError extends Error {
-  readonly status: number;
-  readonly url?: string;
-  readonly retryAfterSeconds?: number;
-
-  constructor(
-    status: number,
-    message: string,
-    options?: { url?: string; retryAfterSeconds?: number; cause?: unknown },
-  ) {
-    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = "UpstreamHttpError";
-    this.status = status;
-    this.url = options?.url;
-    this.retryAfterSeconds = options?.retryAfterSeconds;
-  }
-}
-
-export function redactSecrets(text: string, extraSecrets?: readonly string[]): string {
-  let result = text
-    .replace(SENSITIVE_QUERY_PARAM_PATTERN, `$1$2${REDACTED}`)
-    .replace(SENSITIVE_HEADER_JSON_PATTERN, `$1${REDACTED}$3`)
-    .replace(SENSITIVE_HEADER_LINE_PATTERN, `$1${REDACTED}`);
-
-  if (extraSecrets) {
-    for (const secret of extraSecrets) {
-      if (secret.length > 0) {
-        result = result.split(secret).join(REDACTED);
-      }
-    }
-  }
-
-  return result;
-}
-
-export function redactHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
-  const sanitized: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    sanitized[key] = SENSITIVE_HEADER_SET.has(key.toLowerCase()) ? REDACTED : redactSecrets(value);
-  }
-  return sanitized;
-}
+const TRUNCATED_SUFFIX = "...[truncated]";
+const STRING_TRUNCATION_CAPS = [512, 200, 80, 32] as const;
 
 export interface FormatToolResultOptions {
   source: string;
@@ -108,57 +31,76 @@ interface TruncatedPayload {
   data: unknown;
 }
 
+interface ReachableArray {
+  value: unknown[];
+  size: number;
+  set: (next: unknown[]) => void;
+}
+
+function resolveMaxChars(maxResponseChars: number | undefined): number {
+  return maxResponseChars !== undefined && Number.isFinite(maxResponseChars) && maxResponseChars > 0
+    ? Math.floor(maxResponseChars)
+    : DEFAULT_MAX_RESPONSE_CHARS;
+}
+
 function cloneJsonValue(value: unknown): unknown {
   const serialized = JSON.stringify(value);
   return serialized === undefined ? null : (JSON.parse(serialized) as unknown);
 }
 
-interface ArraySlot {
-  get: () => unknown[];
-  set: (next: unknown[]) => void;
-}
-
-function collectArraySlots(root: { data: unknown }): ArraySlot[] {
-  const slots: ArraySlot[] = [];
+function findLargestTrimmableArray(root: { data: unknown }): ReachableArray | undefined {
+  let largest: ReachableArray | undefined;
 
   const visit = (
-    container: Record<string, unknown> | unknown[],
+    container: Record<string | number, unknown>,
     key: string | number,
     value: unknown,
   ): void => {
     if (Array.isArray(value)) {
-      slots.push({
-        get: () => (container as Record<string | number, unknown>)[key] as unknown[],
-        set: (next: unknown[]) => {
-          (container as Record<string | number, unknown>)[key] = next;
-        },
-      });
-      for (let idx = 0; idx < value.length; idx += 1) {
-        visit(value, idx, value[idx]);
+      if (value.length > 1) {
+        const size = JSON.stringify(value).length;
+        if (!largest || size > largest.size) {
+          largest = {
+            value,
+            size,
+            set: (next: unknown[]) => {
+              container[key] = next;
+            },
+          };
+        }
+        return;
+      }
+      if (value.length === 1) {
+        visit(value as unknown as Record<string | number, unknown>, 0, value[0]);
       }
       return;
     }
 
     if (value !== null && typeof value === "object") {
-      const record = value as Record<string, unknown>;
+      const record = value as Record<string | number, unknown>;
       for (const [childKey, childValue] of Object.entries(record)) {
         visit(record, childKey, childValue);
       }
     }
   };
 
-  visit(root as unknown as Record<string, unknown>, "data", root.data);
-  return slots;
+  visit(root as unknown as Record<string | number, unknown>, "data", root.data);
+  return largest;
+}
+
+function truncateString(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  if (maxLength <= TRUNCATED_SUFFIX.length) {
+    return value.slice(0, Math.max(0, maxLength));
+  }
+  return `${value.slice(0, maxLength - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`;
 }
 
 function truncateStringsDeep(value: unknown, maxStringLength: number): unknown {
   if (typeof value === "string") {
-    if (value.length <= maxStringLength) {
-      return value;
-    }
-    const suffix = "...[truncated]";
-    const keep = Math.max(0, maxStringLength - suffix.length);
-    return `${value.slice(0, keep)}${suffix}`;
+    return truncateString(value, maxStringLength);
   }
   if (Array.isArray(value)) {
     return value.map((item) => truncateStringsDeep(item, maxStringLength));
@@ -173,7 +115,7 @@ function truncateStringsDeep(value: unknown, maxStringLength: number): unknown {
   return value;
 }
 
-function serialize(payload: TruncatedPayload, pretty: boolean): string {
+function serialize(payload: unknown, pretty: boolean): string {
   return pretty ? JSON.stringify(payload, null, 2) : JSON.stringify(payload);
 }
 
@@ -192,92 +134,72 @@ function fitWithinBudget(base: TruncatedPayload, maxChars: number): string {
     data: cloneJsonValue(base.data),
   };
 
-  // Pass 1: progressively trim arrays (largest serialized array first) via binary search
-  const arraySlots = collectArraySlots(working);
-  arraySlots.sort((a, b) => JSON.stringify(b.get()).length - JSON.stringify(a.get()).length);
-
-  for (const slot of arraySlots) {
-    const current = slot.get();
-    if (current.length === 0) {
-      continue;
+  // Pass 1: trim the largest currently reachable array (>1 items) via binary search
+  while (true) {
+    const target = findLargestTrimmableArray(working);
+    if (!target) {
+      break;
     }
 
-    slot.set([]);
+    target.set([]);
     if (serialize(working, true).length > maxChars) {
       continue;
     }
 
     let low = 0;
-    let high = current.length;
+    let high = target.value.length;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      slot.set(current.slice(0, mid));
+      target.set(target.value.slice(0, mid));
       if (serialize(working, true).length <= maxChars) {
         low = mid;
       } else {
         high = mid - 1;
       }
     }
-    slot.set(current.slice(0, low));
-
-    const fitted = serialize(working, true);
-    if (fitted.length <= maxChars) {
-      return fitted;
-    }
+    target.set(target.value.slice(0, low));
+    return serialize(working, true);
   }
 
-  let candidate = serialize(working, true);
-  if (candidate.length <= maxChars) {
-    return candidate;
-  }
-
-  // Pass 2: trim long strings inside `data`
-  for (const cap of [512, 200, 80, 32]) {
-    working.data = truncateStringsDeep(working.data, cap);
-    candidate = serialize(working, true);
+  // Pass 2: trim long strings from the post-Pass-1 snapshot so caps never double-suffix
+  const beforeStringTrim = working.data;
+  for (const cap of STRING_TRUNCATION_CAPS) {
+    working.data = truncateStringsDeep(beforeStringTrim, cap);
+    const candidate = serialize(working, true);
     if (candidate.length <= maxChars) {
       return candidate;
     }
   }
 
-  // Pass 3: drop bulky `data` payload while preserving attribution & truncation flag
-  working.data = null;
-  candidate = serialize(working, true);
-  if (candidate.length <= maxChars) {
-    return candidate;
+  // Pass 3: try compact JSON before dropping data, then degrade declaratively
+  const fallbacks: Array<() => string> = [
+    () => serialize({ ...working, data: beforeStringTrim }, false),
+    () => serialize(working, false),
+    () => serialize({ ...working, data: null }, true),
+    () => serialize({ ...working, data: null }, false),
+    () => serialize({ ...working, hint: "Truncated; narrow filters.", data: null }, false),
+    () =>
+      JSON.stringify({
+        source: base.source,
+        retrievedAt: base.retrievedAt,
+        cached: base.cached,
+        truncated: true,
+      }),
+    () => JSON.stringify({ source: base.source, truncated: true }),
+  ];
+
+  for (const build of fallbacks) {
+    const candidate = build();
+    if (candidate.length <= maxChars) {
+      return candidate;
+    }
   }
 
-  // Pass 4: compact JSON for very tight budgets
-  candidate = serialize(working, false);
-  if (candidate.length <= maxChars) {
-    return candidate;
-  }
-
-  working.hint = "Truncated; narrow filters.";
-  candidate = serialize(working, false);
-  if (candidate.length <= maxChars) {
-    return candidate;
-  }
-
-  const minimalAttributed = JSON.stringify({
-    source: base.source,
-    retrievedAt: base.retrievedAt,
-    cached: base.cached,
-    truncated: true,
-  });
-  if (minimalAttributed.length <= maxChars) {
-    return minimalAttributed;
-  }
-
-  const minimal = JSON.stringify({ source: base.source, truncated: true });
-  return minimal.length <= maxChars ? minimal : JSON.stringify({ truncated: true });
+  return JSON.stringify({ truncated: true });
 }
 
 export function formatToolResult(options: FormatToolResultOptions): CallToolResult {
-  const maxChars =
-    options.maxResponseChars !== undefined && options.maxResponseChars > 0
-      ? options.maxResponseChars
-      : DEFAULT_MAX_RESPONSE_CHARS;
+  const maxChars = resolveMaxChars(options.maxResponseChars);
 
   const payload: TruncatedPayload = {
     source: options.source,
@@ -286,10 +208,8 @@ export function formatToolResult(options: FormatToolResultOptions): CallToolResu
     data: options.data,
   };
 
-  const text = fitWithinBudget(payload, maxChars);
-
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: fitWithinBudget(payload, maxChars) }],
   };
 }
 
@@ -298,6 +218,7 @@ export interface FormatToolErrorOptions {
   retrievedAt?: string;
   secrets?: readonly string[];
   context?: "input" | "upstream";
+  maxResponseChars?: number;
 }
 
 interface StructuredToolError {
@@ -310,67 +231,16 @@ interface StructuredToolError {
   issues?: Array<{ path: string; message: string }>;
 }
 
-function collectErrorMessages(error: unknown, depth = 0): string {
-  if (depth > 3) {
-    return "";
-  }
-  if (error instanceof Error) {
-    const causeText =
-      "cause" in error && error.cause !== undefined
-        ? collectErrorMessages(error.cause, depth + 1)
-        : "";
-    return causeText ? `${error.message} (cause: ${causeText})` : error.message;
-  }
-  if (typeof error === "string") {
-    return error;
-  }
-  if (error !== null && typeof error === "object" && "message" in error) {
-    const msg = (error as { message?: unknown }).message;
-    if (typeof msg === "string") {
-      return msg;
-    }
-  }
-  return String(error);
-}
-
-function isRateLimitShape(
-  error: unknown,
-): error is { name: string; retryAfterSeconds: number; host?: string; message?: string } {
-  if (error instanceof RateLimitError) {
-    return true;
-  }
-  if (error !== null && typeof error === "object") {
-    const candidate = error as Record<string, unknown>;
-    return (
-      candidate["name"] === "RateLimitError" && typeof candidate["retryAfterSeconds"] === "number"
-    );
-  }
-  return false;
-}
-
-function isUpstreamHttpShape(
-  error: unknown,
-): error is { status: number; retryAfterSeconds?: number; message?: string } {
-  if (error instanceof UpstreamHttpError) {
-    return true;
-  }
-  if (error !== null && typeof error === "object") {
-    const candidate = error as Record<string, unknown>;
-    return (
-      typeof candidate["status"] === "number" &&
-      candidate["status"] >= 400 &&
-      candidate["status"] <= 599
-    );
-  }
-  return false;
+interface ErrorEnvelope {
+  source?: string;
+  retrievedAt: string;
+  error: StructuredToolError;
 }
 
 function isTimeoutError(error: unknown): boolean {
-  if (error instanceof Error || (error !== null && typeof error === "object")) {
+  if (error !== null && typeof error === "object") {
     const name = (error as { name?: unknown }).name;
-    if (name === "TimeoutError" || name === "AbortError") {
-      return true;
-    }
+    return name === "TimeoutError" || name === "AbortError";
   }
   return false;
 }
@@ -378,10 +248,7 @@ function isTimeoutError(error: unknown): boolean {
 function buildHttpErrorHint(
   status: number,
   retryAfterSeconds?: number,
-): {
-  code: string;
-  hint: string;
-} {
+): { code: string; hint: string } {
   if (status === 401 || status === 403) {
     return {
       code: "UPSTREAM_AUTH_ERROR",
@@ -409,33 +276,82 @@ function buildHttpErrorHint(
   };
 }
 
+function fitErrorWithinBudget(payload: ErrorEnvelope, maxChars: number): string {
+  const initial = serialize(payload, true);
+  if (initial.length <= maxChars) {
+    return initial;
+  }
+
+  const trimmed: ErrorEnvelope = {
+    ...payload,
+    error: { ...payload.error },
+  };
+
+  for (const cap of [2000, 512, 200, 80]) {
+    trimmed.error.message = truncateString(payload.error.message, cap);
+    if (payload.error.issues) {
+      trimmed.error.issues = payload.error.issues.map((issue) => ({
+        path: truncateString(issue.path, 64),
+        message: truncateString(issue.message, cap),
+      }));
+    }
+    const candidate = serialize(trimmed, true);
+    if (candidate.length <= maxChars) {
+      return candidate;
+    }
+  }
+
+  const fallbacks: Array<() => string> = [
+    () => serialize(trimmed, false),
+    () => serialize({ ...trimmed, error: { ...trimmed.error, issues: undefined } }, false),
+    () =>
+      JSON.stringify({
+        retrievedAt: payload.retrievedAt,
+        error: {
+          code: payload.error.code,
+          message: truncateString(payload.error.message, 80),
+        },
+      }),
+    () => JSON.stringify({ error: { code: payload.error.code } }),
+  ];
+
+  for (const build of fallbacks) {
+    const candidate = build();
+    if (candidate.length <= maxChars) {
+      return candidate;
+    }
+  }
+
+  return JSON.stringify({ error: { code: payload.error.code } });
+}
+
 export function formatToolError(
   error: unknown,
   options: FormatToolErrorOptions = {},
 ): CallToolResult {
   const retrievedAt = options.retrievedAt ?? new Date().toISOString();
+  const maxChars = resolveMaxChars(options.maxResponseChars);
   const sanitize = (text: string): string => redactSecrets(text, options.secrets);
 
   let structured: StructuredToolError;
 
-  if (isRateLimitShape(error)) {
-    const wait = Math.max(1, Math.ceil(error.retryAfterSeconds));
+  if (error instanceof RateLimitError) {
+    const wait = normalizeRetryAfterSeconds(error.retryAfterSeconds);
+    const safeHost = sanitize(error.host);
     structured = {
       code: "RATE_LIMITED",
       message: sanitize(collectErrorMessages(error)),
-      hint: `Fair-use rate limit active${error.host ? ` for ${error.host}` : ""}. Wait ${wait}s before retrying.`,
+      hint: `Fair-use rate limit active${safeHost ? ` for ${safeHost}` : ""}. Wait ${wait}s before retrying.`,
       retryAfterSeconds: wait,
-      ...(error.host ? { host: error.host } : {}),
+      ...(safeHost ? { host: safeHost } : {}),
     };
   } else if (error instanceof ZodError) {
     const isInput = options.context === "input";
     structured = {
       code: isInput ? "INVALID_INPUT" : "UPSTREAM_SCHEMA_ERROR",
-      message: sanitize(
-        isInput
-          ? "Tool input validation failed."
-          : "Upstream API payload did not match the expected schema.",
-      ),
+      message: isInput
+        ? "Tool input validation failed."
+        : "Upstream API payload did not match the expected schema.",
       hint: isInput
         ? "Check the reported input fields against the tool schema and retry."
         : "Upstream response shape changed unexpectedly. Retry later or narrow the query.",
@@ -450,7 +366,7 @@ export function formatToolError(
       message: sanitize(collectErrorMessages(error) || "Upstream request timed out."),
       hint: "The upstream public API did not respond before the timeout. Retry or narrow your query.",
     };
-  } else if (isUpstreamHttpShape(error)) {
+  } else if (error instanceof UpstreamHttpError) {
     const { code, hint } = buildHttpErrorHint(error.status, error.retryAfterSeconds);
     structured = {
       code,
@@ -469,14 +385,14 @@ export function formatToolError(
     };
   }
 
-  const payload = {
-    ...(options.source ? { source: options.source } : {}),
+  const payload: ErrorEnvelope = {
+    ...(options.source ? { source: sanitize(options.source) } : {}),
     retrievedAt,
     error: structured,
   };
 
   return {
     isError: true,
-    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: "text", text: fitErrorWithinBudget(payload, maxChars) }],
   };
 }

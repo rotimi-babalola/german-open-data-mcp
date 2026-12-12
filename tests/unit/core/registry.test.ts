@@ -1,0 +1,439 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { parseCliConfig, resolveRequestConfig } from "../../../src/core/config.js";
+import { RateLimitError, UpstreamHttpError } from "../../../src/core/errors.js";
+import { formatToolResult } from "../../../src/core/format.js";
+import {
+  READ_ONLY_TOOL_ANNOTATIONS,
+  defineTool,
+  registerToolPacks,
+  type HttpClient,
+  type ToolPack,
+} from "../../../src/core/registry.js";
+
+function parseTextPayload(result: {
+  content: Array<{ type: string; text?: string }>;
+}): Record<string, unknown> {
+  const first = result.content[0];
+  expect(first?.type).toBe("text");
+  expect(typeof first?.text).toBe("string");
+  return JSON.parse(first!.text!) as Record<string, unknown>;
+}
+
+function createFixturePacks(): ToolPack[] {
+  return [
+    {
+      id: "geo",
+      description: "Geo fixtures",
+      tools: [
+        defineTool({
+          name: "de_lookup_postcode",
+          pack: "geo",
+          title: "Lookup Postcode",
+          description: "Look up German postcodes.",
+          inputSchema: {
+            postalCode: z.string(),
+            limit: z.number().int().default(15),
+          },
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: true,
+          },
+          async execute(input, ctx) {
+            // Typed input inferred directly from inputSchema — zero casts
+            const code: string = input.postalCode;
+            const limit: number = input.limit;
+            return formatToolResult({
+              source: "openplzapi.org",
+              retrievedAt: "2026-12-12T10:00:00.000Z",
+              cached: false,
+              maxResponseChars: ctx.config.maxResponseChars,
+              data: { postalCode: code, limit, items: [{ name: "Berlin" }] },
+            });
+          },
+        }),
+      ],
+    },
+    {
+      id: "mobility",
+      description: "Mobility fixtures",
+      tools: [
+        defineTool({
+          name: "de_autobahn_status",
+          pack: "mobility",
+          title: "Autobahn Status",
+          description: "Live Autobahn traffic status.",
+          inputSchema: {
+            mode: z.enum([
+              "large",
+              "fail-auth",
+              "fail-rate-limit",
+              "fail-timeout",
+              "fail-zod",
+              "fail-cause",
+            ]),
+          },
+          annotations: READ_ONLY_TOOL_ANNOTATIONS,
+          async execute(input, ctx) {
+            if (input.mode === "fail-auth") {
+              throw new UpstreamHttpError(
+                401,
+                `Denied for X-Tankerkoenig-Api-Key: ${ctx.config.keys.tankerkoenig ?? "none"}`,
+              );
+            }
+            if (input.mode === "fail-rate-limit") {
+              throw new RateLimitError("www.tagesschau.de", 15);
+            }
+            if (input.mode === "fail-timeout") {
+              throw new DOMException(
+                `Timed out with secret ${ctx.config.keys.tankerkoenig ?? ""}`,
+                "TimeoutError",
+              );
+            }
+            if (input.mode === "fail-zod") {
+              z.object({ count: z.number() }).parse({ count: "bad" });
+            }
+            if (input.mode === "fail-cause") {
+              throw new Error("Fetch failed", {
+                cause: new Error(`ECONNREFUSED for ${ctx.config.keys.tankerkoenig ?? ""}`),
+              });
+            }
+            return formatToolResult({
+              source: "verkehr.autobahn.de",
+              retrievedAt: "2026-12-12T10:00:00.000Z",
+              maxResponseChars: 600,
+              data: {
+                items: Array.from({ length: 100 }, (_, i) => ({
+                  id: i + 1,
+                  note: "Roadwork alert on A3",
+                })),
+              },
+            });
+          },
+        }),
+      ],
+    },
+    {
+      id: "keyed",
+      description: "Optional keyed fixtures",
+      tools: [
+        defineTool({
+          name: "de_fuel_prices",
+          pack: "keyed",
+          title: "Fuel Prices",
+          description: "Live fuel prices via Tankerkoenig.",
+          inputSchema: { city: z.string() },
+          annotations: READ_ONLY_TOOL_ANNOTATIONS,
+          requiredKey: "tankerkoenig",
+          docsUrl: "https://creativecommons.tankerkoenig.de/",
+          async execute(input) {
+            return formatToolResult({
+              source: "tankerkoenig.de",
+              retrievedAt: "2026-12-12T10:00:00.000Z",
+              data: { city: input.city, cheapestE10: 1.719 },
+            });
+          },
+        }),
+        defineTool({
+          name: "de_bundestag_bills",
+          pack: "keyed",
+          title: "Bundestag Bills",
+          description: "Bundestag DIP legislative search.",
+          inputSchema: { query: z.string() },
+          annotations: READ_ONLY_TOOL_ANNOTATIONS,
+          requiredKey: "bundestagDip",
+          docsUrl: "https://dip.bundestag.de/%C3%BCber-dip/hilfe/api",
+          async execute() {
+            return formatToolResult({
+              source: "dip.bundestag.de",
+              retrievedAt: "2026-12-12T10:00:00.000Z",
+              data: { bills: [] },
+            });
+          },
+        }),
+        defineTool({
+          name: "de_lobbyregister",
+          pack: "keyed",
+          title: "Lobbyregister",
+          description: "Bundestag Lobbyregister search.",
+          inputSchema: { query: z.string() },
+          annotations: READ_ONLY_TOOL_ANNOTATIONS,
+          requiredKey: "lobbyregister",
+          docsUrl:
+            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/api-dokumentation",
+          async execute() {
+            return formatToolResult({
+              source: "lobbyregister.bundestag.de",
+              retrievedAt: "2026-12-12T10:00:00.000Z",
+              data: { entries: [] },
+            });
+          },
+        }),
+      ],
+    },
+  ];
+}
+
+async function connectTestServer(
+  config: ReturnType<typeof resolveRequestConfig>,
+  options?: Parameters<typeof registerToolPacks>[3],
+) {
+  const server = new McpServer({ name: "test-german-open-data", version: "0.1.0" });
+  const summary = registerToolPacks(server, createFixturePacks(), config, options);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test-client", version: "0.1.0" });
+
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+  return {
+    client,
+    server,
+    summary,
+    async close() {
+      await Promise.all([client.close(), server.close()]);
+    },
+  };
+}
+
+describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
+  it("registers only zero-key tools by default, enforces read-only annotations, and lists unconfigured keyed tools in availableWithKey", async () => {
+    const config = resolveRequestConfig();
+    const harness = await connectTestServer(config);
+
+    try {
+      const { tools } = await harness.client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["de_lookup_postcode", "de_autobahn_status"]);
+      for (const tool of tools) {
+        expect(tool.annotations).toEqual(READ_ONLY_TOOL_ANNOTATIONS);
+      }
+
+      expect(harness.summary.activePacks).toEqual(["geo", "mobility"]);
+      expect(harness.summary.skippedPacks).toEqual(["keyed"]);
+      expect(harness.summary.registeredTools).toEqual(["de_lookup_postcode", "de_autobahn_status"]);
+      expect(harness.summary.availableWithKey).toEqual([
+        {
+          tool: "de_fuel_prices",
+          envVar: "TANKERKOENIG_API_KEY",
+          headerName: "X-Tankerkoenig-Api-Key",
+          docsUrl: "https://creativecommons.tankerkoenig.de/",
+        },
+        {
+          tool: "de_bundestag_bills",
+          envVar: "BUNDESTAG_DIP_API_KEY",
+          headerName: "X-Bundestag-Dip-Api-Key",
+          docsUrl: "https://dip.bundestag.de/%C3%BCber-dip/hilfe/api",
+        },
+        {
+          tool: "de_lobbyregister",
+          envVar: "LOBBYREGISTER_API_KEY",
+          headerName: "X-Lobbyregister-Api-Key",
+          docsUrl:
+            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/api-dokumentation",
+        },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("unlocks only the matching keyed tool when X-Tankerkoenig-Api-Key is supplied and never leaks the secret in summary", async () => {
+    const secret = "tk-ultra-secret-value";
+    const config = resolveRequestConfig({
+      headers: new Headers({ "X-Tankerkoenig-Api-Key": secret }),
+    });
+    const harness = await connectTestServer(config);
+
+    try {
+      const { tools } = await harness.client.listTools();
+      expect(tools.map((t) => t.name)).toEqual([
+        "de_lookup_postcode",
+        "de_autobahn_status",
+        "de_fuel_prices",
+      ]);
+      expect(harness.summary.activePacks).toEqual(["geo", "mobility", "keyed"]);
+      expect(harness.summary.availableWithKey.map((item) => item.tool)).toEqual([
+        "de_bundestag_bills",
+        "de_lobbyregister",
+      ]);
+      expect(JSON.stringify(harness.summary)).not.toContain(secret);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("respects pack filtering even when keyed API keys are present and omits disabled keyed tools from availableWithKey", async () => {
+    const parsed = parseCliConfig(["--packs", "geo"], {
+      TANKERKOENIG_API_KEY: "tk-present-but-pack-excluded",
+    });
+    expect(parsed.action).toBe("run");
+    if (parsed.action !== "run") {
+      throw new Error("Expected run action");
+    }
+
+    const harness = await connectTestServer(parsed.config);
+    try {
+      const { tools } = await harness.client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["de_lookup_postcode"]);
+      expect(harness.summary.activePacks).toEqual(["geo"]);
+      expect(harness.summary.skippedPacks).toEqual(["mobility", "keyed"]);
+      expect(harness.summary.availableWithKey).toEqual([]);
+      expect(JSON.stringify(harness.summary)).not.toContain("tk-present-but-pack-excluded");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("unlocks only the matching keyed tools across Tankerkoenig, DIP, and Lobbyregister while ignoring blank keys", async () => {
+    const dipSecret = "dip-header-secret-111";
+    const lobbySecret = "lobby-env-secret-222";
+    const config = resolveRequestConfig({
+      baseEnv: {
+        TANKERKOENIG_API_KEY: "   ",
+        LOBBYREGISTER_API_KEY: lobbySecret,
+      },
+      headers: new Headers({
+        "X-Tankerkoenig-Api-Key": "",
+        "X-Bundestag-Dip-Api-Key": dipSecret,
+      }),
+    });
+    const harness = await connectTestServer(config);
+
+    try {
+      const { tools } = await harness.client.listTools();
+      expect(tools.map((t) => t.name)).toEqual([
+        "de_lookup_postcode",
+        "de_autobahn_status",
+        "de_bundestag_bills",
+        "de_lobbyregister",
+      ]);
+      expect(harness.summary.activePacks).toEqual(["geo", "mobility", "keyed"]);
+      expect(harness.summary.availableWithKey.map((item) => item.tool)).toEqual(["de_fuel_prices"]);
+      expect(JSON.stringify(harness.summary)).not.toContain(dipSecret);
+      expect(JSON.stringify(harness.summary)).not.toContain(lobbySecret);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("executes tools end-to-end with typed HttpClient, attribution, truncation, cause logging, and secret-redacted isError responses", async () => {
+    const secret = "tk-call-secret-999";
+    const customLogs: string[] = [];
+    const customLogger = {
+      debug: (msg: string, meta?: Record<string, unknown>) =>
+        customLogs.push(`${msg} ${JSON.stringify(meta ?? {})}`),
+      info: (msg: string, meta?: Record<string, unknown>) =>
+        customLogs.push(`${msg} ${JSON.stringify(meta ?? {})}`),
+      warn: (msg: string, meta?: Record<string, unknown>) =>
+        customLogs.push(`${msg} ${JSON.stringify(meta ?? {})}`),
+      error: (msg: string, meta?: Record<string, unknown>) =>
+        customLogs.push(`${msg} ${JSON.stringify(meta ?? {})}`),
+    };
+    const mockHttp: HttpClient = {
+      async fetchJson<T>(_url: string, options: { schema: z.ZodType<T> }) {
+        return {
+          data: options.schema.parse({}),
+          cached: false,
+          retrievedAt: "2026-12-12T10:00:00.000Z",
+        };
+      },
+    };
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    const config = resolveRequestConfig({
+      headers: new Headers({ "X-Tankerkoenig-Api-Key": secret }),
+    });
+    const harness = await connectTestServer(config, { logger: customLogger, http: mockHttp });
+
+    try {
+      const okCall = await harness.client.callTool({
+        name: "de_lookup_postcode",
+        arguments: { postalCode: "10115" },
+      });
+      expect(okCall.isError).toBeUndefined();
+      const okPayload = parseTextPayload(
+        okCall as { content: Array<{ type: string; text?: string }> },
+      ) as { source: string; cached: boolean; data: { postalCode: string; limit: number } };
+      expect(okPayload.source).toBe("openplzapi.org");
+      expect(okPayload.cached).toBe(false);
+      expect(okPayload.data.postalCode).toBe("10115");
+      expect(okPayload.data.limit).toBe(15);
+
+      const largeCall = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { mode: "large" },
+      });
+      expect(largeCall.isError).toBeUndefined();
+      const largeContent = (largeCall as { content: Array<{ type: string; text?: string }> })
+        .content[0];
+      expect(largeContent?.text?.length).toBeLessThanOrEqual(600);
+      const largePayload = JSON.parse(largeContent!.text!) as { truncated: boolean };
+      expect(largePayload.truncated).toBe(true);
+
+      const authErrorCall = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { mode: "fail-auth" },
+      });
+      expect(authErrorCall.isError).toBe(true);
+      const authText =
+        (authErrorCall as { content: Array<{ type: string; text?: string }> }).content[0]?.text ??
+        "";
+      expect(authText).not.toContain(secret);
+      expect(JSON.parse(authText).error.code).toBe("UPSTREAM_AUTH_ERROR");
+
+      const rlErrorCall = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { mode: "fail-rate-limit" },
+      });
+      expect(rlErrorCall.isError).toBe(true);
+      const rlPayload = parseTextPayload(
+        rlErrorCall as { content: Array<{ type: string; text?: string }> },
+      ) as {
+        error: { code: string; retryAfterSeconds: number };
+      };
+      expect(rlPayload.error.code).toBe("RATE_LIMITED");
+      expect(rlPayload.error.retryAfterSeconds).toBe(15);
+
+      const timeoutCall = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { mode: "fail-timeout" },
+      });
+      expect(timeoutCall.isError).toBe(true);
+      const timeoutText =
+        (timeoutCall as { content: Array<{ type: string; text?: string }> }).content[0]?.text ?? "";
+      expect(timeoutText).not.toContain(secret);
+      expect(JSON.parse(timeoutText).error.code).toBe("UPSTREAM_TIMEOUT");
+
+      const zodCall = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { mode: "fail-zod" },
+      });
+      expect(zodCall.isError).toBe(true);
+      const zodPayload = parseTextPayload(
+        zodCall as { content: Array<{ type: string; text?: string }> },
+      ) as {
+        error: { code: string; issues: Array<{ path: string }> };
+      };
+      expect(zodPayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
+      expect(zodPayload.error.issues[0]?.path).toBe("count");
+
+      const causeCall = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { mode: "fail-cause" },
+      });
+      expect(causeCall.isError).toBe(true);
+
+      const joinedLogs = customLogs.join("\n");
+      expect(joinedLogs).toContain("ECONNREFUSED");
+      expect(joinedLogs).not.toContain(secret);
+      expect(stdoutSpy).not.toHaveBeenCalled();
+    } finally {
+      await harness.close();
+      stdoutSpy.mockRestore();
+    }
+  });
+});

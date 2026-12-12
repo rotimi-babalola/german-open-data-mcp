@@ -53,6 +53,7 @@ export type HeadersInput =
   | Readonly<Record<string, string | readonly string[] | undefined>>;
 
 export interface ResolveRequestConfigInput {
+  baseConfig?: Partial<ServerConfig>;
   baseEnv?: EnvRecord;
   headers?: HeadersInput;
   url?: URL | string;
@@ -107,8 +108,8 @@ function readQueryParam(url: URL | string | undefined, param: string): string | 
       throw new ConfigValidationError(`Invalid request URL: "${url}"`);
     }
   }
-  const value = parsed.searchParams.get(param);
-  return value === null ? undefined : value;
+  const values = parsed.searchParams.getAll(param);
+  return values.length === 0 ? undefined : values.join(",");
 }
 
 export function parsePacksList(raw: string): Set<PackName> {
@@ -145,13 +146,15 @@ export function parsePacksList(raw: string): Set<PackName> {
 function resolveKeys(
   baseEnv: EnvRecord | undefined,
   headers: HeadersInput | undefined,
+  baseKeys?: ApiKeysConfig,
 ): ApiKeysConfig {
   const keys: ApiKeysConfig = {};
 
   for (const slot of KEY_SLOTS) {
     const resolved =
       readHeader(headers, KEY_HEADERS[slot]) ??
-      normalizeOptionalString(baseEnv?.[KEY_ENV_VARS[slot]]);
+      normalizeOptionalString(baseEnv?.[KEY_ENV_VARS[slot]]) ??
+      normalizeOptionalString(baseKeys?.[slot]);
     if (resolved !== undefined) {
       keys[slot] = resolved;
     }
@@ -161,7 +164,7 @@ function resolveKeys(
 }
 
 export function resolveRequestConfig(input: ResolveRequestConfigInput = {}): ServerConfig {
-  const { baseEnv, headers, url } = input;
+  const { baseConfig, baseEnv, headers, url } = input;
 
   const queryPacks = readQueryParam(url, "packs");
   const headerPacks = readRawHeader(headers, PACKS_HEADER);
@@ -169,16 +172,23 @@ export function resolveRequestConfig(input: ResolveRequestConfigInput = {}): Ser
 
   const rawPacks = queryPacks ?? headerPacks ?? envPacks;
   const enabledPacks =
-    rawPacks !== undefined ? parsePacksList(rawPacks) : new Set<PackName>(ALL_PACK_NAMES);
+    rawPacks !== undefined
+      ? parsePacksList(rawPacks)
+      : baseConfig?.enabledPacks !== undefined
+        ? new Set<PackName>(baseConfig.enabledPacks)
+        : new Set<PackName>(ALL_PACK_NAMES);
+
+  const envPort = normalizeOptionalString(baseEnv?.["DE_MCP_PORT"]);
+  const port = baseConfig?.port ?? (envPort !== undefined ? parsePort(envPort) : DEFAULT_PORT);
 
   return {
     transport: "http",
-    port: DEFAULT_PORT,
-    host: DEFAULT_HOST,
+    port,
+    host: baseConfig?.host ?? DEFAULT_HOST,
     enabledPacks,
-    requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-    maxResponseChars: DEFAULT_MAX_RESPONSE_CHARS,
-    keys: resolveKeys(baseEnv, headers),
+    requestTimeoutMs: baseConfig?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+    maxResponseChars: baseConfig?.maxResponseChars ?? DEFAULT_MAX_RESPONSE_CHARS,
+    keys: resolveKeys(baseEnv, headers, baseConfig?.keys),
   };
 }
 
