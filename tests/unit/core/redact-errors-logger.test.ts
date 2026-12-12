@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  RateLimitError,
+  UpstreamHttpError,
+  collectErrorMessages,
+} from "../../../src/core/errors.js";
+import { createStderrLogger } from "../../../src/core/logger.js";
+import { redactHeaders, redactSecrets, serializeRedactedJson } from "../../../src/core/redact.js";
+
+describe("redactSecrets", () => {
+  it("redacts apikey, api_key, and key query parameters case-insensitively and when URL-encoded", () => {
+    const raw =
+      "GET https://creativecommons.tankerkoenig.de/json/list.php?lat=52.5&apikey=tk-123&API_KEY=secret2&Key=secret3&rad=5 " +
+      "encoded=https%3A%2F%2Fapi.test%2Flist%3Fapikey%3Denc-secret-1%26api%5Fkey%3Denc-secret-2%26key%3Denc-secret-3%26ok%3D1";
+    const cleaned = redactSecrets(raw);
+
+    for (const secret of [
+      "tk-123",
+      "secret2",
+      "secret3",
+      "enc-secret-1",
+      "enc-secret-2",
+      "enc-secret-3",
+    ]) {
+      expect(cleaned).not.toContain(secret);
+    }
+    expect(cleaned).toContain("lat=52.5");
+    expect(cleaned).toContain("rad=5");
+    expect(cleaned).toContain("apikey=[REDACTED]");
+    expect(cleaned).toContain("API_KEY=[REDACTED]");
+    expect(cleaned).toContain("Key=[REDACTED]");
+  });
+
+  it("redacts Authorization (including multi-clause values), X-*-Api-Key headers, escaped JSON header quotes, and raw/URL-encoded extraSecrets", () => {
+    const jsonWithEscapedQuotes = JSON.stringify({
+      Authorization: 'Digest realm="api", response="digest-json-secret-999"',
+      ok: true,
+    });
+    const base64Key = "abc+def/123=";
+    const raw = [
+      "Authorization: ApiKey dip-super-secret",
+      "authorization: Bearer bearer-tok-999",
+      'Authorization: Digest realm="api", response="digest-secret-888"',
+      "X-Tankerkoenig-Api-Key: tk-header-secret",
+      "x-bundestag-dip-api-key: dip-header-secret",
+      "X-Lobbyregister-Api-Key: lobby-header-secret",
+      jsonWithEscapedQuotes,
+      `Echo raw=${base64Key} encoded=${encodeURIComponent(base64Key)}`,
+    ].join("\n");
+
+    const cleaned = redactSecrets(raw, [base64Key]);
+
+    for (const secret of [
+      "dip-super-secret",
+      "bearer-tok-999",
+      "digest-secret-888",
+      "digest-json-secret-999",
+      "tk-header-secret",
+      "dip-header-secret",
+      "lobby-header-secret",
+      base64Key,
+      encodeURIComponent(base64Key),
+    ]) {
+      expect(cleaned).not.toContain(secret);
+    }
+
+    const parsedJsonLine = JSON.parse(redactSecrets(jsonWithEscapedQuotes)) as {
+      Authorization: string;
+      ok: boolean;
+    };
+    expect(parsedJsonLine).toEqual({ Authorization: "[REDACTED]", ok: true });
+  });
+});
+
+describe("redactHeaders and serializeRedactedJson", () => {
+  it("redacts sensitive headers and preserves non-sensitive header values", () => {
+    expect(
+      redactHeaders({
+        Authorization: "Bearer abc",
+        "X-Lobbyregister-Api-Key": "lobby-999",
+        "User-Agent": "german-open-data-mcp/0.1.0",
+        "X-Debug-Url": "https://api.test/?apikey=url-secret",
+      }),
+    ).toEqual({
+      Authorization: "[REDACTED]",
+      "X-Lobbyregister-Api-Key": "[REDACTED]",
+      "User-Agent": "german-open-data-mcp/0.1.0",
+      "X-Debug-Url": "https://api.test/?apikey=[REDACTED]",
+    });
+  });
+
+  it("serializes metadata as valid JSON without dropping sibling keys when values contain header text", () => {
+    const serialized = serializeRedactedJson(
+      {
+        error: "Denied for X-Tankerkoenig-Api-Key: tk-secret-123",
+        headers: {
+          Authorization: 'Digest realm="api", response="secret-888"',
+        },
+        tool: "de_fuel_prices",
+        status: 401,
+      },
+      ["tk-secret-123"],
+    );
+
+    expect(serialized).not.toContain("tk-secret-123");
+    expect(serialized).not.toContain("secret-888");
+    const parsed = JSON.parse(serialized) as {
+      error: string;
+      headers: { Authorization: string };
+      tool: string;
+      status: number;
+    };
+    expect(parsed).toEqual({
+      error: "Denied for X-Tankerkoenig-Api-Key: [REDACTED]",
+      headers: { Authorization: "[REDACTED]" },
+      tool: "de_fuel_prices",
+      status: 401,
+    });
+  });
+
+  it("falls back safely when serializing circular objects", () => {
+    const circular: Record<string, unknown> = { note: "circular" };
+    circular["self"] = circular;
+    expect(typeof serializeRedactedJson(circular)).toBe("string");
+  });
+});
+
+describe("errors", () => {
+  it("normalizes non-finite and non-positive retryAfterSeconds in RateLimitError and UpstreamHttpError", () => {
+    expect(new RateLimitError("api.test", Number.NaN).retryAfterSeconds).toBe(1);
+    expect(new RateLimitError("api.test", Number.POSITIVE_INFINITY).retryAfterSeconds).toBe(1);
+    expect(new RateLimitError("api.test", 0).retryAfterSeconds).toBe(1);
+    expect(new RateLimitError("api.test", 2.2).retryAfterSeconds).toBe(3);
+
+    const httpErr = new UpstreamHttpError(429, "Too Many Requests", {
+      url: "https://api.test/v1?apikey=url-leak",
+      retryAfterSeconds: Number.NaN,
+    });
+    expect(httpErr.url).toBe("https://api.test/v1?apikey=[REDACTED]");
+    expect(httpErr.retryAfterSeconds).toBeUndefined();
+  });
+
+  it("collects nested error causes without leading whitespace on empty outer messages and guards circular causes", () => {
+    const emptyOuter = new Error("", { cause: new Error("ECONNREFUSED") });
+    expect(collectErrorMessages(emptyOuter)).toBe("ECONNREFUSED");
+
+    const circular = new Error("Loop");
+    (circular as { cause?: unknown }).cause = circular;
+    expect(collectErrorMessages(circular)).toContain("Loop");
+
+    expect(collectErrorMessages({ message: "plain object error" })).toBe("plain object error");
+  });
+});
+
+describe("createStderrLogger", () => {
+  it("writes exclusively to stderr via console.error, keeps meta valid JSON, redacts secrets, and never writes to stdout", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    try {
+      const logger = createStderrLogger({ secrets: ["raw-secret-token"] });
+      logger.info("Fetching https://example.test/?apikey=query-secret-1", {
+        headers: { Authorization: 'Digest realm="api", response="hdr-secret-2"' },
+        error: "Denied for X-Tankerkoenig-Api-Key: inline-hdr-secret",
+        note: "Contains raw-secret-token",
+        tool: "de_fuel_prices",
+      });
+      logger.warn("Warn with X-Bundestag-Dip-Api-Key: dip-secret-3");
+      logger.error("Error with api_key=err-secret-4");
+      logger.debug("Debug trace");
+
+      expect(errorSpy).toHaveBeenCalledTimes(4);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(stdoutSpy).not.toHaveBeenCalled();
+
+      const firstLine = String(errorSpy.mock.calls[0]?.[0] ?? "");
+      const metaStart = firstLine.indexOf("{");
+      expect(metaStart).toBeGreaterThan(-1);
+      const parsedMeta = JSON.parse(firstLine.slice(metaStart)) as {
+        headers: { Authorization: string };
+        error: string;
+        note: string;
+        tool: string;
+      };
+      expect(parsedMeta.tool).toBe("de_fuel_prices");
+      expect(parsedMeta.headers.Authorization).toBe("[REDACTED]");
+      expect(parsedMeta.error).toBe("Denied for X-Tankerkoenig-Api-Key: [REDACTED]");
+
+      const logged = errorSpy.mock.calls.map((args) => args.join(" ")).join("\n");
+      for (const secret of [
+        "query-secret-1",
+        "hdr-secret-2",
+        "inline-hdr-secret",
+        "raw-secret-token",
+        "dip-secret-3",
+        "err-secret-4",
+      ]) {
+        expect(logged).not.toContain(secret);
+      }
+      expect(logged).toContain("[REDACTED]");
+    } finally {
+      errorSpy.mockRestore();
+      logSpy.mockRestore();
+      stdoutSpy.mockRestore();
+    }
+  });
+});
