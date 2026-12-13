@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { DEFAULT_MAX_RESPONSE_CHARS } from "./config.js";
 import {
   RateLimitError,
+  ToolInputError,
   UpstreamHttpError,
   collectErrorMessages,
   isTimeoutError,
@@ -337,6 +338,20 @@ export function formatToolError(
       hint: `Fair-use rate limit active${safeHost ? ` for ${safeHost}` : ""}. Wait ${wait}s before retrying.`,
       retryAfterSeconds: wait,
       ...(safeHost ? { host: safeHost } : {}),
+    };
+  } else if (error instanceof ToolInputError) {
+    structured = {
+      code: "INVALID_INPUT",
+      message: sanitize(error.message || "Tool input validation failed."),
+      hint: "Check the reported input fields against the tool schema and retry.",
+      ...(error.issues.length > 0
+        ? {
+            issues: error.issues.slice(0, 10).map((issue) => ({
+              path: issue.path || "(root)",
+              message: sanitize(issue.message),
+            })),
+          }
+        : {}),
     };
   } else if (error instanceof ZodError) {
     const isInput = options.context === "input";

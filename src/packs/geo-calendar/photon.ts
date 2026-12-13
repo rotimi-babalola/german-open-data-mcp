@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { ToolInputError } from "../../core/errors.js";
 import { formatToolError, formatToolResult } from "../../core/format.js";
-import { createHttpClient, type HttpClient } from "../../core/http.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 
 export const PHOTON_SOURCE = "photon.komoot.io";
@@ -21,17 +21,10 @@ export interface NormalizedGeocodeMatch {
   lon: number;
 }
 
-export interface ResolvedCityCoords {
-  lat: number;
-  lon: number;
-  label: string;
-  name: string;
-  city?: string;
-  state?: string;
-  country: string;
+export type ResolvedCityCoords = Omit<NormalizedGeocodeMatch, "street" | "postcode"> & {
   cached: boolean;
   retrievedAt: string;
-}
+};
 
 const latSchema = z
   .number({ required_error: "lat is required when mode is 'reverse'." })
@@ -49,14 +42,20 @@ const langSchema = z.enum(["de", "en"]).default("de");
 const limitSchema = z.number().int().min(1).max(20).default(5);
 const germanyOnlySchema = z.boolean().default(true);
 
+const forwardQuerySchema = z
+  .string({ required_error: "query is required when mode is 'forward'." })
+  .trim()
+  .min(2, "query must be at least 2 characters.");
+
+export const cityQuerySchema = z.string().trim().min(2, "city must be at least 2 characters.");
+
 const geocodeInputShape = {
   mode: z
     .enum(["forward", "reverse"])
     .describe(
       "Geocoding direction: 'forward' (text query -> coords) or 'reverse' (coords -> place)",
     ),
-  query: z
-    .string()
+  query: forwardQuerySchema
     .optional()
     .describe("Place, address, or city name to geocode (required when mode is 'forward')"),
   lat: latSchema
@@ -75,10 +74,7 @@ const geocodeInputShape = {
 const geocodeDiscriminatedSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("forward"),
-    query: z
-      .string({ required_error: "query is required when mode is 'forward'." })
-      .trim()
-      .min(2, "query must be at least 2 characters."),
+    query: forwardQuerySchema,
     lang: langSchema,
     limit: limitSchema,
     germanyOnly: germanyOnlySchema,
@@ -92,7 +88,7 @@ const geocodeDiscriminatedSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-const cityQuerySchema = z.string().trim().min(2, "city must be at least 2 characters.");
+type GeocodeRequest = z.infer<typeof geocodeDiscriminatedSchema>;
 
 const photonFeatureSchema = z.object({
   type: z.literal("Feature"),
@@ -101,16 +97,16 @@ const photonFeatureSchema = z.object({
     coordinates: z.tuple([z.number().finite(), z.number().finite()]),
   }),
   properties: z.object({
-    name: z.string().optional(),
-    street: z.string().optional(),
-    housenumber: z.string().optional(),
-    postcode: z.string().optional(),
-    city: z.string().optional(),
-    town: z.string().optional(),
-    village: z.string().optional(),
-    locality: z.string().optional(),
-    state: z.string().optional(),
-    country: z.string().optional(),
+    name: z.string().nullish(),
+    street: z.string().nullish(),
+    housenumber: z.string().nullish(),
+    postcode: z.string().nullish(),
+    city: z.string().nullish(),
+    town: z.string().nullish(),
+    village: z.string().nullish(),
+    locality: z.string().nullish(),
+    state: z.string().nullish(),
+    country: z.string().nullish(),
   }),
 });
 
@@ -121,8 +117,8 @@ const photonResponseSchema = z.object({
 
 type PhotonFeature = z.infer<typeof photonFeatureSchema>;
 
-function trimOptional(value: string | undefined): string | undefined {
-  if (value === undefined) {
+function trimOptional(value: string | null | undefined): string | undefined {
+  if (value === undefined || value === null) {
     return undefined;
   }
   const trimmed = value.trim();
@@ -130,8 +126,8 @@ function trimOptional(value: string | undefined): string | undefined {
 }
 
 function formatStreet(
-  street: string | undefined,
-  housenumber: string | undefined,
+  street: string | null | undefined,
+  housenumber: string | null | undefined,
 ): string | undefined {
   const cleanStreet = trimOptional(street);
   if (!cleanStreet) {
@@ -168,16 +164,18 @@ function buildLabel(parts: {
   pushUnique(parts.street);
 
   if (parts.postcode && parts.city) {
+    const postcodeKey = parts.postcode.toLowerCase();
     const cityKey = parts.city.toLowerCase();
-    if (!seen.has(cityKey)) {
+    if (!seen.has(postcodeKey) && !seen.has(cityKey)) {
+      seen.add(postcodeKey);
       seen.add(cityKey);
       segments.push(`${parts.postcode} ${parts.city}`);
     } else {
       pushUnique(parts.postcode);
+      pushUnique(parts.city);
     }
-  } else if (parts.postcode) {
-    pushUnique(parts.postcode);
   } else {
+    pushUnique(parts.postcode);
     pushUnique(parts.city);
   }
 
@@ -221,60 +219,46 @@ function normalizePhotonFeature(feature: PhotonFeature): NormalizedGeocodeMatch 
   };
 }
 
-function buildForwardUrl(options: {
-  query: string;
-  lang: "de" | "en";
-  limit: number;
-  germanyOnly: boolean;
-}): string {
-  const url = new URL(PHOTON_FORWARD_URL);
-  url.searchParams.set("q", options.query);
-  url.searchParams.set("lang", options.lang);
-  url.searchParams.set("limit", String(options.limit));
-  if (options.germanyOnly) {
+function buildPhotonUrl(request: GeocodeRequest): string {
+  const url = new URL(request.mode === "forward" ? PHOTON_FORWARD_URL : PHOTON_REVERSE_URL);
+  if (request.mode === "forward") {
+    url.searchParams.set("q", request.query);
+  } else {
+    url.searchParams.set("lat", String(request.lat));
+    url.searchParams.set("lon", String(request.lon));
+  }
+  url.searchParams.set("lang", request.lang);
+  url.searchParams.set("limit", String(request.limit));
+  if (request.mode === "forward" && request.germanyOnly) {
     url.searchParams.set("bbox", GERMANY_BBOX);
   }
   return url.toString();
-}
-
-function buildReverseUrl(options: {
-  lat: number;
-  lon: number;
-  lang: "de" | "en";
-  limit: number;
-}): string {
-  const url = new URL(PHOTON_REVERSE_URL);
-  url.searchParams.set("lat", String(options.lat));
-  url.searchParams.set("lon", String(options.lon));
-  url.searchParams.set("lang", options.lang);
-  url.searchParams.set("limit", String(options.limit));
-  return url.toString();
-}
-
-function resolveHttpClient(ctx: ToolContext): HttpClient {
-  return (
-    ctx.http ??
-    createHttpClient({
-      requestTimeoutMs: ctx.config.requestTimeoutMs,
-      logger: ctx.logger,
-    })
-  );
 }
 
 export async function resolveCityCoords(
   city: string,
   ctx: ToolContext,
 ): Promise<ResolvedCityCoords | null> {
-  const validatedCity = cityQuerySchema.parse(city);
-  const http = resolveHttpClient(ctx);
-  const url = buildForwardUrl({
-    query: validatedCity,
+  const parsedCity = cityQuerySchema.safeParse(city);
+  if (!parsedCity.success) {
+    throw new ToolInputError(
+      parsedCity.error.issues[0]?.message ?? "Invalid city query.",
+      parsedCity.error.issues.map((issue) => ({
+        path: issue.path.join(".") || "city",
+        message: issue.message,
+      })),
+    );
+  }
+
+  const url = buildPhotonUrl({
+    mode: "forward",
+    query: parsedCity.data,
     lang: "de",
     limit: 1,
     germanyOnly: true,
   });
 
-  const response = await http.fetchJson(url, {
+  const response = await ctx.http.fetchJson(url, {
     schema: photonResponseSchema,
     ttlSeconds: PHOTON_TTL_SECONDS,
   });
@@ -317,23 +301,7 @@ export const geocodeTool = defineTool({
     }
 
     const request = parsed.data;
-    const http = resolveHttpClient(ctx);
-    const url =
-      request.mode === "forward"
-        ? buildForwardUrl({
-            query: request.query,
-            lang: request.lang,
-            limit: request.limit,
-            germanyOnly: request.germanyOnly,
-          })
-        : buildReverseUrl({
-            lat: request.lat,
-            lon: request.lon,
-            lang: request.lang,
-            limit: request.limit,
-          });
-
-    const response = await http.fetchJson(url, {
+    const response = await ctx.http.fetchJson(buildPhotonUrl(request), {
       schema: photonResponseSchema,
       ttlSeconds: PHOTON_TTL_SECONDS,
     });

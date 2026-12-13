@@ -4,6 +4,21 @@ export function normalizeRetryAfterSeconds(seconds: number): number {
   return Number.isFinite(seconds) ? Math.max(1, Math.ceil(seconds)) : 1;
 }
 
+export interface ToolInputIssue {
+  path: string;
+  message: string;
+}
+
+export class ToolInputError extends Error {
+  readonly issues: readonly ToolInputIssue[];
+
+  constructor(message: string, issues: readonly ToolInputIssue[] = []) {
+    super(message);
+    this.name = "ToolInputError";
+    this.issues = issues;
+  }
+}
+
 export class RateLimitError extends Error {
   readonly host: string;
   readonly retryAfterSeconds: number;

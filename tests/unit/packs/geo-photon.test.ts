@@ -1,81 +1,28 @@
-import { readFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveRequestConfig } from "../../../src/core/config.js";
-import { createHttpClient } from "../../../src/core/http.js";
-import { createStderrLogger } from "../../../src/core/logger.js";
-import {
-  READ_ONLY_TOOL_ANNOTATIONS,
-  registerToolPacks,
-  type ToolContext,
-  type ToolPack,
-} from "../../../src/core/registry.js";
+import { z } from "zod";
+import { ToolInputError } from "../../../src/core/errors.js";
+import { formatToolResult } from "../../../src/core/format.js";
+import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../../src/core/registry.js";
 import {
   GERMANY_BBOX,
+  cityQuerySchema,
   geocodeTool,
   resolveCityCoords,
 } from "../../../src/packs/geo-calendar/photon.js";
+import {
+  createToolTestHarness,
+  jsonResponse,
+  loadJsonFixture,
+  parseToolPayload,
+} from "../../helpers/mcp-tool-harness.js";
 
-function loadFixture(name: string): unknown {
-  const url = new URL(`../../fixtures/geo-calendar/${name}`, import.meta.url);
-  return JSON.parse(readFileSync(url, "utf8")) as unknown;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function parseToolPayload(result: {
-  content: Array<{ type: string; text?: string }>;
-}): Record<string, unknown> {
-  const first = result.content[0];
-  expect(first?.type).toBe("text");
-  expect(typeof first?.text).toBe("string");
-  return JSON.parse(first!.text!) as Record<string, unknown>;
-}
-
-async function createPhotonHarness(options?: { omitHttp?: boolean }) {
-  const config = resolveRequestConfig();
-  const logger = createStderrLogger();
-  const http = options?.omitHttp
-    ? undefined
-    : createHttpClient({
-        requestTimeoutMs: config.requestTimeoutMs,
-        edgeCache: null,
-        logger,
-      });
-
-  const geoPack: ToolPack = {
-    id: "geo",
-    description: "Photon geo test pack",
+function createPhotonHarness(options?: { omitHttp?: boolean }) {
+  return createToolTestHarness({
+    packId: "geo",
     tools: [geocodeTool],
-  };
-
-  const server = new McpServer({ name: "test-photon", version: "0.1.0" });
-  registerToolPacks(server, [geoPack], config, http ? { http, logger } : { logger });
-
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test-client", version: "0.1.0" });
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
-  const ctx: ToolContext = {
-    config,
-    logger,
-    ...(http ? { http } : {}),
-  };
-
-  return {
-    client,
-    ctx,
-    async close() {
-      await Promise.all([client.close(), server.close()]);
-    },
-  };
+    serverName: "test-photon",
+    ...(options?.omitHttp !== undefined ? { omitHttp: options.omitHttp } : {}),
+  });
 }
 
 afterEach(() => {
@@ -97,7 +44,7 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
   });
 
   it("forward-geocodes with Germany bbox by default, converts GeoJSON [lon, lat], deduplicates label, and strips OSM noise", async () => {
-    const berlinFixture = loadFixture("photon-forward-berlin.json");
+    const berlinFixture = loadJsonFixture("geo-calendar/photon-forward-berlin.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(berlinFixture));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -143,7 +90,7 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
   });
 
   it("omits bbox when germanyOnly is false, forwards lang/limit, and resolves OSM town fallback for city", async () => {
-    const globalFixture = loadFixture("photon-forward-global.json");
+    const globalFixture = loadJsonFixture("geo-calendar/photon-forward-global.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(globalFixture));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -201,7 +148,7 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
   });
 
   it("reverse-geocodes asymmetric German coordinates via /reverse and formats street + housenumber", async () => {
-    const reverseFixture = loadFixture("photon-reverse-brandenburg-gate.json");
+    const reverseFixture = loadJsonFixture("geo-calendar/photon-reverse-brandenburg-gate.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(reverseFixture));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -249,6 +196,83 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
     }
   });
 
+  it("avoids duplicate postcodes in labels and handles null properties, missing name, and village fallback", async () => {
+    const edgeFeatureCollection = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [13.38886, 52.532614] },
+          properties: {
+            name: "10115",
+            postcode: "10115",
+            city: "Berlin",
+            state: "Berlin",
+            country: "Deutschland",
+            street: null,
+            housenumber: null,
+          },
+        },
+        {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [11.0969, 47.4917] },
+          properties: {
+            name: null,
+            street: "Hauptstraße",
+            housenumber: "7",
+            postcode: "82467",
+            village: "Farchant",
+            state: "Bayern",
+            country: "Deutschland",
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(edgeFeatureCollection));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createPhotonHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_geocode",
+        arguments: { mode: "forward", query: "10115", limit: 2 },
+      });
+
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload(
+        result as { content: Array<{ type: string; text?: string }> },
+      );
+      expect(payload.data).toEqual({
+        count: 2,
+        results: [
+          {
+            label: "10115, Berlin, Deutschland",
+            name: "10115",
+            postcode: "10115",
+            city: "Berlin",
+            state: "Berlin",
+            country: "Deutschland",
+            lat: 52.532614,
+            lon: 13.38886,
+          },
+          {
+            label: "Hauptstraße 7, 82467 Farchant, Bayern, Deutschland",
+            name: "Hauptstraße 7",
+            street: "Hauptstraße 7",
+            postcode: "82467",
+            city: "Farchant",
+            state: "Bayern",
+            country: "Deutschland",
+            lat: 47.4917,
+            lon: 11.0969,
+          },
+        ],
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("rejects mismatched mode arguments and out-of-range coordinates before touching the network", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -272,12 +296,8 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
       });
       expect(blankQuery.isError).toBe(true);
       expect(
-        (
-          parseToolPayload(blankQuery as { content: Array<{ type: string; text?: string }> }) as {
-            error: { code: string };
-          }
-        ).error.code,
-      ).toBe("INVALID_INPUT");
+        (blankQuery as { content: Array<{ type: string; text?: string }> }).content[0]?.text,
+      ).toContain("query");
 
       const shortQuery = await harness.client.callTool({
         name: "de_geocode",
@@ -285,12 +305,8 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
       });
       expect(shortQuery.isError).toBe(true);
       expect(
-        (
-          parseToolPayload(shortQuery as { content: Array<{ type: string; text?: string }> }) as {
-            error: { code: string };
-          }
-        ).error.code,
-      ).toBe("INVALID_INPUT");
+        (shortQuery as { content: Array<{ type: string; text?: string }> }).content[0]?.text,
+      ).toContain("query");
 
       const missingCoords = await harness.client.callTool({
         name: "de_geocode",
@@ -324,7 +340,7 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-13T14:00:00.000Z"));
 
-    const berlinFixture = loadFixture("photon-forward-berlin.json");
+    const berlinFixture = loadJsonFixture("geo-calendar/photon-forward-berlin.json");
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(berlinFixture))
@@ -368,7 +384,7 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
   });
 
   it("returns a normal empty result for empty FeatureCollection and converts upstream 4xx, 5xx, and schema errors cleanly", async () => {
-    const emptyFixture = loadFixture("photon-empty.json");
+    const emptyFixture = loadJsonFixture("geo-calendar/photon-empty.json");
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(emptyFixture))
@@ -423,16 +439,46 @@ describe("de_geocode via real McpServer + InMemoryTransport + createHttpClient",
       await harness.close();
     }
   });
+
+  it("reuses the registry default HttpClient cache across calls when options.http is omitted", async () => {
+    const berlinFixture = loadJsonFixture("geo-calendar/photon-forward-berlin.json");
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(berlinFixture));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createPhotonHarness({ omitHttp: true });
+    try {
+      const first = parseToolPayload(
+        (await harness.client.callTool({
+          name: "de_geocode",
+          arguments: { mode: "forward", query: "Berlin" },
+        })) as { content: Array<{ type: string; text?: string }> },
+      );
+      const second = parseToolPayload(
+        (await harness.client.callTool({
+          name: "de_geocode",
+          arguments: { mode: "forward", query: "Berlin" },
+        })) as { content: Array<{ type: string; text?: string }> },
+      );
+
+      expect(first.cached).toBe(false);
+      expect(second.cached).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      await harness.close();
+    }
+  });
 });
 
 describe("resolveCityCoords shared helper", () => {
   it("resolves a German city via Germany-bounded Photon and shares the 1-hour cache with de_geocode", async () => {
-    const berlinFixture = loadFixture("photon-forward-berlin.json");
+    const berlinFixture = loadJsonFixture("geo-calendar/photon-forward-berlin.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(berlinFixture));
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createPhotonHarness();
     try {
+      expect(cityQuerySchema.parse("  Berlin  ")).toBe("Berlin");
+
       const resolved = await resolveCityCoords("  Berlin  ", harness.ctx);
       expect(resolved).toEqual({
         lat: 52.520008,
@@ -467,15 +513,45 @@ describe("resolveCityCoords shared helper", () => {
     }
   });
 
-  it("returns null when Photon returns zero matches, rejects blank/short city before network, and works without injected ctx.http", async () => {
-    const emptyFixture = loadFixture("photon-empty.json");
+  it("returns null when Photon returns zero matches, throws ToolInputError on invalid city, and formats as INVALID_INPUT when propagated through registerToolPacks", async () => {
+    const emptyFixture = loadJsonFixture("geo-calendar/photon-empty.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(emptyFixture));
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createPhotonHarness({ omitHttp: true });
+    const callerTool = defineTool({
+      name: "de_mock_city_consumer",
+      pack: "geo",
+      title: "Mock City Consumer",
+      description: "Calls resolveCityCoords directly to verify error classification.",
+      inputSchema: { city: z.string() },
+      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+      async execute(input, ctx) {
+        const coords = await resolveCityCoords(input.city, ctx);
+        return formatToolResult({ source: "photon.komoot.io", data: coords });
+      },
+    });
+
+    const harness = await createToolTestHarness({
+      packId: "geo",
+      tools: [callerTool],
+      serverName: "test-city-consumer",
+    });
+
     try {
-      await expect(resolveCityCoords("   ", harness.ctx)).rejects.toThrow();
-      await expect(resolveCityCoords("A", harness.ctx)).rejects.toThrow();
+      await expect(resolveCityCoords("   ", harness.ctx)).rejects.toBeInstanceOf(ToolInputError);
+      await expect(resolveCityCoords("A", harness.ctx)).rejects.toBeInstanceOf(ToolInputError);
+
+      const invalidCityCall = await harness.client.callTool({
+        name: "de_mock_city_consumer",
+        arguments: { city: "   " },
+      });
+      expect(invalidCityCall.isError).toBe(true);
+      const invalidCityPayload = parseToolPayload(
+        invalidCityCall as { content: Array<{ type: string; text?: string }> },
+      ) as { error: { code: string; issues: Array<{ path: string; message: string }> } };
+      expect(invalidCityPayload.error.code).toBe("INVALID_INPUT");
+      expect(invalidCityPayload.error.issues[0]?.path).toBe("city");
+
       expect(fetchMock).not.toHaveBeenCalled();
 
       const missing = await resolveCityCoords("Nowhereville", harness.ctx);
