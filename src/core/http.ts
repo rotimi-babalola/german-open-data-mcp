@@ -1,4 +1,12 @@
 import { ZodError, type z } from "zod";
+import {
+  TtlLruCache,
+  readCachedJson,
+  resolveCachePlan,
+  writeCachedJson,
+  type CacheStats,
+  type CachedJsonEnvelope,
+} from "./cache.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "./config.js";
 import {
   UpstreamHttpError,
@@ -45,9 +53,14 @@ export interface CreateHttpClientOptions {
   requestTimeoutMs?: number;
   version?: string;
   userAgent?: string;
+  cache?: TtlLruCache<CachedJsonEnvelope>;
   logger?: Logger;
   secrets?: readonly string[];
   now?: () => number;
+}
+
+export interface PoliteHttpClient extends HttpClient {
+  getCacheStats(): CacheStats;
 }
 
 interface PreparedRequest {
@@ -207,7 +220,7 @@ async function executeUpstreamFetch<T>(
   schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   now: () => number,
   logger: Logger,
-): Promise<T> {
+): Promise<{ data: T; rawJson: unknown }> {
   const { parsedUrl, redactedUrl, method, headers, body, timeoutMs, secrets } = prepared;
 
   let response: Response;
@@ -258,7 +271,8 @@ async function executeUpstreamFetch<T>(
   }
 
   try {
-    return schema.parse(rawJson);
+    const data = schema.parse(rawJson);
+    return { data, rawJson };
   } catch (error: unknown) {
     if (error instanceof ZodError) {
       const scrubbedError = scrubZodError(error, secrets);
@@ -276,7 +290,7 @@ async function executeUpstreamFetch<T>(
   }
 }
 
-export function createHttpClient(options: CreateHttpClientOptions = {}): HttpClient {
+export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteHttpClient {
   const defaultTimeoutMs = resolvePositiveFinite(
     options.requestTimeoutMs,
     DEFAULT_REQUEST_TIMEOUT_MS,
@@ -285,6 +299,7 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): HttpCli
   const baseSecrets = options.secrets ?? [];
   const logger = options.logger ?? createStderrLogger({ secrets: baseSecrets });
   const now = options.now ?? Date.now;
+  const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
 
   async function fetchJson<T>(
     url: string,
@@ -296,14 +311,45 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): HttpCli
       baseSecrets,
     });
 
-    const data = await executeUpstreamFetch(prepared, callOptions.schema, now, logger);
+    const cachePlan = resolveCachePlan({
+      method: prepared.method,
+      parsedUrl: prepared.parsedUrl,
+      ...(prepared.body !== undefined ? { body: prepared.body } : {}),
+      ...(callOptions.cacheKey !== undefined ? { customCacheKey: callOptions.cacheKey } : {}),
+      ...(callOptions.ttlSeconds !== undefined ? { ttlSeconds: callOptions.ttlSeconds } : {}),
+    });
+
+    if (cachePlan !== undefined) {
+      const hit = readCachedJson({
+        plan: cachePlan,
+        memoryCache: cache,
+        schema: callOptions.schema,
+      });
+      if (hit !== undefined) {
+        return { ...hit, cached: true };
+      }
+    }
+
+    const { data, rawJson } = await executeUpstreamFetch(prepared, callOptions.schema, now, logger);
+
+    const retrievedAt = new Date(now()).toISOString();
+    if (cachePlan !== undefined) {
+      writeCachedJson({
+        plan: cachePlan,
+        memoryCache: cache,
+        envelope: { raw: rawJson, retrievedAt },
+      });
+    }
 
     return {
       data,
       cached: false,
-      retrievedAt: new Date(now()).toISOString(),
+      retrievedAt,
     };
   }
 
-  return { fetchJson };
+  return {
+    fetchJson,
+    getCacheStats: () => cache.getStats(),
+  };
 }
