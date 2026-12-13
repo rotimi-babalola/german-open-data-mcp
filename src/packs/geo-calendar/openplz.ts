@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { formatToolError, formatToolResult } from "../../core/format.js";
-import { createHttpClient, type HttpClient } from "../../core/http.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 import { resolveBundeslandCodeFromAgsKey, resolveBundeslandCodeFromName } from "./bundesland.js";
 
@@ -79,7 +78,6 @@ const openPlzLocalitiesResponseSchema = z.array(openPlzLocalitySchema);
 const openPlzStreetsResponseSchema = z.array(openPlzStreetSchema);
 
 type OpenPlzLocalityItem = z.infer<typeof openPlzLocalitySchema>;
-type OpenPlzStreetItem = z.infer<typeof openPlzStreetSchema>;
 
 function formatPostalCodeParam(postalCode: string): string {
   return postalCode.length === 5 ? postalCode : `^${postalCode}`;
@@ -122,14 +120,22 @@ function buildOpenPlzUrl(
   return url.toString();
 }
 
-function resolveHttpClient(ctx: ToolContext): HttpClient {
-  return (
-    ctx.http ??
-    createHttpClient({
-      requestTimeoutMs: ctx.config.requestTimeoutMs,
-      logger: ctx.logger,
-    })
-  );
+async function fetchAndNormalize<T>(
+  ctx: ToolContext,
+  url: string,
+  schema: z.ZodType<T[]>,
+  limit: number,
+  normalize: (item: T) => NormalizedPostcodeMatch,
+): Promise<{ results: NormalizedPostcodeMatch[]; retrievedAt: string; cached: boolean }> {
+  const response = await ctx.http.fetchJson(url, {
+    schema,
+    ttlSeconds: OPENPLZ_TTL_SECONDS,
+  });
+  return {
+    results: response.data.slice(0, limit).map(normalize),
+    retrievedAt: response.retrievedAt,
+    cached: response.cached,
+  };
 }
 
 export const lookupPostcodeTool = defineTool({
@@ -153,43 +159,31 @@ export const lookupPostcodeTool = defineTool({
     const { postalCode, locality, street, limit } = parsed.data;
     const formattedPostalCode =
       postalCode !== undefined ? formatPostalCodeParam(postalCode) : undefined;
-    const http = resolveHttpClient(ctx);
 
-    let results: NormalizedPostcodeMatch[];
-    let retrievedAt: string;
-    let cached: boolean;
-
-    if (street !== undefined) {
-      const url = buildOpenPlzUrl(
-        "Streets",
-        { name: street, postalCode: formattedPostalCode, locality },
-        limit,
-      );
-      const response = await http.fetchJson(url, {
-        schema: openPlzStreetsResponseSchema,
-        ttlSeconds: OPENPLZ_TTL_SECONDS,
-      });
-      results = response.data
-        .slice(0, limit)
-        .map((item: OpenPlzStreetItem) => normalizeBaseRecord(item, item.locality, item.name));
-      retrievedAt = response.retrievedAt;
-      cached = response.cached;
-    } else {
-      const url = buildOpenPlzUrl(
-        "Localities",
-        { postalCode: formattedPostalCode, name: locality },
-        limit,
-      );
-      const response = await http.fetchJson(url, {
-        schema: openPlzLocalitiesResponseSchema,
-        ttlSeconds: OPENPLZ_TTL_SECONDS,
-      });
-      results = response.data
-        .slice(0, limit)
-        .map((item: OpenPlzLocalityItem) => normalizeBaseRecord(item, item.name));
-      retrievedAt = response.retrievedAt;
-      cached = response.cached;
-    }
+    const { results, retrievedAt, cached } =
+      street !== undefined
+        ? await fetchAndNormalize(
+            ctx,
+            buildOpenPlzUrl(
+              "Streets",
+              { name: street, postalCode: formattedPostalCode, locality },
+              limit,
+            ),
+            openPlzStreetsResponseSchema,
+            limit,
+            (item) => normalizeBaseRecord(item, item.locality, item.name),
+          )
+        : await fetchAndNormalize(
+            ctx,
+            buildOpenPlzUrl(
+              "Localities",
+              { postalCode: formattedPostalCode, name: locality },
+              limit,
+            ),
+            openPlzLocalitiesResponseSchema,
+            limit,
+            (item) => normalizeBaseRecord(item, item.name),
+          );
 
     return formatToolResult({
       source: OPENPLZ_SOURCE,

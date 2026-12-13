@@ -1,74 +1,27 @@
-import { readFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveRequestConfig } from "../../../src/core/config.js";
-import { createHttpClient } from "../../../src/core/http.js";
-import {
-  READ_ONLY_TOOL_ANNOTATIONS,
-  registerToolPacks,
-  type ToolPack,
-} from "../../../src/core/registry.js";
+import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
 import {
   BUNDESLAENDER,
   BUNDESLAND_CODES,
   BundeslandCode,
-  getBundeslandByCode,
   resolveBundeslandCodeFromAgsKey,
   resolveBundeslandCodeFromName,
 } from "../../../src/packs/geo-calendar/bundesland.js";
 import { lookupPostcodeTool } from "../../../src/packs/geo-calendar/openplz.js";
+import {
+  createToolTestHarness,
+  jsonResponse,
+  loadJsonFixture,
+  parseToolPayload,
+} from "../../helpers/mcp-tool-harness.js";
 
-function loadFixture(name: string): unknown {
-  const url = new URL(`../../fixtures/geo-calendar/${name}`, import.meta.url);
-  return JSON.parse(readFileSync(url, "utf8")) as unknown;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function parseToolPayload(result: {
-  content: Array<{ type: string; text?: string }>;
-}): Record<string, unknown> {
-  const first = result.content[0];
-  expect(first?.type).toBe("text");
-  expect(typeof first?.text).toBe("string");
-  return JSON.parse(first!.text!) as Record<string, unknown>;
-}
-
-async function createOpenPlzHarness(options?: { omitHttp?: boolean }) {
-  const config = resolveRequestConfig();
-  const http = options?.omitHttp
-    ? undefined
-    : createHttpClient({
-        requestTimeoutMs: config.requestTimeoutMs,
-        edgeCache: null,
-      });
-
-  const geoPack: ToolPack = {
-    id: "geo",
-    description: "Geo test pack",
+function createOpenPlzHarness(options?: { omitHttp?: boolean }) {
+  return createToolTestHarness({
+    packId: "geo",
     tools: [lookupPostcodeTool],
-  };
-
-  const server = new McpServer({ name: "test-openplz", version: "0.1.0" });
-  registerToolPacks(server, [geoPack], config, http ? { http } : {});
-
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test-client", version: "0.1.0" });
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
-  return {
-    client,
-    async close() {
-      await Promise.all([client.close(), server.close()]);
-    },
-  };
+    serverName: "test-openplz",
+    ...(options?.omitHttp !== undefined ? { omitHttp: options.omitHttp } : {}),
+  });
 }
 
 afterEach(() => {
@@ -107,7 +60,7 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
     expect(() => BundeslandCode.parse("")).toThrow();
   });
 
-  it("maps all 16 states to exact German/English names, 2-digit AGS keys (01..16), mehr-schulferien slugs, and Tagesschau regionIds (1..16)", () => {
+  it("maps all 16 states to exact German/English names, 2-digit AGS keys (01..16), and mehr-schulferien slugs", () => {
     const expectedAllStates = [
       {
         code: "BW",
@@ -115,7 +68,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Baden-Württemberg",
         agsKey: "08",
         schulferienSlug: "baden-wuerttemberg",
-        tagesschauRegionId: 1,
       },
       {
         code: "BY",
@@ -123,7 +75,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Bavaria",
         agsKey: "09",
         schulferienSlug: "bayern",
-        tagesschauRegionId: 2,
       },
       {
         code: "BE",
@@ -131,7 +82,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Berlin",
         agsKey: "11",
         schulferienSlug: "berlin",
-        tagesschauRegionId: 3,
       },
       {
         code: "BB",
@@ -139,7 +89,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Brandenburg",
         agsKey: "12",
         schulferienSlug: "brandenburg",
-        tagesschauRegionId: 4,
       },
       {
         code: "HB",
@@ -147,7 +96,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Bremen",
         agsKey: "04",
         schulferienSlug: "bremen",
-        tagesschauRegionId: 5,
       },
       {
         code: "HH",
@@ -155,7 +103,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Hamburg",
         agsKey: "02",
         schulferienSlug: "hamburg",
-        tagesschauRegionId: 6,
       },
       {
         code: "HE",
@@ -163,7 +110,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Hesse",
         agsKey: "06",
         schulferienSlug: "hessen",
-        tagesschauRegionId: 7,
       },
       {
         code: "MV",
@@ -171,7 +117,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Mecklenburg-Western Pomerania",
         agsKey: "13",
         schulferienSlug: "mecklenburg-vorpommern",
-        tagesschauRegionId: 8,
       },
       {
         code: "NI",
@@ -179,7 +124,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Lower Saxony",
         agsKey: "03",
         schulferienSlug: "niedersachsen",
-        tagesschauRegionId: 9,
       },
       {
         code: "NW",
@@ -187,7 +131,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "North Rhine-Westphalia",
         agsKey: "05",
         schulferienSlug: "nordrhein-westfalen",
-        tagesschauRegionId: 10,
       },
       {
         code: "RP",
@@ -195,7 +138,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Rhineland-Palatinate",
         agsKey: "07",
         schulferienSlug: "rheinland-pfalz",
-        tagesschauRegionId: 11,
       },
       {
         code: "SL",
@@ -203,7 +145,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Saarland",
         agsKey: "10",
         schulferienSlug: "saarland",
-        tagesschauRegionId: 12,
       },
       {
         code: "SN",
@@ -211,7 +152,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Saxony",
         agsKey: "14",
         schulferienSlug: "sachsen",
-        tagesschauRegionId: 13,
       },
       {
         code: "ST",
@@ -219,7 +159,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Saxony-Anhalt",
         agsKey: "15",
         schulferienSlug: "sachsen-anhalt",
-        tagesschauRegionId: 14,
       },
       {
         code: "SH",
@@ -227,7 +166,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Schleswig-Holstein",
         agsKey: "01",
         schulferienSlug: "schleswig-holstein",
-        tagesschauRegionId: 15,
       },
       {
         code: "TH",
@@ -235,11 +173,10 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
         nameEn: "Thuringia",
         agsKey: "16",
         schulferienSlug: "thueringen",
-        tagesschauRegionId: 16,
       },
     ] as const;
 
-    const entries = BUNDESLAND_CODES.map((code) => getBundeslandByCode(code));
+    const entries = BUNDESLAND_CODES.map((code) => BUNDESLAENDER[code]);
     expect(entries).toEqual(expectedAllStates);
 
     for (const expected of expectedAllStates) {
@@ -251,9 +188,6 @@ describe("BundeslandCode & 16-state metadata catalog", () => {
 
     expect(entries.map((entry) => entry.agsKey).sort()).toEqual(
       Array.from({ length: 16 }, (_, idx) => String(idx + 1).padStart(2, "0")),
-    );
-    expect(entries.map((entry) => entry.tagesschauRegionId)).toEqual(
-      Array.from({ length: 16 }, (_, idx) => idx + 1),
     );
   });
 
@@ -289,7 +223,7 @@ describe("de_lookup_postcode via real McpServer + InMemoryTransport + createHttp
   });
 
   it("queries /de/Localities for exact 5-digit postcodes and normalizes city-states with null district", async () => {
-    const berlinFixture = loadFixture("openplz-localities-berlin.json");
+    const berlinFixture = loadJsonFixture("geo-calendar/openplz-localities-berlin.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(berlinFixture));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -332,7 +266,7 @@ describe("de_lookup_postcode via real McpServer + InMemoryTransport + createHttp
   });
 
   it("anchors 2–4 digit postcode prefixes, URL-encodes umlauts, respects limit, and handles omitted district", async () => {
-    const munichFixture = loadFixture("openplz-localities-munich.json");
+    const munichFixture = loadJsonFixture("geo-calendar/openplz-localities-munich.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(munichFixture));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -374,7 +308,7 @@ describe("de_lookup_postcode via real McpServer + InMemoryTransport + createHttp
   });
 
   it("routes to /de/Streets when street is supplied and includes normalized street and district", async () => {
-    const streetsFixture = loadFixture("openplz-streets.json");
+    const streetsFixture = loadJsonFixture("geo-calendar/openplz-streets.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(streetsFixture));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -414,6 +348,48 @@ describe("de_lookup_postcode via real McpServer + InMemoryTransport + createHttp
             district: "Köln",
             federalState: { code: "NW", name: "Nordrhein-Westfalen" },
             street: "Torstraße",
+          },
+        ],
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("falls back to state name lookup and handles null municipality cleanly", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse([
+        {
+          name: "CustomTown",
+          postalCode: "99998",
+          municipality: null,
+          district: null,
+          federalState: { key: "unknown-key", name: "Thüringen" },
+        },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createOpenPlzHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_lookup_postcode",
+        arguments: { postalCode: "99998" },
+      });
+
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload(
+        result as { content: Array<{ type: string; text?: string }> },
+      );
+      expect(payload.data).toEqual({
+        count: 1,
+        results: [
+          {
+            postalCode: "99998",
+            locality: "CustomTown",
+            municipality: null,
+            district: null,
+            federalState: { code: "TH", name: "Thüringen" },
           },
         ],
       });
@@ -471,7 +447,7 @@ describe("de_lookup_postcode via real McpServer + InMemoryTransport + createHttp
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-13T12:00:00.000Z"));
 
-    const berlinFixture = loadFixture("openplz-localities-berlin.json");
+    const berlinFixture = loadJsonFixture("geo-calendar/openplz-localities-berlin.json");
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(berlinFixture))
@@ -571,18 +547,28 @@ describe("de_lookup_postcode via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("falls back to a local HttpClient when ctx.http is not injected", async () => {
-    const berlinFixture = loadFixture("openplz-localities-berlin.json");
+  it("reuses the registry default HttpClient cache across calls when options.http is omitted", async () => {
+    const berlinFixture = loadJsonFixture("geo-calendar/openplz-localities-berlin.json");
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(berlinFixture));
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createOpenPlzHarness({ omitHttp: true });
     try {
-      const result = await harness.client.callTool({
-        name: "de_lookup_postcode",
-        arguments: { postalCode: "10115" },
-      });
-      expect(result.isError).toBeUndefined();
+      const first = parseToolPayload(
+        (await harness.client.callTool({
+          name: "de_lookup_postcode",
+          arguments: { postalCode: "10115" },
+        })) as { content: Array<{ type: string; text?: string }> },
+      );
+      const second = parseToolPayload(
+        (await harness.client.callTool({
+          name: "de_lookup_postcode",
+          arguments: { postalCode: "10115" },
+        })) as { content: Array<{ type: string; text?: string }> },
+      );
+
+      expect(first.cached).toBe(false);
+      expect(second.cached).toBe(true);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
       await harness.close();
