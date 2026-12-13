@@ -1,0 +1,42 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-84.873283, 38.200905]
+      },
+      "properties": {
+        "osm_id": 124450,
+        "osm_type": "R",
+        "osm_key": "place",
+        "osm_value": "city",
+        "name": "Frankfort",
+        "city": "Frankfort",
+        "state": "Kentucky",
+        "country": "United States",
+        "countrycode": "US"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [11.576124, 48.137154]
+      },
+      "properties": {
+        "osm_id": 12345,
+        "osm_type": "N",
+        "osm_key": "place",
+        "osm_value": "town",
+        "name": "Garmisch-Partenkirchen",
+        "town": "Garmisch-Partenkirchen",
+        "postcode": "82467",
+        "state": "Bavaria",
+        "country": "Germany",
+        "countrycode": "DE"
+      }
+    }
+  ]
+}
