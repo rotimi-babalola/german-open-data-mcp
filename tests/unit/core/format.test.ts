@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { RateLimitError, UpstreamHttpError } from "../../../src/core/errors.js";
+import { RateLimitError, ToolInputError, UpstreamHttpError } from "../../../src/core/errors.js";
 import { formatToolError, formatToolResult } from "../../../src/core/format.js";
 
 function parseTextPayload(result: {
@@ -318,6 +318,22 @@ describe("formatToolError", () => {
         "INVALID_INPUT",
       );
     }
+
+    const helperInputErr = formatToolError(
+      new ToolInputError("city must be at least 2 characters (leak=city-secret)", [
+        { path: "city", message: "city must be at least 2 characters" },
+      ]),
+      { secrets: ["city-secret"] },
+    );
+    expect(helperInputErr.isError).toBe(true);
+    const helperInputPayload = parseTextPayload(helperInputErr) as {
+      error: { code: string; message: string; issues: Array<{ path: string; message: string }> };
+    };
+    expect(helperInputPayload.error.code).toBe("INVALID_INPUT");
+    expect(helperInputPayload.error.message).not.toContain("city-secret");
+    expect(helperInputPayload.error.issues).toEqual([
+      { path: "city", message: "city must be at least 2 characters" },
+    ]);
 
     const stringErr = formatToolError("raw throw with key=raw-throw-secret");
     const stringText = stringErr.content[0]?.type === "text" ? stringErr.content[0].text : "";

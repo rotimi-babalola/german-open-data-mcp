@@ -1,0 +1,28 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [13.377704, 52.516275]
+      },
+      "properties": {
+        "osm_id": 240109189,
+        "osm_type": "W",
+        "osm_key": "historic",
+        "osm_value": "monument",
+        "type": "house",
+        "name": "Brandenburger Tor",
+        "street": "Pariser Platz",
+        "housenumber": "1",
+        "postcode": "10117",
+        "city": "Berlin",
+        "state": "Berlin",
+        "country": "Deutschland",
+        "countrycode": "DE",
+        "extent": [13.3765, 52.5168, 13.3789, 52.5158]
+      }
+    }
+  ]
+}
