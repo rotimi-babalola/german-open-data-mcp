@@ -38,6 +38,22 @@ export class UpstreamHttpError extends Error {
   }
 }
 
+export type TimeoutErrorName = "TimeoutError" | "AbortError";
+
+export function getTimeoutErrorName(error: unknown): TimeoutErrorName | undefined {
+  if (error !== null && typeof error === "object") {
+    const name = (error as { name?: unknown }).name;
+    if (name === "TimeoutError" || name === "AbortError") {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+export function isTimeoutError(error: unknown): boolean {
+  return getTimeoutErrorName(error) !== undefined;
+}
+
 export function collectErrorMessages(error: unknown, depth = 0): string {
   if (depth > 3) {
     return "";

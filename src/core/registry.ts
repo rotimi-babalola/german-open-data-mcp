@@ -11,8 +11,11 @@ import {
 } from "./config.js";
 import { collectErrorMessages } from "./errors.js";
 import { formatToolError } from "./format.js";
+import type { HttpClient } from "./http.js";
 import { createStderrLogger, type Logger } from "./logger.js";
 import { redactSecrets } from "./redact.js";
+
+export type { HttpClient } from "./http.js";
 
 export const READ_ONLY_TOOL_ANNOTATIONS = {
   readOnlyHint: true,
@@ -22,26 +25,6 @@ export const READ_ONLY_TOOL_ANNOTATIONS = {
 } as const satisfies ToolAnnotations;
 
 export type ReadOnlyToolAnnotations = typeof READ_ONLY_TOOL_ANNOTATIONS;
-
-export interface FetchJsonOptions<T> {
-  schema: z.ZodType<T>;
-  ttlSeconds?: number;
-  timeoutMs?: number;
-  headers?: Record<string, string>;
-  method?: "GET" | "POST";
-  body?: unknown;
-  cacheKey?: string;
-}
-
-export interface FetchJsonResult<T> {
-  data: T;
-  cached: boolean;
-  retrievedAt: string;
-}
-
-export interface HttpClient {
-  fetchJson<T>(url: string, options: FetchJsonOptions<T>): Promise<FetchJsonResult<T>>;
-}
 
 export interface ToolContext {
   config: ServerConfig;

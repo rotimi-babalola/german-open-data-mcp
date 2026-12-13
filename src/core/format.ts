@@ -5,6 +5,7 @@ import {
   RateLimitError,
   UpstreamHttpError,
   collectErrorMessages,
+  isTimeoutError,
   normalizeRetryAfterSeconds,
 } from "./errors.js";
 import { redactSecrets } from "./redact.js";
@@ -235,14 +236,6 @@ interface ErrorEnvelope {
   source?: string;
   retrievedAt: string;
   error: StructuredToolError;
-}
-
-function isTimeoutError(error: unknown): boolean {
-  if (error !== null && typeof error === "object") {
-    const name = (error as { name?: unknown }).name;
-    return name === "TimeoutError" || name === "AbortError";
-  }
-  return false;
 }
 
 function buildHttpErrorHint(
