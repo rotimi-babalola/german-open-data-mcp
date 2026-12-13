@@ -1,0 +1,16 @@
+[
+  {
+    "name": "Berlin",
+    "postalCode": "10115",
+    "municipality": {
+      "key": "11000000",
+      "name": "Berlin, Stadt"
+    },
+    "district": null,
+    "governmentRegion": null,
+    "federalState": {
+      "key": "11",
+      "name": "Berlin"
+    }
+  }
+]
