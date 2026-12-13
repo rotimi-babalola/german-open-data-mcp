@@ -7,6 +7,7 @@ import { resolveRequestConfig } from "../../src/core/config.js";
 import { formatToolResult } from "../../src/core/format.js";
 import { createHttpClient } from "../../src/core/http.js";
 import { createStderrLogger } from "../../src/core/logger.js";
+import { HostRateLimiter } from "../../src/core/rate-limiter.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
   defineTool,
@@ -154,6 +155,83 @@ describe("HTTP client + MCP server end-to-end integration (InMemoryTransport)", 
       expect(stdoutSpy).not.toHaveBeenCalled();
     } finally {
       await Promise.all([client.close(), server.close()]);
+    }
+  });
+
+  it("surfaces RATE_LIMITED in MCP tool responses and recovers after token refill", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-12T12:00:00.000Z"));
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const limiter = new HostRateLimiter();
+    for (let i = 0; i < 50; i += 1) {
+      limiter.consume("www.tagesschau.de");
+    }
+
+    const http = createHttpClient({ rateLimiter: limiter });
+    const schema = z.object({ ok: z.boolean() });
+    const config = resolveRequestConfig();
+    const server = new McpServer({ name: "test-rl-mcp", version: "0.1.0" });
+
+    registerToolPacks(
+      server,
+      [
+        {
+          id: "civic",
+          description: "Civic test pack",
+          tools: [
+            defineTool({
+              name: "de_news",
+              pack: "civic",
+              title: "German News",
+              description: "Fetch Tagesschau news",
+              inputSchema: { page: z.number().int() },
+              annotations: READ_ONLY_TOOL_ANNOTATIONS,
+              async execute(input, ctx) {
+                const res = await ctx.http!.fetchJson(
+                  `https://www.tagesschau.de/api2u/news/?page=${input.page}`,
+                  { schema },
+                );
+                return formatToolResult({
+                  source: "tagesschau.de",
+                  cached: res.cached,
+                  retrievedAt: res.retrievedAt,
+                  data: res.data,
+                });
+              },
+            }),
+          ],
+        },
+      ],
+      config,
+      { http },
+    );
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const mcpClient = new Client({ name: "test-client", version: "0.1.0" });
+    await Promise.all([server.connect(serverTransport), mcpClient.connect(clientTransport)]);
+
+    try {
+      const rlResult = await mcpClient.callTool({ name: "de_news", arguments: { page: 999 } });
+      expect(rlResult.isError).toBe(true);
+      const payload = JSON.parse(
+        (rlResult as { content: Array<{ text: string }> }).content[0]!.text,
+      ) as { error: { code: string; host: string; retryAfterSeconds: number } };
+      expect(payload.error.code).toBe("RATE_LIMITED");
+      expect(payload.error.host).toBe("www.tagesschau.de");
+      expect(payload.error.retryAfterSeconds).toBe(72);
+
+      vi.advanceTimersByTime(72_000);
+      const recovered = await mcpClient.callTool({ name: "de_news", arguments: { page: 999 } });
+      expect(recovered.isError).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      await Promise.all([mcpClient.close(), server.close()]);
     }
   });
 });
