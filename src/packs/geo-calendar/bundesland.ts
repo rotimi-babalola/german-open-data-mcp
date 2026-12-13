@@ -28,7 +28,6 @@ export interface BundeslandInfo {
   readonly nameEn: string;
   readonly agsKey: string;
   readonly schulferienSlug: string;
-  readonly tagesschauRegionId: number;
 }
 
 export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = Object.freeze({
@@ -38,7 +37,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Baden-Württemberg",
     agsKey: "08",
     schulferienSlug: "baden-wuerttemberg",
-    tagesschauRegionId: 1,
   }),
   BY: Object.freeze({
     code: "BY",
@@ -46,7 +44,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Bavaria",
     agsKey: "09",
     schulferienSlug: "bayern",
-    tagesschauRegionId: 2,
   }),
   BE: Object.freeze({
     code: "BE",
@@ -54,7 +51,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Berlin",
     agsKey: "11",
     schulferienSlug: "berlin",
-    tagesschauRegionId: 3,
   }),
   BB: Object.freeze({
     code: "BB",
@@ -62,7 +58,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Brandenburg",
     agsKey: "12",
     schulferienSlug: "brandenburg",
-    tagesschauRegionId: 4,
   }),
   HB: Object.freeze({
     code: "HB",
@@ -70,7 +65,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Bremen",
     agsKey: "04",
     schulferienSlug: "bremen",
-    tagesschauRegionId: 5,
   }),
   HH: Object.freeze({
     code: "HH",
@@ -78,7 +72,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Hamburg",
     agsKey: "02",
     schulferienSlug: "hamburg",
-    tagesschauRegionId: 6,
   }),
   HE: Object.freeze({
     code: "HE",
@@ -86,7 +79,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Hesse",
     agsKey: "06",
     schulferienSlug: "hessen",
-    tagesschauRegionId: 7,
   }),
   MV: Object.freeze({
     code: "MV",
@@ -94,7 +86,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Mecklenburg-Western Pomerania",
     agsKey: "13",
     schulferienSlug: "mecklenburg-vorpommern",
-    tagesschauRegionId: 8,
   }),
   NI: Object.freeze({
     code: "NI",
@@ -102,7 +93,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Lower Saxony",
     agsKey: "03",
     schulferienSlug: "niedersachsen",
-    tagesschauRegionId: 9,
   }),
   NW: Object.freeze({
     code: "NW",
@@ -110,7 +100,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "North Rhine-Westphalia",
     agsKey: "05",
     schulferienSlug: "nordrhein-westfalen",
-    tagesschauRegionId: 10,
   }),
   RP: Object.freeze({
     code: "RP",
@@ -118,7 +107,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Rhineland-Palatinate",
     agsKey: "07",
     schulferienSlug: "rheinland-pfalz",
-    tagesschauRegionId: 11,
   }),
   SL: Object.freeze({
     code: "SL",
@@ -126,7 +114,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Saarland",
     agsKey: "10",
     schulferienSlug: "saarland",
-    tagesschauRegionId: 12,
   }),
   SN: Object.freeze({
     code: "SN",
@@ -134,7 +121,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Saxony",
     agsKey: "14",
     schulferienSlug: "sachsen",
-    tagesschauRegionId: 13,
   }),
   ST: Object.freeze({
     code: "ST",
@@ -142,7 +128,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Saxony-Anhalt",
     agsKey: "15",
     schulferienSlug: "sachsen-anhalt",
-    tagesschauRegionId: 14,
   }),
   SH: Object.freeze({
     code: "SH",
@@ -150,7 +135,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Schleswig-Holstein",
     agsKey: "01",
     schulferienSlug: "schleswig-holstein",
-    tagesschauRegionId: 15,
   }),
   TH: Object.freeze({
     code: "TH",
@@ -158,7 +142,6 @@ export const BUNDESLAENDER: Readonly<Record<BundeslandCode, BundeslandInfo>> = O
     nameEn: "Thuringia",
     agsKey: "16",
     schulferienSlug: "thueringen",
-    tagesschauRegionId: 16,
   }),
 });
 
@@ -173,22 +156,10 @@ const NAME_TO_CODE: ReadonlyMap<string, BundeslandCode> = new Map(
   }),
 );
 
-export function getBundeslandByCode(code: BundeslandCode): BundeslandInfo {
-  return BUNDESLAENDER[code];
-}
-
 export function resolveBundeslandCodeFromAgsKey(agsKey: string): BundeslandCode | undefined {
-  const normalized = agsKey.trim();
-  if (normalized.length === 0) {
-    return undefined;
-  }
-  return AGS_KEY_TO_CODE.get(normalized);
+  return AGS_KEY_TO_CODE.get(agsKey.trim());
 }
 
 export function resolveBundeslandCodeFromName(name: string): BundeslandCode | undefined {
-  const normalized = name.trim().toLowerCase();
-  if (normalized.length === 0) {
-    return undefined;
-  }
-  return NAME_TO_CODE.get(normalized);
+  return NAME_TO_CODE.get(name.trim().toLowerCase());
 }
