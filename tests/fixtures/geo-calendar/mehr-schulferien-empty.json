@@ -1,0 +1,12 @@
+{
+  "data": [],
+  "meta": {
+    "api_version": "2.1",
+    "location": {
+      "id": 2,
+      "name": "Bayern",
+      "slug": "bayern",
+      "type": "federal_state"
+    }
+  }
+}

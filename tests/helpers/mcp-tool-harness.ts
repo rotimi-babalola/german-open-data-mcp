@@ -34,15 +34,29 @@ export function parseToolPayload(result: {
   return JSON.parse(first!.text!) as Record<string, unknown>;
 }
 
-export interface CreateToolHarnessOptions {
-  packId: PackName;
-  tools: readonly AnyToolDefinition[];
+export type CreateToolHarnessOptions = (
+  | {
+      packId: PackName;
+      tools: readonly AnyToolDefinition[];
+      packs?: never;
+    }
+  | {
+      packs: readonly ToolPack[];
+      packId?: never;
+      tools?: never;
+    }
+) & {
   serverName?: string;
   omitHttp?: boolean;
-}
+  enabledPacks?: string;
+};
 
 export async function createToolTestHarness(options: CreateToolHarnessOptions) {
-  const config = resolveRequestConfig();
+  const config = resolveRequestConfig({
+    ...(options.enabledPacks !== undefined
+      ? { headers: { "X-Mcp-Packs": options.enabledPacks } }
+      : {}),
+  });
   const logger = createStderrLogger();
   const injectedHttp: HttpClient | undefined = options.omitHttp
     ? undefined
@@ -52,19 +66,21 @@ export async function createToolTestHarness(options: CreateToolHarnessOptions) {
         logger,
       });
 
-  const pack: ToolPack = {
-    id: options.packId,
-    description: `${options.packId} test pack`,
-    tools: options.tools,
-  };
+  const packsToRegister: readonly ToolPack[] = options.packs ?? [
+    {
+      id: options.packId,
+      description: `${options.packId} test pack`,
+      tools: options.tools,
+    },
+  ];
 
   const server = new McpServer({
-    name: options.serverName ?? `test-${options.packId}`,
+    name: options.serverName ?? `test-${packsToRegister[0]?.id ?? "mcp"}`,
     version: "0.1.0",
   });
-  registerToolPacks(
+  const summary = registerToolPacks(
     server,
-    [pack],
+    packsToRegister,
     config,
     injectedHttp !== undefined ? { http: injectedHttp, logger } : { logger },
   );
@@ -87,6 +103,7 @@ export async function createToolTestHarness(options: CreateToolHarnessOptions) {
 
   return {
     client,
+    summary,
     ctx,
     async close() {
       await Promise.all([client.close(), server.close()]);

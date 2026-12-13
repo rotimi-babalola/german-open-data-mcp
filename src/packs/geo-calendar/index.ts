@@ -1,0 +1,25 @@
+import type { ToolPack } from "../../core/registry.js";
+import { publicHolidaysTool } from "./holidays.js";
+import { lookupPostcodeTool } from "./openplz.js";
+import { geocodeTool } from "./photon.js";
+import { schoolHolidaysTool } from "./school-holidays.js";
+
+export {
+  BUNDESLAENDER,
+  BUNDESLAND_CODES,
+  BundeslandCode,
+  resolveBundeslandCodeFromAgsKey,
+  resolveBundeslandCodeFromName,
+  type BundeslandInfo,
+} from "./bundesland.js";
+export { publicHolidaysTool } from "./holidays.js";
+export { lookupPostcodeTool } from "./openplz.js";
+export { geocodeTool, resolveCityCoords, type ResolvedCityCoords } from "./photon.js";
+export { schoolHolidaysTool } from "./school-holidays.js";
+
+export const geoCalendarPack: ToolPack = Object.freeze({
+  id: "geo",
+  description:
+    "German postal codes, forward/reverse geocoding, public holidays, and state school vacations (OpenPLZ, Photon, Feiertage, Mehr-Schulferien).",
+  tools: Object.freeze([lookupPostcodeTool, geocodeTool, publicHolidaysTool, schoolHolidaysTool]),
+});
