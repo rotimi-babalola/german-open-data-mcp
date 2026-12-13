@@ -1,0 +1,38 @@
+[
+  {
+    "name": "München",
+    "postalCode": "80331",
+    "municipality": {
+      "key": "09162000",
+      "name": "München, Landeshauptstadt"
+    },
+    "governmentRegion": {
+      "key": "091",
+      "name": "Oberbayern"
+    },
+    "federalState": {
+      "key": "09",
+      "name": "Bayern"
+    }
+  },
+  {
+    "name": "Garching b.München",
+    "postalCode": "85748",
+    "municipality": {
+      "key": "09184119",
+      "name": "Garching b.München, St"
+    },
+    "district": {
+      "key": "09184",
+      "name": "München"
+    },
+    "governmentRegion": {
+      "key": "091",
+      "name": "Oberbayern"
+    },
+    "federalState": {
+      "key": "09",
+      "name": "Bayern"
+    }
+  }
+]

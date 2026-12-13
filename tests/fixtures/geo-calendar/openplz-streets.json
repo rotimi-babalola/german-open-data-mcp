@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Torstraße",
+    "postalCode": "10119",
+    "locality": "Berlin",
+    "borough": "Mitte",
+    "suburb": "Mitte",
+    "municipality": {
+      "key": "11000000",
+      "name": "Berlin, Stadt"
+    },
+    "district": null,
+    "governmentRegion": null,
+    "federalState": {
+      "key": "11",
+      "name": "Berlin"
+    }
+  },
+  {
+    "name": "Torstraße",
+    "postalCode": "50670",
+    "locality": "Köln",
+    "borough": "Innenstadt",
+    "suburb": "Neustadt-Nord",
+    "municipality": {
+      "key": "05315000",
+      "name": "Köln, Stadt"
+    },
+    "district": {
+      "key": "05315",
+      "name": "Köln"
+    },
+    "governmentRegion": {
+      "key": "053",
+      "name": "Köln"
+    },
+    "federalState": {
+      "key": "05",
+      "name": "Nordrhein-Westfalen"
+    }
+  }
+]

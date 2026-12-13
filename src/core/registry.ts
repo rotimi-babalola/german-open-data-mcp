@@ -11,7 +11,7 @@ import {
 } from "./config.js";
 import { collectErrorMessages } from "./errors.js";
 import { formatToolError } from "./format.js";
-import type { HttpClient } from "./http.js";
+import { createHttpClient, type HttpClient } from "./http.js";
 import { createStderrLogger, type Logger } from "./logger.js";
 import { redactSecrets } from "./redact.js";
 
@@ -29,7 +29,7 @@ export type ReadOnlyToolAnnotations = typeof READ_ONLY_TOOL_ANNOTATIONS;
 export interface ToolContext {
   config: ServerConfig;
   logger: Logger;
-  http?: HttpClient;
+  http: HttpClient;
 }
 
 export type ToolInputShape = Record<string, z.ZodTypeAny>;
@@ -105,10 +105,17 @@ export function registerToolPacks(
 ): RegistrationSummary {
   const activeSecrets = collectActiveSecrets(config.keys);
   const logger = options.logger ?? createStderrLogger({ secrets: activeSecrets });
+  const http =
+    options.http ??
+    createHttpClient({
+      requestTimeoutMs: config.requestTimeoutMs,
+      logger,
+      secrets: activeSecrets,
+    });
   const ctx: ToolContext = {
     config,
     logger,
-    ...(options.http !== undefined ? { http: options.http } : {}),
+    http,
   };
 
   const activePacks: PackName[] = [];

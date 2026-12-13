@@ -436,4 +436,70 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
       stdoutSpy.mockRestore();
     }
   });
+
+  it("provides a single default HttpClient on ctx.http when options.http is omitted so caching persists across calls", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const observedClients = new Set<HttpClient>();
+    const cachingPack: ToolPack = {
+      id: "geo",
+      description: "Default HttpClient check",
+      tools: [
+        defineTool({
+          name: "de_default_http_check",
+          pack: "geo",
+          title: "Default HTTP check",
+          description: "Verifies shared default ctx.http.",
+          inputSchema: {},
+          annotations: READ_ONLY_TOOL_ANNOTATIONS,
+          async execute(_input, ctx) {
+            observedClients.add(ctx.http);
+            const res = await ctx.http.fetchJson("https://example.test/data", {
+              schema: z.object({ ok: z.boolean() }),
+              ttlSeconds: 60,
+            });
+            return formatToolResult({
+              source: "example.test",
+              retrievedAt: res.retrievedAt,
+              cached: res.cached,
+              data: res.data,
+            });
+          },
+        }),
+      ],
+    };
+
+    const server = new McpServer({ name: "test-default-http", version: "0.1.0" });
+    registerToolPacks(server, [cachingPack], resolveRequestConfig());
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "0.1.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const first = parseTextPayload(
+        (await client.callTool({ name: "de_default_http_check", arguments: {} })) as {
+          content: Array<{ type: string; text?: string }>;
+        },
+      );
+      const second = parseTextPayload(
+        (await client.callTool({ name: "de_default_http_check", arguments: {} })) as {
+          content: Array<{ type: string; text?: string }>;
+        },
+      );
+
+      expect(observedClients.size).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(first.cached).toBe(false);
+      expect(second.cached).toBe(true);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+      vi.unstubAllGlobals();
+    }
+  });
 });
