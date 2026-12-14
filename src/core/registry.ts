@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   KEY_ENV_VARS,
   KEY_HEADERS,
@@ -36,16 +36,21 @@ export type ToolInputShape = Record<string, z.ZodTypeAny>;
 
 export type InferToolInput<TShape extends ToolInputShape> = z.output<z.ZodObject<TShape>>;
 
-export interface ToolDefinition<TShape extends ToolInputShape = ToolInputShape> {
+export interface ToolDefinition<
+  TShape extends ToolInputShape = ToolInputShape,
+  TValidated = InferToolInput<TShape>,
+> {
   readonly name: string;
   readonly pack: PackName;
   readonly title: string;
   readonly description: string;
+  readonly source?: string;
   readonly inputSchema: TShape;
+  readonly validateInput?: z.ZodType<TValidated, z.ZodTypeDef, unknown>;
   readonly annotations?: ReadOnlyToolAnnotations;
   readonly requiredKey?: ApiKeySlot;
   readonly docsUrl?: string;
-  execute(input: InferToolInput<TShape>, ctx: ToolContext): Promise<CallToolResult>;
+  execute(input: TValidated, ctx: ToolContext): Promise<CallToolResult>;
 }
 
 export interface AnyToolDefinition {
@@ -53,6 +58,7 @@ export interface AnyToolDefinition {
   readonly pack: PackName;
   readonly title: string;
   readonly description: string;
+  readonly source?: string;
   readonly inputSchema: ToolInputShape;
   readonly annotations?: ReadOnlyToolAnnotations;
   readonly requiredKey?: ApiKeySlot;
@@ -60,10 +66,44 @@ export interface AnyToolDefinition {
   execute(input: Record<string, unknown>, ctx: ToolContext): Promise<CallToolResult>;
 }
 
+export function defineTool<TShape extends ToolInputShape, TValidated>(
+  definition: ToolDefinition<TShape, TValidated> & {
+    readonly validateInput: z.ZodType<TValidated, z.ZodTypeDef, unknown>;
+  },
+): AnyToolDefinition;
 export function defineTool<TShape extends ToolInputShape>(
-  definition: ToolDefinition<TShape>,
+  definition: ToolDefinition<TShape, InferToolInput<TShape>> & {
+    readonly validateInput?: undefined;
+  },
+): AnyToolDefinition;
+export function defineTool<TShape extends ToolInputShape, TValidated = InferToolInput<TShape>>(
+  definition: ToolDefinition<TShape, TValidated>,
 ): AnyToolDefinition {
-  return definition as unknown as AnyToolDefinition;
+  const validator =
+    definition.validateInput ??
+    (z.object(definition.inputSchema) as unknown as z.ZodType<TValidated, z.ZodTypeDef, unknown>);
+  return {
+    name: definition.name,
+    pack: definition.pack,
+    title: definition.title,
+    description: definition.description,
+    inputSchema: definition.inputSchema,
+    ...(definition.source !== undefined ? { source: definition.source } : {}),
+    ...(definition.annotations !== undefined ? { annotations: definition.annotations } : {}),
+    ...(definition.requiredKey !== undefined ? { requiredKey: definition.requiredKey } : {}),
+    ...(definition.docsUrl !== undefined ? { docsUrl: definition.docsUrl } : {}),
+    async execute(rawInput, ctx) {
+      const parsed = validator.safeParse(rawInput);
+      if (!parsed.success) {
+        return formatToolError(parsed.error, {
+          context: "input",
+          ...(definition.source !== undefined ? { source: definition.source } : {}),
+          maxResponseChars: ctx.config.maxResponseChars,
+        });
+      }
+      return definition.execute(parsed.data, ctx);
+    },
+  };
 }
 
 export interface ToolPack {
@@ -164,6 +204,7 @@ export function registerToolPacks(
             const safeError = redactSecrets(collectErrorMessages(error), activeSecrets);
             logger.error(`Tool "${tool.name}" failed`, { error: safeError });
             return formatToolError(error, {
+              ...(tool.source !== undefined ? { source: tool.source } : {}),
               secrets: activeSecrets,
               maxResponseChars: config.maxResponseChars,
             });

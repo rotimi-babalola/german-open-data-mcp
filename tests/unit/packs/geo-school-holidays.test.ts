@@ -118,9 +118,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       expect(calledUrl.searchParams.has("start_date")).toBe(false);
       expect(calledUrl.searchParams.has("end_date")).toBe(false);
 
-      const payload = parseToolPayload(
-        result as { content: Array<{ type: string; text?: string }> },
-      );
+      const payload = parseToolPayload(result);
       expect(payload.source).toBe("mehr-schulferien.de");
       expect(payload.cached).toBe(false);
       expect(payload.data).toEqual({
@@ -202,9 +200,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         );
         expect(calledUrl.searchParams.get("type")).toBe("vacation");
 
-        const payload = parseToolPayload(
-          result as { content: Array<{ type: string; text?: string }> },
-        );
+        const payload = parseToolPayload(result);
         expect(payload.data).toEqual({
           state,
           stateName: expectedName,
@@ -245,6 +241,13 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
           name: "Karfreitag",
           type: "holiday",
         },
+        {
+          id: 996,
+          starts_on: "2026-04-06",
+          ends_on: "2026-04-06",
+          name: "Ostermontag",
+          is_public_holiday: true,
+        },
       ],
     };
 
@@ -267,9 +270,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       expect(bothUrl.searchParams.get("start_date")).toBe("2026-01-01");
       expect(bothUrl.searchParams.get("end_date")).toBe("2026-05-01");
 
-      const bothPayload = parseToolPayload(
-        bothResult as { content: Array<{ type: string; text?: string }> },
-      );
+      const bothPayload = parseToolPayload(bothResult);
       expect(bothPayload.data).toEqual({
         state: "BY",
         stateName: "Bayern",
@@ -309,9 +310,9 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       const startOnlyUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
       expect(startOnlyUrl.searchParams.get("start_date")).toBe("2026-09-01");
       expect(startOnlyUrl.searchParams.has("end_date")).toBe(false);
-      const startOnlyPayload = parseToolPayload(
-        startOnlyResult as { content: Array<{ type: string; text?: string }> },
-      ) as { data: { startDate?: string; endDate?: string; periods: Array<{ name: string }> } };
+      const startOnlyPayload = parseToolPayload<{
+        data: { startDate?: string; endDate?: string; periods: Array<{ name: string }> };
+      }>(startOnlyResult);
       expect(startOnlyPayload.data.startDate).toBe("2026-09-01");
       expect(startOnlyPayload.data.endDate).toBeUndefined();
       expect(startOnlyPayload.data.periods.map((p) => p.name)).toEqual([
@@ -327,9 +328,9 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       const endOnlyUrl = new URL(String(fetchMock.mock.calls[2]?.[0]));
       expect(endOnlyUrl.searchParams.has("start_date")).toBe(false);
       expect(endOnlyUrl.searchParams.get("end_date")).toBe("2026-01-01");
-      const endOnlyPayload = parseToolPayload(
-        endOnlyResult as { content: Array<{ type: string; text?: string }> },
-      ) as { data: { startDate?: string; endDate?: string; periods: Array<{ name: string }> } };
+      const endOnlyPayload = parseToolPayload<{
+        data: { startDate?: string; endDate?: string; periods: Array<{ name: string }> };
+      }>(endOnlyResult);
       expect(endOnlyPayload.data.startDate).toBeUndefined();
       expect(endOnlyPayload.data.endDate).toBe("2026-01-01");
       expect(endOnlyPayload.data.periods.map((p) => p.name)).toEqual(["Weihnachtsferien"]);
@@ -349,12 +350,14 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
     vi.setSystemTime(new Date("2026-04-11T18:00:00.000Z"));
     const lastDayHarness = await createGeoPackHarness();
     try {
-      const payload = parseToolPayload(
-        (await lastDayHarness.client.callTool({
+      const payload = parseToolPayload<{
+        data: { periods: Array<{ name: string; isActiveToday: boolean }> };
+      }>(
+        await lastDayHarness.client.callTool({
           name: "de_school_holidays",
           arguments: { state: "BY" },
-        })) as { content: Array<{ type: string; text?: string }> },
-      ) as { data: { periods: Array<{ name: string; isActiveToday: boolean }> } };
+        }),
+      );
       expect(payload.data.periods.find((p) => p.name === "Osterferien")?.isActiveToday).toBe(true);
     } finally {
       await lastDayHarness.close();
@@ -364,12 +367,14 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
     vi.setSystemTime(new Date("2026-04-12T10:00:00.000Z"));
     const afterHarness = await createGeoPackHarness();
     try {
-      const payload = parseToolPayload(
-        (await afterHarness.client.callTool({
+      const payload = parseToolPayload<{
+        data: { periods: Array<{ name: string; isActiveToday: boolean }> };
+      }>(
+        await afterHarness.client.callTool({
           name: "de_school_holidays",
           arguments: { state: "BY" },
-        })) as { content: Array<{ type: string; text?: string }> },
-      ) as { data: { periods: Array<{ name: string; isActiveToday: boolean }> } };
+        }),
+      );
       expect(payload.data.periods.find((p) => p.name === "Osterferien")?.isActiveToday).toBe(false);
     } finally {
       await afterHarness.close();
@@ -411,9 +416,10 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "BY", startDate: "2026-09-01", endDate: "2026-08-01" },
       });
       expect(invertedRange.isError).toBe(true);
-      const invertedPayload = parseToolPayload(
-        invertedRange as { content: Array<{ type: string; text?: string }> },
-      ) as { source: string; error: { code: string; issues: Array<{ path: string }> } };
+      const invertedPayload = parseToolPayload<{
+        source: string;
+        error: { code: string; issues: Array<{ path: string }> };
+      }>(invertedRange);
       expect(invertedPayload.source).toBe("mehr-schulferien.de");
       expect(invertedPayload.error.code).toBe("INVALID_INPUT");
       expect(invertedPayload.error.issues[0]?.path).toBe("endDate");
@@ -424,9 +430,10 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         harness.ctx,
       );
       expect(directInvalid.isError).toBe(true);
-      const directPayload = parseToolPayload(
-        directInvalid as { content: Array<{ type: string; text?: string }> },
-      ) as { source: string; error: { code: string } };
+      const directPayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(directInvalid);
       expect(directPayload.source).toBe("mehr-schulferien.de");
       expect(directPayload.error.code).toBe("INVALID_INPUT");
 
@@ -450,20 +457,20 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
     const harness = await createGeoPackHarness();
     try {
       const first = parseToolPayload(
-        (await harness.client.callTool({
+        await harness.client.callTool({
           name: "de_school_holidays",
           arguments: { state: "BY" },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(first.cached).toBe(false);
       expect(first.retrievedAt).toBe("2026-03-01T10:00:00.000Z");
 
       vi.advanceTimersByTime(86_399_000);
       const second = parseToolPayload(
-        (await harness.client.callTool({
+        await harness.client.callTool({
           name: "de_school_holidays",
           arguments: { state: "BY" },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(second.cached).toBe(true);
       expect(second.retrievedAt).toBe("2026-03-01T10:00:00.000Z");
@@ -471,10 +478,10 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
 
       vi.advanceTimersByTime(2_000);
       const third = parseToolPayload(
-        (await harness.client.callTool({
+        await harness.client.callTool({
           name: "de_school_holidays",
           arguments: { state: "BY" },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(third.cached).toBe(false);
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -517,9 +524,11 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "BW" },
       });
       expect(err404.isError).toBe(true);
-      const err404Payload = parseToolPayload(
-        err404 as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string; status: number } };
+      const err404Payload = parseToolPayload<{
+        source: string;
+        error: { code: string; status: number };
+      }>(err404);
+      expect(err404Payload.source).toBe("mehr-schulferien.de");
       expect(err404Payload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
       expect(err404Payload.error.status).toBe(404);
 
@@ -528,9 +537,11 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "BE" },
       });
       expect(err503.isError).toBe(true);
-      const err503Payload = parseToolPayload(
-        err503 as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string; status: number } };
+      const err503Payload = parseToolPayload<{
+        source: string;
+        error: { code: string; status: number };
+      }>(err503);
+      expect(err503Payload.source).toBe("mehr-schulferien.de");
       expect(err503Payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
       expect(err503Payload.error.status).toBe(503);
 
@@ -539,9 +550,11 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "HB" },
       });
       expect(errTimeout.isError).toBe(true);
-      const errTimeoutPayload = parseToolPayload(
-        errTimeout as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string } };
+      const errTimeoutPayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(errTimeout);
+      expect(errTimeoutPayload.source).toBe("mehr-schulferien.de");
       expect(errTimeoutPayload.error.code).toBe("UPSTREAM_TIMEOUT");
 
       const errMissingData = await harness.client.callTool({
@@ -549,9 +562,11 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "HH" },
       });
       expect(errMissingData.isError).toBe(true);
-      const errMissingDataPayload = parseToolPayload(
-        errMissingData as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string } };
+      const errMissingDataPayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(errMissingData);
+      expect(errMissingDataPayload.source).toBe("mehr-schulferien.de");
       expect(errMissingDataPayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
 
       const errInvertedDates = await harness.client.callTool({
@@ -559,9 +574,11 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "HE" },
       });
       expect(errInvertedDates.isError).toBe(true);
-      const errInvertedPayload = parseToolPayload(
-        errInvertedDates as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string } };
+      const errInvertedPayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(errInvertedDates);
+      expect(errInvertedPayload.source).toBe("mehr-schulferien.de");
       expect(errInvertedPayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
     } finally {
       await harness.close();

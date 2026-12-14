@@ -10,7 +10,7 @@ const BERLIN_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
   day: "2-digit",
 });
 
-export interface BerlinCalendarDate {
+interface BerlinCalendarDate {
   readonly date: string;
   readonly year: number;
 }
@@ -35,7 +35,7 @@ function parseCalendarDateUtcMs(value: string): number | undefined {
   return utcMs;
 }
 
-export function isValidCalendarDate(value: string): boolean {
+function isValidCalendarDate(value: string): boolean {
   return parseCalendarDateUtcMs(value) !== undefined;
 }
 
@@ -63,7 +63,7 @@ export function getBerlinToday(now: Date = new Date()): BerlinCalendarDate {
 export function computeInclusiveCalendarDays(startDate: string, endDate: string): number {
   const startMs = parseCalendarDateUtcMs(startDate);
   const endMs = parseCalendarDateUtcMs(endDate);
-  if (startMs === undefined || endMs === undefined) {
+  if (startMs === undefined || endMs === undefined || endMs < startMs) {
     throw new RangeError(
       `Invalid calendar date range: startDate="${startDate}", endDate="${endDate}".`,
     );

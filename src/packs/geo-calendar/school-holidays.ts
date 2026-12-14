@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatToolError, formatToolResult } from "../../core/format.js";
+import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
 import { BUNDESLAENDER, BundeslandCode } from "./bundesland.js";
 import {
@@ -24,10 +24,14 @@ const schoolHolidaysInputShape = {
   state: BundeslandCode.describe("German federal state code (BW–TH), e.g. 'BY' or 'NW'"),
   startDate: isoCalendarDateSchema
     .optional()
-    .describe("Optional range start date in YYYY-MM-DD format"),
+    .describe(
+      "Optional range start date in YYYY-MM-DD format (upstream defaults to today; required when querying an endDate in the past)",
+    ),
   endDate: isoCalendarDateSchema
     .optional()
-    .describe("Optional range end date in YYYY-MM-DD format"),
+    .describe(
+      "Optional range end date in YYYY-MM-DD format (upstream defaults to 1 year after startDate)",
+    ),
 };
 
 const schoolHolidaysValidatedSchema = z
@@ -50,6 +54,7 @@ const mehrSchulferienPeriodSchema = z
     ends_on: isoCalendarDateSchema,
     type: z.string().nullish(),
     is_school_vacation: z.boolean().nullish(),
+    is_public_holiday: z.boolean().nullish(),
   })
   .refine((period) => period.starts_on <= period.ends_on, {
     message: "starts_on must be on or before ends_on.",
@@ -62,7 +67,7 @@ const mehrSchulferienResponseSchema = z.object({
 type MehrSchulferienPeriod = z.infer<typeof mehrSchulferienPeriodSchema>;
 
 function isSchoolVacationPeriod(period: MehrSchulferienPeriod): boolean {
-  if (period.is_school_vacation === false) {
+  if (period.is_school_vacation === false || period.is_public_holiday === true) {
     return false;
   }
   const normalizedType = period.type?.trim().toLowerCase();
@@ -86,17 +91,16 @@ function overlapsRequestedRange(
   return true;
 }
 
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function compareSchoolHolidays(a: NormalizedSchoolHoliday, b: NormalizedSchoolHoliday): number {
-  if (a.startDate !== b.startDate) {
-    return a.startDate < b.startDate ? -1 : 1;
-  }
-  if (a.endDate !== b.endDate) {
-    return a.endDate < b.endDate ? -1 : 1;
-  }
-  if (a.name === b.name) {
-    return 0;
-  }
-  return a.name < b.name ? -1 : 1;
+  return (
+    compareCodeUnits(a.startDate, b.startDate) ||
+    compareCodeUnits(a.endDate, b.endDate) ||
+    compareCodeUnits(a.name, b.name)
+  );
 }
 
 function buildMehrSchulferienUrl(
@@ -121,19 +125,12 @@ export const schoolHolidaysTool = defineTool({
   title: "German School Holidays",
   description:
     "Look up German state-specific school vacation periods (Schulferien) via mehr-schulferien.de API v2.1.",
+  source: MEHR_SCHULFERIEN_SOURCE,
   inputSchema: schoolHolidaysInputShape,
+  validateInput: schoolHolidaysValidatedSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    const parsed = schoolHolidaysValidatedSchema.safeParse(input);
-    if (!parsed.success) {
-      return formatToolError(parsed.error, {
-        context: "input",
-        source: MEHR_SCHULFERIEN_SOURCE,
-        maxResponseChars: ctx.config.maxResponseChars,
-      });
-    }
-
-    const { state, startDate, endDate } = parsed.data;
+    const { state, startDate, endDate } = input;
     const stateInfo = BUNDESLAENDER[state];
     const url = buildMehrSchulferienUrl(stateInfo.schulferienSlug, startDate, endDate);
 

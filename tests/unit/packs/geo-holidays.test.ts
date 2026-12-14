@@ -4,6 +4,7 @@ import { BUNDESLAND_CODES } from "../../../src/packs/geo-calendar/bundesland.js"
 import { publicHolidaysTool } from "../../../src/packs/geo-calendar/holidays.js";
 import {
   createToolTestHarness,
+  getToolText,
   jsonResponse,
   loadJsonFixture,
   parseToolPayload,
@@ -23,13 +24,19 @@ afterEach(() => {
 });
 
 describe("de_public_holidays via real McpServer + InMemoryTransport + createHttpClient", () => {
-  it("registers de_public_holidays with read-only MCP annotations", async () => {
+  it("registers de_public_holidays with read-only MCP annotations and a flat state enum schema", async () => {
     const harness = await createHolidaysHarness();
     try {
       const { tools } = await harness.client.listTools();
       expect(tools).toHaveLength(1);
       expect(tools[0]?.name).toBe("de_public_holidays");
       expect(tools[0]?.annotations).toEqual(READ_ONLY_TOOL_ANNOTATIONS);
+
+      const stateSchema = tools[0]?.inputSchema.properties?.state as
+        { type?: string; enum?: string[]; anyOf?: unknown } | undefined;
+      expect(stateSchema?.type).toBe("string");
+      expect(stateSchema?.anyOf).toBeUndefined();
+      expect(stateSchema?.enum).toEqual([...BUNDESLAND_CODES, "NATIONAL"]);
     } finally {
       await harness.close();
     }
@@ -57,9 +64,7 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
       expect(calledUrl.searchParams.get("jahr")).toBe("2026");
       expect(calledUrl.searchParams.get("nur_land")).toBe("NATIONAL");
 
-      const payload = parseToolPayload(
-        result as { content: Array<{ type: string; text?: string }> },
-      );
+      const payload = parseToolPayload(result);
       expect(payload.source).toBe("feiertage-api.de");
       expect(payload.cached).toBe(false);
       expect(typeof payload.retrievedAt).toBe("string");
@@ -111,9 +116,7 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
       expect(calledUrl.searchParams.get("jahr")).toBe("2026");
       expect(calledUrl.searchParams.get("nur_land")).toBe("BY");
 
-      const payload = parseToolPayload(
-        result as { content: Array<{ type: string; text?: string }> },
-      );
+      const payload = parseToolPayload(result);
       expect(payload.data).toEqual({
         year: 2026,
         state: "BY",
@@ -157,10 +160,10 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
     const midnightHarness = await createHolidaysHarness();
     try {
       const midnightPayload = parseToolPayload(
-        (await midnightHarness.client.callTool({
+        await midnightHarness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026 },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(midnightPayload.data).toMatchObject({
         year: 2026,
@@ -177,10 +180,10 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
     const beforeHarness = await createHolidaysHarness();
     try {
       const beforePayload = parseToolPayload(
-        (await beforeHarness.client.callTool({
+        await beforeHarness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026 },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(beforePayload.data).toMatchObject({
         isTodayHoliday: false,
@@ -195,10 +198,10 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
     const afterHarness = await createHolidaysHarness();
     try {
       const afterPayload = parseToolPayload(
-        (await afterHarness.client.callTool({
+        await afterHarness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026 },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(afterPayload.data).toMatchObject({
         isTodayHoliday: false,
@@ -215,10 +218,10 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
     const cestHarness = await createHolidaysHarness();
     try {
       const cestPayload = parseToolPayload(
-        (await cestHarness.client.callTool({
+        await cestHarness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026, state: "BY" },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(cestPayload.data).toMatchObject({
         isTodayHoliday: true,
@@ -269,9 +272,7 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2019 },
       });
       expect(tooEarly.isError).toBe(true);
-      expect(
-        (tooEarly as { content: Array<{ type: string; text?: string }> }).content[0]?.text,
-      ).toContain("year");
+      expect(getToolText(tooEarly)).toContain("year");
 
       const tooLate = await harness.client.callTool({
         name: "de_public_holidays",
@@ -290,9 +291,7 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2026, state: "DE" },
       });
       expect(badState.isError).toBe(true);
-      expect(
-        (badState as { content: Array<{ type: string; text?: string }> }).content[0]?.text,
-      ).toContain("state");
+      expect(getToolText(badState)).toContain("state");
 
       // Direct execute call also formats invalid input as structured INVALID_INPUT
       const directInvalid = await publicHolidaysTool.execute(
@@ -300,9 +299,10 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         harness.ctx,
       );
       expect(directInvalid.isError).toBe(true);
-      const directPayload = parseToolPayload(
-        directInvalid as { content: Array<{ type: string; text?: string }> },
-      ) as { source: string; error: { code: string; issues: Array<{ path: string }> } };
+      const directPayload = parseToolPayload<{
+        source: string;
+        error: { code: string; issues: Array<{ path: string }> };
+      }>(directInvalid);
       expect(directPayload.source).toBe("feiertage-api.de");
       expect(directPayload.error.code).toBe("INVALID_INPUT");
       expect(directPayload.error.issues.length).toBeGreaterThan(0);
@@ -327,20 +327,20 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
     const harness = await createHolidaysHarness();
     try {
       const first = parseToolPayload(
-        (await harness.client.callTool({
+        await harness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026 },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(first.cached).toBe(false);
       expect(first.retrievedAt).toBe("2026-03-01T10:00:00.000Z");
 
       vi.advanceTimersByTime(86_399_000);
       const second = parseToolPayload(
-        (await harness.client.callTool({
+        await harness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026, state: "NATIONAL" },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(second.cached).toBe(true);
       expect(second.retrievedAt).toBe("2026-03-01T10:00:00.000Z");
@@ -348,10 +348,10 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
 
       vi.advanceTimersByTime(2_000);
       const third = parseToolPayload(
-        (await harness.client.callTool({
+        await harness.client.callTool({
           name: "de_public_holidays",
           arguments: { year: 2026 },
-        })) as { content: Array<{ type: string; text?: string }> },
+        }),
       );
       expect(third.cached).toBe(false);
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -386,9 +386,7 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2026, state: "BE" },
       });
       expect(emptyCall.isError).toBeUndefined();
-      expect(
-        parseToolPayload(emptyCall as { content: Array<{ type: string; text?: string }> }).data,
-      ).toEqual({
+      expect(parseToolPayload(emptyCall).data).toEqual({
         year: 2026,
         state: "BE",
         count: 0,
@@ -402,9 +400,11 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2027, state: "BE" },
       });
       expect(err404.isError).toBe(true);
-      const err404Payload = parseToolPayload(
-        err404 as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string; status: number } };
+      const err404Payload = parseToolPayload<{
+        source: string;
+        error: { code: string; status: number };
+      }>(err404);
+      expect(err404Payload.source).toBe("feiertage-api.de");
       expect(err404Payload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
       expect(err404Payload.error.status).toBe(404);
 
@@ -413,9 +413,11 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2028, state: "BE" },
       });
       expect(err502.isError).toBe(true);
-      const err502Payload = parseToolPayload(
-        err502 as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string; status: number } };
+      const err502Payload = parseToolPayload<{
+        source: string;
+        error: { code: string; status: number };
+      }>(err502);
+      expect(err502Payload.source).toBe("feiertage-api.de");
       expect(err502Payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
       expect(err502Payload.error.status).toBe(502);
 
@@ -424,9 +426,11 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2029, state: "BE" },
       });
       expect(errTimeout.isError).toBe(true);
-      const errTimeoutPayload = parseToolPayload(
-        errTimeout as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string } };
+      const errTimeoutPayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(errTimeout);
+      expect(errTimeoutPayload.source).toBe("feiertage-api.de");
       expect(errTimeoutPayload.error.code).toBe("UPSTREAM_TIMEOUT");
 
       const errArraySchema = await harness.client.callTool({
@@ -434,9 +438,11 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2030, state: "BE" },
       });
       expect(errArraySchema.isError).toBe(true);
-      const errArrayPayload = parseToolPayload(
-        errArraySchema as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string } };
+      const errArrayPayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(errArraySchema);
+      expect(errArrayPayload.source).toBe("feiertage-api.de");
       expect(errArrayPayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
 
       const errBadDateSchema = await harness.client.callTool({
@@ -444,9 +450,11 @@ describe("de_public_holidays via real McpServer + InMemoryTransport + createHttp
         arguments: { year: 2031, state: "BE" },
       });
       expect(errBadDateSchema.isError).toBe(true);
-      const errBadDatePayload = parseToolPayload(
-        errBadDateSchema as { content: Array<{ type: string; text?: string }> },
-      ) as { error: { code: string } };
+      const errBadDatePayload = parseToolPayload<{
+        source: string;
+        error: { code: string };
+      }>(errBadDateSchema);
+      expect(errBadDatePayload.source).toBe("feiertage-api.de");
       expect(errBadDatePayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
     } finally {
       await harness.close();

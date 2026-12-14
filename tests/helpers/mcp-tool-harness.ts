@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
 import { resolveRequestConfig, type PackName } from "../../src/core/config.js";
 import { createHttpClient, type HttpClient } from "../../src/core/http.js";
@@ -25,13 +26,33 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-export function parseToolPayload(result: {
-  content: Array<{ type: string; text?: string }>;
-}): Record<string, unknown> {
-  const first = result.content[0];
-  expect(first?.type).toBe("text");
-  expect(typeof first?.text).toBe("string");
-  return JSON.parse(first!.text!) as Record<string, unknown>;
+export type ToolCallOutput =
+  | Awaited<ReturnType<Client["callTool"]>>
+  | CallToolResult
+  | { content: ReadonlyArray<{ type: string; text?: string }> };
+
+export function getToolText(result: ToolCallOutput): string {
+  const content = "content" in result ? result.content : undefined;
+  expect(Array.isArray(content)).toBe(true);
+  if (!Array.isArray(content)) {
+    throw new Error("Expected tool result to contain a content array.");
+  }
+  const first: unknown = content[0];
+  if (
+    typeof first !== "object" ||
+    first === null ||
+    !("type" in first) ||
+    first.type !== "text" ||
+    !("text" in first) ||
+    typeof first.text !== "string"
+  ) {
+    throw new Error("Expected first tool content item to be a text block.");
+  }
+  return first.text;
+}
+
+export function parseToolPayload<T = Record<string, unknown>>(result: ToolCallOutput): T {
+  return JSON.parse(getToolText(result)) as T;
 }
 
 export type CreateToolHarnessOptions = (
