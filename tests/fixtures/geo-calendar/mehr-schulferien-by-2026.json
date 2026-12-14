@@ -1,0 +1,58 @@
+{
+  "data": [
+    {
+      "id": 103,
+      "starts_on": "2026-08-03",
+      "ends_on": "2026-09-14",
+      "name": "Sommerferien",
+      "type": "school_vacation",
+      "is_school_vacation": true,
+      "is_public_holiday": false
+    },
+    {
+      "id": 101,
+      "starts_on": "2025-12-22",
+      "ends_on": "2026-01-05",
+      "name": "Weihnachtsferien",
+      "type": "school_vacation",
+      "is_school_vacation": true,
+      "is_public_holiday": false
+    },
+    {
+      "id": 102,
+      "starts_on": "2026-03-28",
+      "ends_on": "2026-04-11",
+      "name": "Osterferien",
+      "type": "school_vacation",
+      "is_school_vacation": true,
+      "is_public_holiday": false
+    },
+    {
+      "id": 999,
+      "starts_on": "2026-05-01",
+      "ends_on": "2026-05-01",
+      "name": "Tag der Arbeit",
+      "type": "public_holiday",
+      "is_school_vacation": false,
+      "is_public_holiday": true
+    },
+    {
+      "id": 104,
+      "starts_on": "2026-10-24",
+      "ends_on": "2026-11-01",
+      "name": "Herbstferien",
+      "type": "school_vacation",
+      "is_school_vacation": true,
+      "is_public_holiday": false
+    }
+  ],
+  "meta": {
+    "api_version": "2.1",
+    "location": {
+      "id": 2,
+      "name": "Bayern",
+      "slug": "bayern",
+      "type": "federal_state"
+    }
+  }
+}

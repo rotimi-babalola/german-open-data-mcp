@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatToolError, formatToolResult } from "../../core/format.js";
+import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 import { resolveBundeslandCodeFromAgsKey, resolveBundeslandCodeFromName } from "./bundesland.js";
 
@@ -144,19 +144,12 @@ export const lookupPostcodeTool = defineTool({
   title: "German Postcode, Locality & Street Lookup",
   description:
     "Look up German postal codes (PLZ), localities, municipalities, districts, federal states, and streets via OpenPLZ.",
+  source: OPENPLZ_SOURCE,
   inputSchema: lookupPostcodeInputShape,
+  validateInput: lookupPostcodeValidatedSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    const parsed = lookupPostcodeValidatedSchema.safeParse(input);
-    if (!parsed.success) {
-      return formatToolError(parsed.error, {
-        context: "input",
-        source: OPENPLZ_SOURCE,
-        maxResponseChars: ctx.config.maxResponseChars,
-      });
-    }
-
-    const { postalCode, locality, street, limit } = parsed.data;
+    const { postalCode, locality, street, limit } = input;
     const formattedPostalCode =
       postalCode !== undefined ? formatPostalCodeParam(postalCode) : undefined;
 

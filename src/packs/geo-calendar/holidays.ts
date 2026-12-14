@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { formatToolError, formatToolResult } from "../../core/format.js";
+import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
-import { BundeslandCode } from "./bundesland.js";
+import { BUNDESLAND_CODES } from "./bundesland.js";
 import { getBerlinToday, isoCalendarDateSchema } from "./calendar-dates.js";
 
 export const FEIERTAGE_SOURCE = "feiertage-api.de";
@@ -10,7 +10,7 @@ export const FEIERTAGE_TTL_SECONDS = 86_400;
 export const PUBLIC_HOLIDAY_MIN_YEAR = 2020;
 export const PUBLIC_HOLIDAY_MAX_YEAR = 2035;
 
-export const PublicHolidayState = z.union([BundeslandCode, z.literal("NATIONAL")]);
+export const PublicHolidayState = z.enum([...BUNDESLAND_CODES, "NATIONAL"]);
 export type PublicHolidayState = z.infer<typeof PublicHolidayState>;
 
 export interface NormalizedPublicHoliday {
@@ -36,8 +36,6 @@ const publicHolidaysInputShape = {
   ),
 };
 
-const publicHolidaysValidatedSchema = z.object(publicHolidaysInputShape);
-
 const feiertageEntrySchema = z.object({
   datum: isoCalendarDateSchema,
   hinweis: z.string().nullish(),
@@ -52,14 +50,12 @@ function buildFeiertageUrl(year: number, state: PublicHolidayState): string {
   return url.toString();
 }
 
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function compareHolidays(a: NormalizedPublicHoliday, b: NormalizedPublicHoliday): number {
-  if (a.date !== b.date) {
-    return a.date < b.date ? -1 : 1;
-  }
-  if (a.name === b.name) {
-    return 0;
-  }
-  return a.name < b.name ? -1 : 1;
+  return compareCodeUnits(a.date, b.date) || compareCodeUnits(a.name, b.name);
 }
 
 export const publicHolidaysTool = defineTool({
@@ -68,19 +64,11 @@ export const publicHolidaysTool = defineTool({
   title: "German Public Holidays",
   description:
     "Look up German nationwide or state-specific public holidays (gesetzliche Feiertage) for 2020–2035 via feiertage-api.de.",
+  source: FEIERTAGE_SOURCE,
   inputSchema: publicHolidaysInputShape,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    const parsed = publicHolidaysValidatedSchema.safeParse(input);
-    if (!parsed.success) {
-      return formatToolError(parsed.error, {
-        context: "input",
-        source: FEIERTAGE_SOURCE,
-        maxResponseChars: ctx.config.maxResponseChars,
-      });
-    }
-
-    const { year, state } = parsed.data;
+    const { year, state } = input;
     const response = await ctx.http.fetchJson(buildFeiertageUrl(year, state), {
       schema: feiertageResponseSchema,
       ttlSeconds: FEIERTAGE_TTL_SECONDS,

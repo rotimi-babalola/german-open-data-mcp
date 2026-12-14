@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ToolInputError } from "../../core/errors.js";
-import { formatToolError, formatToolResult } from "../../core/format.js";
+import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 
 export const PHOTON_SOURCE = "photon.komoot.io";
@@ -288,19 +288,11 @@ export const geocodeTool = defineTool({
   title: "German Forward & Reverse Geocoding",
   description:
     "Forward-geocode German places/addresses to coordinates (bounded to Germany by default) or reverse-geocode lat/lon coordinates via Komoot Photon.",
+  source: PHOTON_SOURCE,
   inputSchema: geocodeInputShape,
+  validateInput: geocodeDiscriminatedSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
-  async execute(input, ctx) {
-    const parsed = geocodeDiscriminatedSchema.safeParse(input);
-    if (!parsed.success) {
-      return formatToolError(parsed.error, {
-        context: "input",
-        source: PHOTON_SOURCE,
-        maxResponseChars: ctx.config.maxResponseChars,
-      });
-    }
-
-    const request = parsed.data;
+  async execute(request, ctx) {
     const response = await ctx.http.fetchJson(buildPhotonUrl(request), {
       schema: photonResponseSchema,
       ttlSeconds: PHOTON_TTL_SECONDS,

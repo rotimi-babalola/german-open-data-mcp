@@ -502,4 +502,67 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("centralizes input validation and source attribution in defineTool and registerToolPacks", async () => {
+    const rangeShape = {
+      start: z.number().int(),
+      end: z.number().int(),
+    };
+    const rangeValidator = z.object(rangeShape).refine((v) => v.start <= v.end, {
+      message: "start must be <= end",
+      path: ["end"],
+    });
+
+    const tool = defineTool({
+      name: "de_centralized_validation",
+      pack: "geo",
+      title: "Centralized Validation Tool",
+      description: "Tests centralized defineTool validation and error source propagation.",
+      source: "example.de",
+      inputSchema: rangeShape,
+      validateInput: rangeValidator,
+      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+      async execute(input) {
+        if (input.start === 99) {
+          throw new UpstreamHttpError(503, "Upstream unavailable");
+        }
+        return formatToolResult({ source: "example.de", data: input });
+      },
+    });
+
+    const config = resolveRequestConfig();
+    const server = new McpServer({ name: "test-centralized-validation", version: "0.1.0" });
+    registerToolPacks(server, [{ id: "geo", description: "Geo", tools: [tool] }], config);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "0.1.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const invalidRange = await client.callTool({
+        name: "de_centralized_validation",
+        arguments: { start: 10, end: 5 },
+      });
+      expect(invalidRange.isError).toBe(true);
+      const invalidPayload = parseTextPayload(
+        invalidRange as { content: Array<{ type: string; text?: string }> },
+      ) as { source: string; error: { code: string; issues: Array<{ path: string }> } };
+      expect(invalidPayload.source).toBe("example.de");
+      expect(invalidPayload.error.code).toBe("INVALID_INPUT");
+      expect(invalidPayload.error.issues[0]?.path).toBe("end");
+
+      const upstreamFailure = await client.callTool({
+        name: "de_centralized_validation",
+        arguments: { start: 99, end: 100 },
+      });
+      expect(upstreamFailure.isError).toBe(true);
+      const upstreamPayload = parseTextPayload(
+        upstreamFailure as { content: Array<{ type: string; text?: string }> },
+      ) as { source: string; error: { code: string; status: number } };
+      expect(upstreamPayload.source).toBe("example.de");
+      expect(upstreamPayload.error.code).toBe("UPSTREAM_SERVER_ERROR");
+      expect(upstreamPayload.error.status).toBe(503);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  });
 });
