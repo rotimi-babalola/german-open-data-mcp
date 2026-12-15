@@ -1,0 +1,13 @@
+[
+  {
+    "id": "lhp.DE-SN-ELBE-20260715-301",
+    "version": 1,
+    "startDate": "2026-07-15T09:15:00+02:00",
+    "expiresDate": "2026-07-16T09:15:00+02:00",
+    "severity": "Severe",
+    "type": "Alert",
+    "i18nTitle": {
+      "de": "Hochwasserwarnung Elbe Dresden"
+    }
+  }
+]

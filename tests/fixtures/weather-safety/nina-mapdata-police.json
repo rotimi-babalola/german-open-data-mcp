@@ -1,0 +1,12 @@
+[
+  {
+    "id": "pol.DE-BE-20260715-401",
+    "version": 1,
+    "startDate": "2026-07-15T14:00:00+02:00",
+    "severity": "Minor",
+    "type": "Alert",
+    "i18nTitle": {
+      "de": "Polizeimeldung: Kampfmittelfund in Berlin-Mitte"
+    }
+  }
+]

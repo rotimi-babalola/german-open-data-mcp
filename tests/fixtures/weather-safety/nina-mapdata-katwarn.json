@@ -1,0 +1,13 @@
+[
+  {
+    "id": "kat.DE-HE-F-20260715-501",
+    "version": 1,
+    "startDate": "2026-07-15T12:00:00+02:00",
+    "expiresDate": null,
+    "severity": "Moderate",
+    "type": "Alert",
+    "i18nTitle": {
+      "en": "Water supply interruption in Frankfurt"
+    }
+  }
+]
