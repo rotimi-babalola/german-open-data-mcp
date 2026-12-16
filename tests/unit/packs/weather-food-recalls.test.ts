@@ -229,14 +229,100 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
     }
   });
 
-  it("returns normal non-error empty results for unmatched filters and empty upstream docs", async () => {
-    vi.stubGlobal("fetch", createRecallsFetchMock({ response: { docs: [], numFound: 0 } }));
+  it("sends the required public client Authorization header and static merged POST query body", async () => {
+    const fetchMock = createRecallsFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
+      expect(result.isError).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toMatch(/^baystmuv-vi-1\.0 /);
+      expect(headers.get("content-type")).toBe("application/json");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        food: { rows: 100, sort: "publishedDate desc, title asc", start: 0 },
+        products: { rows: 100, sort: "publishedDate desc, title asc", start: 0 },
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("excludes archived recalls and normalizes zero epoch sentinels to null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      createRecallsFetchMock({
+        response: {
+          docs: [
+            {
+              _type: ".FoodWarning",
+              archived: true,
+              title: "Archivierter Rückruf",
+              publishedDate: 1797422400000,
+              affectedStates: ["Bayern"],
+            },
+            {
+              _type: ".FoodWarning",
+              archived: false,
+              title: "Aktiver Rückruf ohne Datum",
+              publishedDate: 0,
+              warning: "Lagerung < 4 °C und > 0 °C beachten",
+              affectedStates: ["BY"],
+            },
+          ],
+        },
+      }),
+    );
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
+      expect(result.isError).toBeUndefined();
+      const { recalls } = parseToolPayload<RecallsEnvelope>(result).data;
+      expect(recalls).toEqual([
+        {
+          title: "Aktiver Rückruf ohne Datum",
+          category: "food",
+          publishedDate: null,
+          affectedStates: ["BY"],
+          reason: "Lagerung < 4 °C und > 0 °C beachten",
+        },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("returns a normal non-error empty result when upstream docs are empty", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock({ response: { docs: [] } }));
     const harness = await createRecallsHarness();
     try {
       const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
       expect(result.isError).toBeUndefined();
       expect(parseToolPayload<RecallsEnvelope>(result).data).toEqual({
         filters: { category: "all" },
+        count: 0,
+        totalMatched: 0,
+        recalls: [],
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("returns a normal non-error empty result when filters match no recalls", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock());
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { query: "unauffindbares-produkt" },
+      });
+      expect(result.isError).toBeUndefined();
+      expect(parseToolPayload<RecallsEnvelope>(result).data).toEqual({
+        filters: { category: "all", query: "unauffindbares-produkt" },
         count: 0,
         totalMatched: 0,
         recalls: [],
@@ -270,33 +356,78 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
     }
   });
 
-  it("converts upstream 4xx, 429, 5xx, timeout, and unexpected JSON schemas into structured isError without leaking Authorization", async () => {
-    const scenarios: Array<() => Promise<Response>> = [
-      () => Promise.resolve(new Response("Bad Request", { status: 400 })),
-      () =>
-        Promise.resolve(
+  it("converts upstream 429 rate limits into structured UPSTREAM_RATE_LIMITED with retryAfterSeconds", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
           new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "30" } }),
         ),
-      () => Promise.resolve(new Response("Service Unavailable", { status: 503 })),
-      () => {
+    );
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{
+        error: { code: string; retryAfterSeconds?: number };
+      }>(result);
+      expect(payload.error.code).toBe("UPSTREAM_RATE_LIMITED");
+      expect(payload.error.retryAfterSeconds).toBe(30);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("redacts the Authorization header from timeout error responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => {
         const err = new Error(
           "Timeout with Authorization: baystmuv-vi-1.0 os=ios, key=9d9e8972-ff15-4943-8fea-117b5a973c61",
         );
         err.name = "TimeoutError";
         return Promise.reject(err);
-      },
-      () => Promise.resolve(jsonResponse({ error: "missing response wrapper" })),
+      }),
+    );
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{ error: { code: string } }>(result);
+      expect(payload.error.code).toBe("UPSTREAM_TIMEOUT");
+      const text = JSON.stringify(payload);
+      expect(text).not.toContain("9d9e8972-ff15-4943-8fea-117b5a973c61");
+      expect(text).not.toContain("baystmuv-vi-1.0");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("converts upstream 4xx, 5xx, and unexpected JSON schemas into matching structured error codes", async () => {
+    const scenarios: Array<[() => Promise<Response>, string]> = [
+      [
+        () => Promise.resolve(new Response("Bad Request", { status: 400 })),
+        "UPSTREAM_CLIENT_ERROR",
+      ],
+      [
+        () => Promise.resolve(new Response("Service Unavailable", { status: 503 })),
+        "UPSTREAM_SERVER_ERROR",
+      ],
+      [
+        () => Promise.resolve(jsonResponse({ error: "missing response wrapper" })),
+        "UPSTREAM_SCHEMA_ERROR",
+      ],
     ];
 
-    for (const responder of scenarios) {
+    for (const [responder, expectedCode] of scenarios) {
       vi.stubGlobal("fetch", vi.fn().mockImplementation(responder));
       const harness = await createRecallsHarness();
       try {
         const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
         expect(result.isError).toBe(true);
-        const text = JSON.stringify(parseToolPayload(result));
-        expect(text).not.toContain("9d9e8972-ff15-4943-8fea-117b5a973c61");
-        expect(text).not.toContain("baystmuv-vi-1.0");
+        const payload = parseToolPayload<{ error: { code: string } }>(result);
+        expect(payload.error.code).toBe(expectedCode);
       } finally {
         await harness.close();
       }

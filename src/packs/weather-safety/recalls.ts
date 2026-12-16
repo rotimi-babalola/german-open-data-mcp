@@ -9,13 +9,14 @@ import {
   BUNDESLAND_CODES,
   BundeslandCode,
   resolveBundeslandCodeFromName,
-} from "../geo-calendar/bundesland.js";
+} from "../geo-calendar/index.js";
 import { stripHtmlToText, truncatePlainText } from "./html.js";
 import {
   compareCodeUnits,
   compareIsoTimestamps,
   firstText,
   matchesCaseInsensitive,
+  normalizeUnixTimestamp,
   nullableString,
   omitUndefined,
 } from "./shared.js";
@@ -73,7 +74,6 @@ const recallsInputShape = {
 type RecallsInput = InferToolInput<typeof recallsInputShape>;
 
 const recallProductSchema = z.object({
-  _type: nullableString,
   designation: nullableString,
   manufacturer: nullableString,
   category: nullableString,
@@ -82,7 +82,6 @@ const recallProductSchema = z.object({
 const recallSafetyInfoSchema = z.object({
   hazardDescription: nullableString,
   hazard: nullableString,
-  measure: nullableString,
 });
 
 const recallRapexInfoSchema = z.object({
@@ -94,7 +93,6 @@ const recallRapexInfoSchema = z.object({
 const recallDocSchema = z.object({
   _type: nullableString,
   archived: z.boolean().nullish(),
-  id: z.union([z.number(), z.string()]).nullish(),
   link: nullableString,
   publishedDate: z.union([z.number().finite(), z.string()]).nullish(),
   title: nullableString,
@@ -109,7 +107,6 @@ const recallDocSchema = z.object({
 const recallsMergedResponseSchema = z.object({
   response: z.object({
     docs: z.array(recallDocSchema),
-    numFound: z.number().nullish(),
   }),
 });
 
@@ -123,33 +120,12 @@ const NATIONWIDE_STATE_MARKERS = new Set([
   "alle",
 ]);
 
-const BUNDESLAND_CODE_SET: ReadonlySet<string> = new Set(BUNDESLAND_CODES);
-
-function normalizePublishedDate(raw: number | string | null | undefined): string | null {
-  if (raw === null || raw === undefined) {
-    return null;
-  }
-  if (typeof raw === "number") {
-    if (!Number.isFinite(raw)) {
-      return null;
-    }
-    const ms = Math.abs(raw) < 1e12 ? raw * 1000 : raw;
-    const date = new Date(ms);
-    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-  if (/^\d+$/.test(trimmed)) {
-    return normalizePublishedDate(Number(trimmed));
-  }
-  const parsedMs = Date.parse(trimmed);
-  return Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : null;
-}
+const ALL_BUNDESLAND_CODES_SORTED: readonly BundeslandCode[] = [...BUNDESLAND_CODES].sort(
+  compareCodeUnits,
+);
 
 function classifyRecallCategory(doc: RecallDoc): NormalizedRecallCategory {
-  const categoryHints = [doc.category, doc.product?.category, doc._type, doc.product?._type]
+  const categoryHints = [doc.category, doc.product?.category, doc._type]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .map((value) => value.toLowerCase());
 
@@ -188,17 +164,13 @@ function normalizeAffectedStates(
     if (cleaned === undefined) {
       continue;
     }
-    const lower = cleaned.toLowerCase();
-    if (NATIONWIDE_STATE_MARKERS.has(lower)) {
-      for (const code of BUNDESLAND_CODES) {
-        codes.add(code);
-      }
-      continue;
+    if (NATIONWIDE_STATE_MARKERS.has(cleaned.toLowerCase())) {
+      return [...ALL_BUNDESLAND_CODES_SORTED];
     }
 
-    const upper = cleaned.toUpperCase();
-    if (BUNDESLAND_CODE_SET.has(upper)) {
-      codes.add(upper as BundeslandCode);
+    const parsedCode = BundeslandCode.safeParse(cleaned.toUpperCase());
+    if (parsedCode.success) {
+      codes.add(parsedCode.data);
       continue;
     }
 
@@ -212,6 +184,10 @@ function normalizeAffectedStates(
 }
 
 function normalizeRecallDoc(doc: RecallDoc): NormalizedFoodRecall | undefined {
+  if (doc.archived === true) {
+    return undefined;
+  }
+
   const title = stripHtmlToText(firstText(doc.title, doc.product?.designation), {
     singleLine: true,
   });
@@ -241,11 +217,11 @@ function normalizeRecallDoc(doc: RecallDoc): NormalizedFoodRecall | undefined {
   return omitUndefined<NormalizedFoodRecall>({
     title,
     category: classifyRecallCategory(doc),
-    publishedDate: normalizePublishedDate(doc.publishedDate),
+    publishedDate: normalizeUnixTimestamp(doc.publishedDate),
     affectedStates: normalizeAffectedStates(doc.affectedStates),
-    ...(reason !== undefined ? { reason } : {}),
-    ...(manufacturer !== undefined ? { manufacturer } : {}),
-    ...(url !== undefined ? { url } : {}),
+    reason,
+    manufacturer,
+    url,
   });
 }
 

@@ -48,7 +48,7 @@ const NAMED_HTML_ENTITIES: ReadonlyMap<string, string> = new Map<string, string>
   ["shy", ""],
 ]);
 
-const HTML_ENTITY_REGEX = /&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]+);/g;
+const HTML_ENTITY_REGEX = /&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]+);/g;
 
 function decodeNumericEntity(digits: string, radix: 10 | 16, fallback: string): string {
   const codePoint = Number.parseInt(digits, radix);
@@ -102,8 +102,8 @@ export function stripHtmlToText(
   );
   text = text.replace(/<\/?(?:td|th)\b[^>]*>/gi, " ");
 
-  // Strip remaining HTML tags
-  text = text.replace(/<[^>]+>/g, "");
+  // Strip remaining HTML tags/declarations without deleting plain-text comparisons like "< 4 °C ... > 0 °C"
+  text = text.replace(/<\/?[a-zA-Z!?][^>]*>/g, "");
 
   // Decode named and numeric entities in a single pass (prevents double-unescaping)
   text = decodeHtmlEntities(text);
