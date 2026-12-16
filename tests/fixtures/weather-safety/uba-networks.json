@@ -1,0 +1,15 @@
+{
+  "indices": ["network id", "network code", "network name"],
+  "data": {
+    "1": ["1", "BW", "Baden-Württemberg"],
+    "2": ["2", "BY", "Bavaria"],
+    "3": ["3", "BE", "Berlin"],
+    "6": ["6", "HH", "Hamburg"],
+    "17": ["17", "UB", "UBA"]
+  },
+  "count": 5,
+  "meta": {
+    "source": "Source: Umweltbundesamt (German Federal Environment Agency)",
+    "lang": "en"
+  }
+}
