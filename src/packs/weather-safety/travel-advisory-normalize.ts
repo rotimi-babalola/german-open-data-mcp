@@ -1,12 +1,6 @@
 import { z } from "zod";
-import { stripHtmlToText, type HtmlSection } from "./html.js";
-import {
-  compareCodeUnits,
-  firstText,
-  nullableFiniteNumber,
-  nullableString,
-  omitUndefined,
-} from "./shared.js";
+import type { HtmlSection } from "./html.js";
+import { compareCodeUnits, firstText, nullableFiniteNumber, nullableString } from "./shared.js";
 
 export interface NormalizedTravelAdvisory {
   contentId: string;
@@ -20,25 +14,15 @@ export interface NormalizedTravelAdvisory {
   situationPartWarning: boolean;
   lastModified: string | null;
   effective?: string | null;
-  lastChanges?: string;
   sections?: HtmlSection[];
   detailsTruncated?: boolean;
 }
 
-export interface IndexedTravelEntry {
-  contentId: string;
-  countryCode: string;
-  iso3CountryCode?: string;
-  countryName: string;
+export interface IndexedTravelEntry extends Omit<
+  NormalizedTravelAdvisory,
+  "sections" | "detailsTruncated"
+> {
   englishName?: string;
-  title: string;
-  warning: boolean;
-  partialWarning: boolean;
-  situationWarning: boolean;
-  situationPartWarning: boolean;
-  lastModified: string | null;
-  effective?: string | null;
-  lastChanges?: string;
   content?: string;
 }
 
@@ -55,13 +39,11 @@ const travelWarningItemSchema = z.object({
   partialWarning: z.boolean().nullish(),
   situationWarning: z.boolean().nullish(),
   situationPartWarning: z.boolean().nullish(),
-  lastChanges: nullableString,
   content: nullableString,
 });
 
 export const travelWarningEnvelopeSchema = z.object({
   response: z.record(z.string(), z.unknown()).optional(),
-  contentList: z.array(z.string()).optional(),
 });
 
 type RawTravelWarningItem = z.infer<typeof travelWarningItemSchema>;
@@ -136,9 +118,8 @@ function parseEntry(contentId: string, raw: RawTravelWarningItem): IndexedTravel
   const iso3 = firstText(raw.iso3CountryCode)?.toUpperCase();
   const englishName = resolveEnglishRegionName(countryCode);
   const effective = normalizeUnixTimestamp(raw.effective);
-  const lastChanges = stripHtmlToText(raw.lastChanges, { singleLine: true });
 
-  return omitUndefined<IndexedTravelEntry>({
+  return {
     contentId,
     countryCode,
     ...(iso3 !== undefined ? { iso3CountryCode: iso3 } : {}),
@@ -151,9 +132,8 @@ function parseEntry(contentId: string, raw: RawTravelWarningItem): IndexedTravel
     situationPartWarning: Boolean(raw.situationPartWarning),
     lastModified: normalizeUnixTimestamp(raw.lastModified),
     ...(effective !== null ? { effective } : {}),
-    ...(lastChanges !== undefined ? { lastChanges } : {}),
     ...(raw.content !== null && raw.content !== undefined ? { content: raw.content } : {}),
-  });
+  };
 }
 
 export function extractTravelEntries(
@@ -179,6 +159,21 @@ export function extractTravelEntries(
   return entries.sort((a, b) => compareCodeUnits(a.countryCode, b.countryCode));
 }
 
+function findPartialMatches(
+  entries: readonly IndexedTravelEntry[],
+  needle: string,
+  useFolded: boolean,
+): IndexedTravelEntry[] {
+  return entries.filter((entry) => {
+    const names = [entry.countryName, entry.englishName].filter(
+      (name): name is string => name !== undefined,
+    );
+    return names.some((name) =>
+      useFolded ? foldLookupText(name).includes(needle) : name.toLowerCase().includes(needle),
+    );
+  });
+}
+
 export function resolveCountryEntry(
   entries: readonly IndexedTravelEntry[],
   query: string,
@@ -188,18 +183,11 @@ export function resolveCountryEntry(
   const folded = foldLookupText(trimmed);
   const upper = trimmed.toUpperCase();
 
-  // 1. Exact ISO-2 code, then informal alias mapping to ISO-2 (e.g. "UK" -> "GB", "USA" -> "US")
+  // 1. Exact ISO-2 code
   if (/^[A-Z]{2}$/.test(upper)) {
     const exactIso2 = entries.find((entry) => entry.countryCode === upper);
     if (exactIso2 !== undefined) {
       return { match: exactIso2, candidates: [] };
-    }
-  }
-  const aliasedIso2 = INFORMAL_COUNTRY_ALIASES.get(lower) ?? INFORMAL_COUNTRY_ALIASES.get(folded);
-  if (aliasedIso2 !== undefined) {
-    const exactAlias = entries.find((entry) => entry.countryCode === aliasedIso2);
-    if (exactAlias !== undefined) {
-      return { match: exactAlias, candidates: [] };
     }
   }
 
@@ -211,41 +199,50 @@ export function resolveCountryEntry(
     }
   }
 
-  // 3. Exact German or English country name (case-insensitive, then folded)
-  const exactName = entries.find(
-    (entry) =>
-      entry.countryName.toLowerCase() === lower ||
-      entry.englishName?.toLowerCase() === lower ||
-      foldLookupText(entry.countryName) === folded ||
-      (entry.englishName !== undefined && foldLookupText(entry.englishName) === folded),
+  // 3. Exact German countryName (raw case-insensitive, then folded)
+  const exactGerman =
+    entries.find((entry) => entry.countryName.toLowerCase() === lower) ??
+    entries.find((entry) => foldLookupText(entry.countryName) === folded);
+  if (exactGerman !== undefined) {
+    return { match: exactGerman, candidates: [] };
+  }
+
+  // 4. Exact English name (Intl.DisplayNames raw, informal aliases, then folded English)
+  const exactEnglish = entries.find((entry) => entry.englishName?.toLowerCase() === lower);
+  if (exactEnglish !== undefined) {
+    return { match: exactEnglish, candidates: [] };
+  }
+
+  const aliasedIso2 = INFORMAL_COUNTRY_ALIASES.get(lower) ?? INFORMAL_COUNTRY_ALIASES.get(folded);
+  if (aliasedIso2 !== undefined) {
+    const exactAlias = entries.find((entry) => entry.countryCode === aliasedIso2);
+    if (exactAlias !== undefined) {
+      return { match: exactAlias, candidates: [] };
+    }
+  }
+
+  const foldedEnglish = entries.find(
+    (entry) => entry.englishName !== undefined && foldLookupText(entry.englishName) === folded,
   );
-  if (exactName !== undefined) {
-    return { match: exactName, candidates: [] };
+  if (foldedEnglish !== undefined) {
+    return { match: foldedEnglish, candidates: [] };
   }
 
-  // 4. Prefix / substring match across German name, English name, or title
-  const partialMatches = entries.filter((entry) => {
-    const fields = [entry.countryName, entry.englishName, entry.title].filter(
-      (field): field is string => field !== undefined,
-    );
-    return fields.some(
-      (field) => field.toLowerCase().includes(lower) || foldLookupText(field).includes(folded),
-    );
-  });
-
-  if (partialMatches.length === 1) {
-    return { match: partialMatches[0], candidates: [] };
+  // 5. Unique prefix/substring match against country names (raw first, folded secondary pass)
+  const rawPartials = findPartialMatches(entries, lower, false);
+  const partials = rawPartials.length > 0 ? rawPartials : findPartialMatches(entries, folded, true);
+  if (partials.length === 1) {
+    return { match: partials[0], candidates: [] };
   }
 
-  return { candidates: partialMatches.slice(0, 5) };
+  return { candidates: partials.slice(0, 5) };
 }
 
 export function toPublicAdvisory(
   entry: IndexedTravelEntry,
-  details?: { sections: HtmlSection[]; truncated: boolean; lastChanges?: string },
+  details?: { sections: HtmlSection[]; truncated: boolean },
 ): NormalizedTravelAdvisory {
-  const lastChanges = details?.lastChanges ?? entry.lastChanges;
-  return omitUndefined<NormalizedTravelAdvisory>({
+  return {
     contentId: entry.contentId,
     countryCode: entry.countryCode,
     ...(entry.iso3CountryCode !== undefined ? { iso3CountryCode: entry.iso3CountryCode } : {}),
@@ -257,9 +254,8 @@ export function toPublicAdvisory(
     situationPartWarning: entry.situationPartWarning,
     lastModified: entry.lastModified,
     ...(entry.effective !== undefined ? { effective: entry.effective } : {}),
-    ...(lastChanges !== undefined ? { lastChanges } : {}),
     ...(details !== undefined
       ? { sections: details.sections, detailsTruncated: details.truncated }
       : {}),
-  });
+  };
 }

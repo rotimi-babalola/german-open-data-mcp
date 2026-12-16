@@ -94,6 +94,12 @@ export function decodeHtmlEntities(input: string): string {
   return input.replace(HTML_ENTITY_REGEX, decodeHtmlEntity);
 }
 
+function stripNonVisibleHtml(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+}
+
 export function stripHtmlToText(
   html: string | null | undefined,
   options: StripHtmlOptions = {},
@@ -102,11 +108,7 @@ export function stripHtmlToText(
     return undefined;
   }
 
-  let text = html;
-
-  // Remove non-visible embedded blocks and HTML comments before tag stripping
-  text = text.replace(/<!--[\s\S]*?-->/g, " ");
-  text = text.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+  let text = stripNonVisibleHtml(html);
 
   // Convert structural boundaries to newlines / list prefixes so adjacent text never collides
   text = text.replace(/<br\s*\/?>/gi, "\n");
@@ -195,9 +197,7 @@ export function extractHtmlSections(
   const maxTotalChars = options.maxTotalChars ?? 9000;
   const fallbackHeading = options.fallbackHeading ?? "Summary";
 
-  const sanitized = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+  const sanitized = stripNonVisibleHtml(html);
 
   const headingRegex = /<h2\b[^>]*>([\s\S]*?)<\/h2\s*>/gi;
   const matches = [...sanitized.matchAll(headingRegex)];
@@ -237,13 +237,13 @@ export function extractHtmlSections(
       truncated = true;
       break;
     }
-    const remainingTotal = maxTotalChars - totalChars;
-    if (remainingTotal < 40) {
+    const remainingForSummary = maxTotalChars - totalChars - raw.heading.length;
+    if (remainingForSummary < 40) {
       truncated = true;
       break;
     }
 
-    const bounded = truncatePlainText(bodyText, Math.min(maxSectionChars, remainingTotal));
+    const bounded = truncatePlainText(bodyText, Math.min(maxSectionChars, remainingForSummary));
     if (bounded.truncated) {
       truncated = true;
     }

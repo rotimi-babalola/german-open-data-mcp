@@ -121,10 +121,14 @@ export const travelAdvisoryTool = defineTool({
       );
     }
 
+    const maxTotalChars = Math.min(
+      DETAIL_MAX_TOTAL_CHARS,
+      Math.max(500, Math.floor(ctx.config.maxResponseChars * 0.6)),
+    );
     const extracted = extractHtmlSections(detailEntry.content, {
       maxSections: DETAIL_MAX_SECTIONS,
       maxSectionChars: DETAIL_MAX_SECTION_CHARS,
-      maxTotalChars: DETAIL_MAX_TOTAL_CHARS,
+      maxTotalChars,
       fallbackHeading: "Overview",
     });
 
@@ -136,7 +140,6 @@ export const travelAdvisoryTool = defineTool({
       data: toPublicAdvisory(detailEntry, {
         sections: extracted.sections,
         truncated: extracted.truncated,
-        ...(detailEntry.lastChanges !== undefined ? { lastChanges: detailEntry.lastChanges } : {}),
       }),
     });
   },
