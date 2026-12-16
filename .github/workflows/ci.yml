@@ -53,3 +53,41 @@ jobs:
       - name: Wrangler bundle dry-run
         if: hashFiles('wrangler.jsonc', 'wrangler.json', 'wrangler.toml') != ''
         run: npx wrangler deploy --dry-run
+
+  pr-hygiene:
+    name: PR Size & Description Check (Advisory)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check non-fixture diff size and description body
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          non_fixture_lines=$(
+            git diff --numstat "$BASE_SHA...HEAD" -- . ':!tests/fixtures/**' ':!package-lock.json' \
+              | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { total += $1 + $2 } END { print total + 0 }'
+          )
+          commit_bodies=$(git log --format='%b' "$BASE_SHA..HEAD" | tr -d '[:space:]')
+          pr_body_clean=$(printf '%s' "$PR_BODY" | sed 's/<!--.*-->//g' | tr -d '[:space:]')
+
+          {
+            echo "### PR Hygiene Advisory"
+            echo "- Non-fixture changed lines: **${non_fixture_lines}** (guideline: ≤ 600)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$non_fixture_lines" -gt 600 ]; then
+            echo "::warning::PR modifies ${non_fixture_lines} non-fixture lines (guideline: <= 600). Consider splitting by tool or concern."
+            echo "- ⚠️ Diff exceeds 600 non-fixture lines — consider splitting by tool or concern." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "${#commit_bodies}" -eq 0 ] && [ "${#pr_body_clean}" -lt 20 ]; then
+            echo "::warning::PR and commit messages have no description body. Document upstream quirks, TTL choices, and design tradeoffs."
+            echo "- ⚠️ Add a short commit or PR body explaining upstream quirks and design tradeoffs." >> "$GITHUB_STEP_SUMMARY"
+          fi
