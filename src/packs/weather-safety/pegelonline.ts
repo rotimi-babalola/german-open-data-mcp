@@ -8,6 +8,7 @@ import {
 import {
   compareCodeUnits,
   firstText,
+  matchesCaseInsensitive,
   nullableFiniteNumber,
   nullableString,
   omitUndefined,
@@ -18,6 +19,8 @@ export const PEGELONLINE_SOURCE = "pegelonline.wsv.de";
 const PEGELONLINE_STATIONS_URL =
   "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true";
 export const PEGELONLINE_TTL_SECONDS = 600;
+/** WISKI/PEGELONLINE missing-value ("Fehlwert") sentinel emitted when a sensor reading is absent. */
+const PEGELONLINE_MISSING_VALUE_SENTINEL = -777;
 
 export type RiverWaterState = "high" | "low" | "normal" | "unknown";
 export type RiverShippingState = "high" | "low" | "normal";
@@ -105,7 +108,13 @@ const pegelStationSchema = z.object({
 
 const pegelStationsResponseSchema = z.array(pegelStationSchema);
 
+type PegelTimeseries = z.infer<typeof timeseriesSchema>;
+type PegelCurrentMeasurement = z.infer<typeof currentMeasurementSchema>;
 type PegelStation = z.infer<typeof pegelStationSchema>;
+
+interface WaterSeriesWithMeasurement extends PegelTimeseries {
+  currentMeasurement: PegelCurrentMeasurement & { value: number };
+}
 
 const STATE_PRIORITY: Readonly<Record<RiverWaterState, number>> = {
   high: 0,
@@ -113,6 +122,12 @@ const STATE_PRIORITY: Readonly<Record<RiverWaterState, number>> = {
   normal: 2,
   unknown: 3,
 };
+
+const TREND_BY_CODE: ReadonlyMap<number, RiverWaterTrend> = new Map([
+  [1, "rising"],
+  [0, "steady"],
+  [-1, "falling"],
+]);
 
 function normalizeShippingState(raw: string | null | undefined): RiverShippingState | undefined {
   const clean = trimNonEmpty(raw)?.toLowerCase();
@@ -127,36 +142,23 @@ function normalizeWaterState(raw: string | null | undefined): RiverWaterState {
 }
 
 function normalizeTrend(raw: number | null | undefined): RiverWaterTrend {
-  if (raw === 1) {
-    return "rising";
+  return raw !== undefined && raw !== null ? (TREND_BY_CODE.get(raw) ?? "unknown") : "unknown";
+}
+
+function hasValidWaterMeasurement(series: PegelTimeseries): series is WaterSeriesWithMeasurement {
+  if (trimNonEmpty(series.shortname)?.toUpperCase() !== "W") {
+    return false;
   }
-  if (raw === 0) {
-    return "steady";
-  }
-  if (raw === -1) {
-    return "falling";
-  }
-  return "unknown";
+  const value = series.currentMeasurement?.value;
+  return value !== undefined && value !== null && value !== PEGELONLINE_MISSING_VALUE_SENTINEL;
 }
 
 function normalizeStation(raw: PegelStation): NormalizedRiverStation | undefined {
-  const waterSeries = raw.timeseries?.find(
-    (series) =>
-      trimNonEmpty(series.shortname)?.toUpperCase() === "W" &&
-      series.currentMeasurement !== undefined &&
-      series.currentMeasurement !== null &&
-      series.currentMeasurement.value !== undefined &&
-      series.currentMeasurement.value !== null,
-  );
-  const measurement = waterSeries?.currentMeasurement;
-  if (
-    !waterSeries ||
-    !measurement ||
-    measurement.value === undefined ||
-    measurement.value === null
-  ) {
+  const waterSeries = raw.timeseries?.find(hasValidWaterMeasurement);
+  if (!waterSeries) {
     return undefined;
   }
+  const measurement = waterSeries.currentMeasurement;
 
   const station = firstText(raw.longname, raw.shortname, raw.uuid) ?? raw.uuid;
   const river = firstText(raw.water?.longname, raw.water?.shortname) ?? "UNKNOWN";
@@ -208,20 +210,6 @@ function compareStations(a: NormalizedRiverStation, b: NormalizedRiverStation): 
     return stationDiff;
   }
   return compareCodeUnits(a.uuid, b.uuid);
-}
-
-function matchesCaseInsensitive(
-  needle: string | undefined,
-  ...candidates: Array<string | null | undefined>
-): boolean {
-  if (needle === undefined) {
-    return true;
-  }
-  const lowerNeedle = needle.toLowerCase();
-  return candidates.some((candidate) => {
-    const clean = trimNonEmpty(candidate);
-    return clean !== undefined && clean.toLowerCase().includes(lowerNeedle);
-  });
 }
 
 function matchesFilters(raw: PegelStation, input: RiverLevelsInput): boolean {

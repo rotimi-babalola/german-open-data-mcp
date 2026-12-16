@@ -71,6 +71,20 @@ export function latestIsoTimestamp(...timestamps: Array<string | undefined>): st
   return latest;
 }
 
+export function matchesCaseInsensitive(
+  needle: string | undefined,
+  ...candidates: Array<string | null | undefined>
+): boolean {
+  if (needle === undefined) {
+    return true;
+  }
+  const lowerNeedle = needle.toLowerCase();
+  return candidates.some((candidate) => {
+    const clean = trimNonEmpty(candidate);
+    return clean !== undefined && clean.toLowerCase().includes(lowerNeedle);
+  });
+}
+
 export function omitUndefined<T extends object>(record: T): T {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {

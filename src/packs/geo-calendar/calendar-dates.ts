@@ -3,16 +3,22 @@ import { z } from "zod";
 const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
 
-const BERLIN_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+const BERLIN_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: "Europe/Berlin",
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
+  hour: "2-digit",
+  hourCycle: "h23",
 });
 
-interface BerlinCalendarDate {
+export interface BerlinCalendarDate {
   readonly date: string;
   readonly year: number;
+}
+
+export interface BerlinDateHour extends BerlinCalendarDate {
+  readonly hour: number;
 }
 
 function parseCalendarDateUtcMs(value: string): number | undefined {
@@ -44,20 +50,28 @@ export const isoCalendarDateSchema = z
   .trim()
   .refine(isValidCalendarDate, "Date must be a valid calendar date in YYYY-MM-DD format.");
 
-export function getBerlinToday(now: Date = new Date()): BerlinCalendarDate {
-  const parts = BERLIN_DATE_FORMATTER.formatToParts(now);
+export function getBerlinDateHour(now: Date = new Date()): BerlinDateHour {
+  const parts = BERLIN_DATETIME_FORMATTER.formatToParts(now);
   let year = "";
   let month = "";
   let day = "";
+  let hour = 0;
   for (const part of parts) {
     if (part.type === "year") year = part.value;
     else if (part.type === "month") month = part.value;
     else if (part.type === "day") day = part.value;
+    else if (part.type === "hour") hour = Number(part.value) % 24;
   }
   return {
     date: `${year}-${month}-${day}`,
     year: Number(year),
+    hour,
   };
+}
+
+export function getBerlinToday(now: Date = new Date()): BerlinCalendarDate {
+  const { date, year } = getBerlinDateHour(now);
+  return { date, year };
 }
 
 export function computeInclusiveCalendarDays(startDate: string, endDate: string): number {

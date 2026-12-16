@@ -62,11 +62,19 @@ function findLargestTrimmableArray(root: { data: unknown }): ReachableArray | un
       if (value.length > 1) {
         const size = JSON.stringify(value).length;
         if (!largest || size > largest.size) {
+          const canSyncCount =
+            !Array.isArray(container) &&
+            typeof container["count"] === "number" &&
+            container["count"] === value.length &&
+            Object.values(container).filter(Array.isArray).length === 1;
           largest = {
             value,
             size,
             set: (next: unknown[]) => {
               container[key] = next;
+              if (canSyncCount) {
+                container["count"] = next.length;
+              }
             },
           };
         }
