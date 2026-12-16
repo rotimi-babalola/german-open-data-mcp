@@ -7,73 +7,70 @@ export interface TruncateTextResult {
   truncated: boolean;
 }
 
-const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  ndash: "–",
-  mdash: "—",
-  euro: "€",
-  sect: "§",
-  bull: "•",
-  hellip: "…",
-  bdquo: "„",
-  ldquo: "“",
-  rdquo: "”",
-  sbquo: "‚",
-  lsquo: "‘",
-  rsquo: "’",
-  laquo: "«",
-  raquo: "»",
-  copy: "©",
-  reg: "®",
-  trade: "™",
-  deg: "°",
-  plusmn: "±",
-  micro: "µ",
-  auml: "ä",
-  ouml: "ö",
-  uuml: "ü",
-  Auml: "Ä",
-  Ouml: "Ö",
-  Uuml: "Ü",
-  szlig: "ß",
-  eacute: "é",
-  egrave: "è",
-  aacute: "á",
-  agrave: "à",
-  shy: "",
-});
+const NAMED_HTML_ENTITIES: ReadonlyMap<string, string> = new Map<string, string>([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+  ["ndash", "–"],
+  ["mdash", "—"],
+  ["euro", "€"],
+  ["sect", "§"],
+  ["bull", "•"],
+  ["hellip", "…"],
+  ["bdquo", "„"],
+  ["ldquo", "“"],
+  ["rdquo", "”"],
+  ["sbquo", "‚"],
+  ["lsquo", "‘"],
+  ["rsquo", "’"],
+  ["laquo", "«"],
+  ["raquo", "»"],
+  ["copy", "©"],
+  ["reg", "®"],
+  ["trade", "™"],
+  ["deg", "°"],
+  ["plusmn", "±"],
+  ["micro", "µ"],
+  ["auml", "ä"],
+  ["ouml", "ö"],
+  ["uuml", "ü"],
+  ["Auml", "Ä"],
+  ["Ouml", "Ö"],
+  ["Uuml", "Ü"],
+  ["szlig", "ß"],
+  ["eacute", "é"],
+  ["egrave", "è"],
+  ["aacute", "á"],
+  ["agrave", "à"],
+  ["shy", ""],
+]);
 
 const HTML_ENTITY_REGEX = /&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]+);/g;
 
+function decodeNumericEntity(digits: string, radix: 10 | 16, fallback: string): string {
+  const codePoint = Number.parseInt(digits, radix);
+  if (
+    !Number.isInteger(codePoint) ||
+    codePoint <= 0 ||
+    codePoint > 0x10ffff ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff)
+  ) {
+    return fallback;
+  }
+  return String.fromCodePoint(codePoint);
+}
+
 function decodeHtmlEntity(match: string, token: string): string {
   if (token.startsWith("#x") || token.startsWith("#X")) {
-    const codePoint = Number.parseInt(token.slice(2), 16);
-    if (Number.isInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff) {
-      if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
-        return match;
-      }
-      return String.fromCodePoint(codePoint);
-    }
-    return match;
+    return decodeNumericEntity(token.slice(2), 16, match);
   }
-
   if (token.startsWith("#")) {
-    const codePoint = Number.parseInt(token.slice(1), 10);
-    if (Number.isInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff) {
-      if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
-        return match;
-      }
-      return String.fromCodePoint(codePoint);
-    }
-    return match;
+    return decodeNumericEntity(token.slice(1), 10, match);
   }
-
-  return NAMED_HTML_ENTITIES[token] ?? match;
+  return NAMED_HTML_ENTITIES.get(token) ?? match;
 }
 
 export function decodeHtmlEntities(input: string): string {
@@ -119,9 +116,9 @@ export function stripHtmlToText(
     return collapsed.length > 0 ? collapsed : undefined;
   }
 
-  const lines = text.split("\n").map((line) => line.replace(/[ \t\f\v]+/g, " ").trim());
-
-  const normalized = lines
+  const normalized = text
+    .split("\n")
+    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -138,7 +135,6 @@ function safeSliceCodeUnits(text: string, maxLength: number): string {
   }
   let end = maxLength;
   const lastCodeUnit = text.charCodeAt(end - 1);
-  // Avoid splitting a UTF-16 surrogate pair
   if (lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
     end -= 1;
   }
@@ -154,19 +150,16 @@ export function truncatePlainText(text: string, maxChars: number): TruncateTextR
     return { text: "…".slice(0, Math.max(0, maxChars)), truncated: true };
   }
 
-  const budget = maxChars - 1; // Reserve 1 char for "…"
+  const budget = maxChars - 1;
   const rawSlice = safeSliceCodeUnits(normalized, budget);
 
-  // Prefer breaking at the last sentence boundary if it keeps at least 60% of the budget
   const minSentencePos = Math.floor(budget * 0.6);
   const sentenceMatches = [...rawSlice.matchAll(/[.!?](?:\s|$)/g)];
   const lastSentence = sentenceMatches[sentenceMatches.length - 1];
   if (lastSentence?.index !== undefined && lastSentence.index >= minSentencePos) {
-    const sentenceEnd = rawSlice.slice(0, lastSentence.index + 1).trimEnd();
-    return { text: `${sentenceEnd}…`, truncated: true };
+    return { text: `${rawSlice.slice(0, lastSentence.index + 1).trimEnd()}…`, truncated: true };
   }
 
-  // Otherwise break cleanly at the last word boundary if it keeps at least 50% of the budget
   const lastSpace = rawSlice.lastIndexOf(" ");
   const cut = lastSpace >= Math.floor(budget * 0.5) ? rawSlice.slice(0, lastSpace) : rawSlice;
   return { text: `${cut.trimEnd()}…`, truncated: true };

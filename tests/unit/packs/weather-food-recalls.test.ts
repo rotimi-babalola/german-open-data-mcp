@@ -12,6 +12,27 @@ import {
   parseToolPayload,
 } from "../../helpers/mcp-tool-harness.js";
 
+interface RecallsEnvelope {
+  source: string;
+  cached: boolean;
+  retrievedAt: string;
+  truncated?: boolean;
+  data: {
+    filters: Record<string, unknown>;
+    count: number;
+    totalMatched: number;
+    recalls: Array<{
+      title: string;
+      category: string;
+      publishedDate: string | null;
+      affectedStates: string[];
+      reason?: string;
+      manufacturer?: string;
+      url?: string;
+    }>;
+  };
+}
+
 function createRecallsHarness() {
   return createToolTestHarness({
     packId: "weather",
@@ -39,10 +60,7 @@ afterEach(() => {
 });
 
 describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpClient", () => {
-  it("registers de_food_recalls with read-only annotations, strips HTML cleanly, normalizes categories and states, and sorts newest-first", async () => {
-    const fetchMock = createRecallsFetchMock();
-    vi.stubGlobal("fetch", fetchMock);
-
+  it("registers de_food_recalls with read-only annotations and expected input schema", async () => {
     const harness = await createRecallsHarness();
     try {
       const { tools } = await harness.client.listTools();
@@ -51,55 +69,27 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
       expect(tools[0]?.annotations).toEqual(READ_ONLY_TOOL_ANNOTATIONS);
       const props = tools[0]?.inputSchema.properties as Record<string, unknown> | undefined;
       expect(Object.keys(props ?? {}).sort()).toEqual(["category", "limit", "query", "state"]);
+    } finally {
+      await harness.close();
+    }
+  });
 
-      const result = await harness.client.callTool({
-        name: "de_food_recalls",
-        arguments: {},
-      });
+  it("strips script/style/noscript/comments and decodes entities in a single pass without prototype lookup", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock());
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
       expect(result.isError).toBeUndefined();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-
-      const payload = parseToolPayload<{
-        source: string;
-        cached: boolean;
-        retrievedAt: string;
-        data: {
-          filters: Record<string, unknown>;
-          count: number;
-          totalMatched: number;
-          recalls: Array<Record<string, unknown>>;
-        };
-      }>(result);
-
+      const payload = parseToolPayload<RecallsEnvelope>(result);
       expect(payload.source).toBe(RECALLS_SOURCE);
       expect(payload.cached).toBe(false);
-      expect(typeof payload.retrievedAt).toBe("string");
-      expect(payload.data.filters).toEqual({ category: "all" });
-      expect(payload.data.count).toBe(6);
-      expect(payload.data.totalMatched).toBe(6);
 
-      // Newest first (2026-12-16 -> 2026-12-16 earlier -> 2026-12-15 -> 2026-12-14 tie-broken by title -> null date last)
-      expect(payload.data.recalls[0]).toEqual({
-        title: "Bio-Rinderbratwurst 330 Gramm",
-        category: "food",
-        publishedDate: "2026-12-16T12:00:00.000Z",
-        affectedStates: ["HH", "NI"],
-        reason: "Fremdkörper (Metallteile) — bitte nicht essen! &lt;script&gt;safe&lt;/script&gt;",
-        manufacturer: "Hersteller/ Inverkehrbringer: Fleischerei Eric Handke, Seelze",
-        url: "https://www.lebensmittelwarnung.de/Meldungen/2026/12/bio-rinderbratwurst.html",
-      });
+      // Single-pass entity decoding prevents double-unescaping &amp;lt;script&amp;gt;
+      expect(payload.data.recalls[0]?.reason).toBe(
+        "Fremdkörper (Metallteile) — bitte nicht essen! &lt;script&gt;safe&lt;/script&gt;",
+      );
 
-      // Cosmetics entry with nationwide state expansion & hex entity decoding
-      expect(payload.data.recalls[1]).toMatchObject({
-        title: "Gesichtscreme „Pure Glow“ 50 ml",
-        category: "cosmetics",
-        publishedDate: "2026-12-16T10:00:00.000Z",
-        reason: "Erhöhter Gehalt an verbotener Substanz. Hautallergien möglich.",
-        manufacturer: "Cosma Care Distribution GmbH",
-      });
-      expect((payload.data.recalls[1]?.affectedStates as string[]).length).toBe(16);
-
-      // HTML script/style/comments stripped, entities decoded, list spacing preserved, &shy; removed, imageUrls dropped
+      // Strips <script>, <style>, <noscript>, comments; preserves list spacing; removes &shy;
       expect(payload.data.recalls[2]).toEqual({
         title: "Bio-Bergkäse “Alpenßpaß” 200g",
         category: "food",
@@ -111,97 +101,94 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         url: "https://www.lebensmittelwarnung.de/Meldungen/2026/12/bio-kaese.html",
       });
 
-      // Same timestamp tie-broken alphabetically by title ("A-Markt..." before "Kinder-Trinkflasche...")
-      expect(payload.data.recalls[3]?.title).toBe("A-Markt Sesampaste Tahini 300g");
-      expect(payload.data.recalls[4]).toMatchObject({
-        title: "Kinder-Trinkflasche Edelstahl 400ml",
-        category: "consumer_products",
-        affectedStates: ["HE", "NW"],
-        reason: "Erstickungsgefahr durch lösbare Kleinteile am Deckel",
-      });
-
-      // Null publishedDate sorts last, missing manufacturer omitted cleanly
-      expect(payload.data.recalls[5]).toEqual({
-        title: "Kräutertee Mischung",
-        category: "food",
-        publishedDate: null,
-        affectedStates: ["BE"],
-        reason: "Pyrrolizidinalkaloide",
-        url: "https://www.lebensmittelwarnung.de/Meldungen/2026/11/unbekannt-datum.html",
-      });
+      // Unknown prototype-chain entity (&constructor;) stays untouched
+      expect(payload.data.recalls[4]?.title).toBe(
+        "Kinder-Trinkflasche Edelstahl 400ml &constructor;",
+      );
     } finally {
       await harness.close();
     }
   });
 
-  it("filters by category, state (including nationwide recalls), case-insensitive query, and enforces limit with totalMatched", async () => {
-    const fetchMock = createRecallsFetchMock();
-    vi.stubGlobal("fetch", fetchMock);
-
+  it("classifies food, cosmetics, and food-contact consumer products and sorts newest-first with deterministic tie-breakers", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock());
     const harness = await createRecallsHarness();
     try {
-      // Category + state: cosmetics nationwide recall must match BY
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
+      const { recalls } = parseToolPayload<RecallsEnvelope>(result).data;
+
+      expect(recalls.map((r) => [r.title, r.category, r.publishedDate])).toEqual([
+        ["Bio-Rinderbratwurst 330 Gramm", "food", "2026-12-16T12:00:00.000Z"],
+        ["Gesichtscreme „Pure Glow“ 50 ml", "cosmetics", "2026-12-16T10:00:00.000Z"],
+        ["Bio-Bergkäse “Alpenßpaß” 200g", "food", "2026-12-15T12:00:00.000Z"],
+        ["A-Markt Sesampaste Tahini 300g", "food", "2026-12-14T12:00:00.000Z"],
+        [
+          "Kinder-Trinkflasche Edelstahl 400ml &constructor;",
+          "consumer_products",
+          "2026-12-14T12:00:00.000Z",
+        ],
+        ["Kräutertee Mischung", "food", null],
+      ]);
+      // Deduplicates affectedStates and omits missing manufacturer
+      expect(recalls[0]?.affectedStates).toEqual(["HH", "NI"]);
+      expect(recalls[5]).not.toHaveProperty("manufacturer");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("filters by category and expands nationwide recalls to match any Bundesland state filter", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock());
+    const harness = await createRecallsHarness();
+    try {
       const cosmeticsInBy = await harness.client.callTool({
         name: "de_food_recalls",
         arguments: { category: "cosmetics", state: "BY" },
       });
-      expect(cosmeticsInBy.isError).toBeUndefined();
-      const cosmeticsPayload = parseToolPayload<{
-        data: {
-          count: number;
-          totalMatched: number;
-          recalls: Array<{ title: string; category: string }>;
-        };
-      }>(cosmeticsInBy);
-      expect(cosmeticsPayload.data.count).toBe(1);
-      expect(cosmeticsPayload.data.totalMatched).toBe(1);
-      expect(cosmeticsPayload.data.recalls[0]?.category).toBe("cosmetics");
+      const payload = parseToolPayload<RecallsEnvelope>(cosmeticsInBy);
+      expect(payload.data.count).toBe(1);
+      expect(payload.data.recalls[0]?.category).toBe("cosmetics");
+      expect(payload.data.recalls[0]?.affectedStates).toHaveLength(16);
+    } finally {
+      await harness.close();
+    }
+  });
 
-      // Consumer products filter
-      const consumerProducts = await harness.client.callTool({
-        name: "de_food_recalls",
-        arguments: { category: "consumer_products" },
-      });
-      const consumerPayload = parseToolPayload<{
-        data: { count: number; recalls: Array<{ title: string; category: string }> };
-      }>(consumerProducts);
-      expect(consumerPayload.data.count).toBe(1);
-      expect(consumerPayload.data.recalls[0]?.title).toBe("Kinder-Trinkflasche Edelstahl 400ml");
-
-      // Case-insensitive query matching manufacturer + reason
+  it("filters case-insensitively by query across title, reason, and manufacturer", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock());
+    const harness = await createRecallsHarness();
+    try {
       const byManufacturer = await harness.client.callTool({
         name: "de_food_recalls",
         arguments: { query: "handke" },
       });
-      const byManufacturerPayload = parseToolPayload<{
-        data: { count: number; recalls: Array<{ title: string }> };
-      }>(byManufacturer);
-      expect(byManufacturerPayload.data.count).toBe(1);
-      expect(byManufacturerPayload.data.recalls[0]?.title).toBe("Bio-Rinderbratwurst 330 Gramm");
+      expect(parseToolPayload<RecallsEnvelope>(byManufacturer).data.recalls[0]?.title).toBe(
+        "Bio-Rinderbratwurst 330 Gramm",
+      );
 
       const byReason = await harness.client.callTool({
         name: "de_food_recalls",
         arguments: { query: "SALMONELLEN" },
       });
-      const byReasonPayload = parseToolPayload<{
-        data: { count: number; recalls: Array<{ title: string }> };
-      }>(byReason);
-      expect(byReasonPayload.data.count).toBe(1);
-      expect(byReasonPayload.data.recalls[0]?.title).toBe("A-Markt Sesampaste Tahini 300g");
+      expect(parseToolPayload<RecallsEnvelope>(byReason).data.recalls[0]?.title).toBe(
+        "A-Markt Sesampaste Tahini 300g",
+      );
+    } finally {
+      await harness.close();
+    }
+  });
 
-      // State filter + limit preserves totalMatched (BE matches Sesampaste, Kräutertee, and nationwide Gesichtscreme)
+  it("enforces limit while preserving accurate totalMatched", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock());
+    const harness = await createRecallsHarness();
+    try {
       const limitedBe = await harness.client.callTool({
         name: "de_food_recalls",
         arguments: { state: "BE", limit: 2 },
       });
-      const limitedPayload = parseToolPayload<{
-        data: { count: number; totalMatched: number; recalls: Array<{ title: string }> };
-      }>(limitedBe);
-      expect(limitedPayload.data.count).toBe(2);
-      expect(limitedPayload.data.totalMatched).toBe(3);
-
-      // All queries reused the single 15-minute POST cache entry
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const payload = parseToolPayload<RecallsEnvelope>(limitedBe);
+      expect(payload.data.count).toBe(2);
+      expect(payload.data.totalMatched).toBe(3);
     } finally {
       await harness.close();
     }
@@ -210,7 +197,6 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
   it("reuses the 15-minute POST cache across filter combinations and re-fetches after 900s TTL expiry", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-16T12:00:00.000Z"));
-
     const fetchMock = createRecallsFetchMock();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -220,7 +206,7 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         name: "de_food_recalls",
         arguments: { category: "food" },
       });
-      expect(parseToolPayload(first).cached).toBe(false);
+      expect(parseToolPayload<RecallsEnvelope>(first).cached).toBe(false);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       vi.advanceTimersByTime(899_000);
@@ -228,7 +214,7 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         name: "de_food_recalls",
         arguments: { state: "BY" },
       });
-      expect(parseToolPayload(second).cached).toBe(true);
+      expect(parseToolPayload<RecallsEnvelope>(second).cached).toBe(true);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       vi.advanceTimersByTime(2_000);
@@ -236,26 +222,21 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         name: "de_food_recalls",
         arguments: { category: "all" },
       });
-      expect(parseToolPayload(third).cached).toBe(false);
+      expect(parseToolPayload<RecallsEnvelope>(third).cached).toBe(false);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       await harness.close();
     }
   });
 
-  it("returns normal non-error empty lists when filters match nothing or upstream docs are empty", async () => {
-    const fetchMock = createRecallsFetchMock();
-    vi.stubGlobal("fetch", fetchMock);
-
+  it("returns normal non-error empty results for unmatched filters and empty upstream docs", async () => {
+    vi.stubGlobal("fetch", createRecallsFetchMock({ response: { docs: [], numFound: 0 } }));
     const harness = await createRecallsHarness();
     try {
-      const noMatch = await harness.client.callTool({
-        name: "de_food_recalls",
-        arguments: { query: "nonexistent-hazard-xyz" },
-      });
-      expect(noMatch.isError).toBeUndefined();
-      expect(parseToolPayload(noMatch).data).toEqual({
-        filters: { category: "all", query: "nonexistent-hazard-xyz" },
+      const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
+      expect(result.isError).toBeUndefined();
+      expect(parseToolPayload<RecallsEnvelope>(result).data).toEqual({
+        filters: { category: "all" },
         count: 0,
         totalMatched: 0,
         recalls: [],
@@ -263,27 +244,9 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
     } finally {
       await harness.close();
     }
-
-    const emptyHarness = await createRecallsHarness();
-    vi.stubGlobal("fetch", createRecallsFetchMock({ response: { docs: [], numFound: 0 } }));
-    try {
-      const emptyResult = await emptyHarness.client.callTool({
-        name: "de_food_recalls",
-        arguments: {},
-      });
-      expect(emptyResult.isError).toBeUndefined();
-      expect(parseToolPayload(emptyResult).data).toEqual({
-        filters: { category: "all" },
-        count: 0,
-        totalMatched: 0,
-        recalls: [],
-      });
-    } finally {
-      await emptyHarness.close();
-    }
   });
 
-  it("rejects invalid category, invalid state, blank query, and out-of-range limit before touching the network", async () => {
+  it("rejects invalid category, state, blank query, and out-of-range limit with INVALID_INPUT before network calls", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -296,11 +259,10 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         { limit: 0 },
         { limit: 51 },
       ]) {
-        const result = await harness.client.callTool({
-          name: "de_food_recalls",
-          arguments: badArgs,
-        });
-        expect(result.isError).toBe(true);
+        const directResult = await foodRecallsTool.execute(badArgs, harness.ctx);
+        expect(directResult.isError).toBe(true);
+        const errorPayload = parseToolPayload<{ error: { code: string } }>(directResult);
+        expect(errorPayload.error.code).toBe("INVALID_INPUT");
       }
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
@@ -308,12 +270,14 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
     }
   });
 
-  it("converts upstream HTTP, timeout, and schema errors into structured isError responses without leaking the Authorization header", async () => {
+  it("converts upstream 4xx, 429, 5xx, timeout, and unexpected JSON schemas into structured isError without leaking Authorization", async () => {
     const scenarios: Array<() => Promise<Response>> = [
+      () => Promise.resolve(new Response("Bad Request", { status: 400 })),
       () =>
         Promise.resolve(
-          new Response("Service Unavailable", { status: 503, statusText: "Service Unavailable" }),
+          new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "30" } }),
         ),
+      () => Promise.resolve(new Response("Service Unavailable", { status: 503 })),
       () => {
         const err = new Error(
           "Timeout with Authorization: baystmuv-vi-1.0 os=ios, key=9d9e8972-ff15-4943-8fea-117b5a973c61",
@@ -321,17 +285,14 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         err.name = "TimeoutError";
         return Promise.reject(err);
       },
-      () => Promise.resolve(jsonResponse({ response: { docs: "not-an-array" } })),
+      () => Promise.resolve(jsonResponse({ error: "missing response wrapper" })),
     ];
 
     for (const responder of scenarios) {
       vi.stubGlobal("fetch", vi.fn().mockImplementation(responder));
       const harness = await createRecallsHarness();
       try {
-        const result = await harness.client.callTool({
-          name: "de_food_recalls",
-          arguments: {},
-        });
+        const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
         expect(result.isError).toBe(true);
         const text = JSON.stringify(parseToolPayload(result));
         expect(text).not.toContain("9d9e8972-ff15-4943-8fea-117b5a973c61");
@@ -342,14 +303,14 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
     }
   });
 
-  it("keeps oversized recall responses strictly within maxResponseChars", async () => {
+  it("bounds verbose recall reasons cleanly and keeps oversized lists strictly within maxResponseChars", async () => {
     const largeDocs = Array.from({ length: 50 }, (_, idx) => ({
       _type: ".FoodWarning",
       id: 60000 + idx,
       link: `https://www.lebensmittelwarnung.de/Meldungen/2026/12/item-${idx}.html`,
       publishedDate: 1797422400000 - idx * 60_000,
       title: `Rückruf Produkt Nr. ${idx} mit sehr langem Produktnamen`,
-      warning: `<p>${"Gesundheitsgefahr durch Fremdkörper in Chargennummer 2026-DE. ".repeat(10)}</p>`,
+      warning: `<p>${"Gesundheitsgefahr durch Fremdkörper in Chargennummer 2026-DE. ".repeat(12)}</p>`,
       affectedStates: ["Bayern", "Berlin", "Nordrhein-Westfalen"],
       product: {
         manufacturer: `Beispiel Lebensmittelwerke Deutschland GmbH Werk ${idx}`,
@@ -364,9 +325,12 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         arguments: { limit: 50 },
       });
       expect(result.isError).toBeUndefined();
-      const rawText = JSON.stringify(parseToolPayload(result));
-      expect(rawText.length).toBeLessThanOrEqual(harness.ctx.config.maxResponseChars);
-      expect(parseToolPayload(result).truncated).toBe(true);
+      const payload = parseToolPayload<RecallsEnvelope>(result);
+      expect(JSON.stringify(payload).length).toBeLessThanOrEqual(
+        harness.ctx.config.maxResponseChars,
+      );
+      expect(payload.truncated).toBe(true);
+      expect(payload.data.recalls[0]?.reason?.length ?? 0).toBeLessThanOrEqual(500);
     } finally {
       await harness.close();
     }

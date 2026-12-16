@@ -9,7 +9,7 @@
         "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/bio-kaese.html",
         "publishedDate": 1797336000000,
         "title": "Bio-Bergk&auml;se &ldquo;Alpen&szlig;pa&szlig;&rdquo; 200g<script>alert('xss')</script>",
-        "warning": "<p>Verdacht auf <strong>Listerien</strong> (Listeria monocytogenes).</p><ul><li>Nicht verzehren</li><li>Im Handel zur&uuml;ckgeben</li></ul><style>.hidden{display:none}</style><!-- internal note -->",
+        "warning": "<p>Verdacht auf <strong>Listerien</strong> (Listeria monocytogenes).</p><ul><li>Nicht verzehren</li><li>Im Handel zur&uuml;ckgeben</li></ul><style>.hidden{display:none}</style><noscript>Enable JS</noscript><!-- internal note -->",
         "affectedStates": ["Bayern", "Baden-Württemberg"],
         "product": {
           "_type": ".FoodWarning$Food",
@@ -63,8 +63,8 @@
         "id": 52338,
         "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/kinder-trinkflasche.html",
         "publishedDate": 1797249600000,
-        "title": "Kinder-Trinkflasche Edelstahl 400ml",
-        "category": "Bedarfsgegenstände",
+        "title": "Kinder-Trinkflasche Edelstahl 400ml &constructor;",
+        "category": "Bedarfsgegenstände mit Lebensmittelkontakt",
         "rapexInformation": {
           "hazard": "Erstickungsgefahr durch l&ouml;sbare Kleinteile am Deckel"
         },

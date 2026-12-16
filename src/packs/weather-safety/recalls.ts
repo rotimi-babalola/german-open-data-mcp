@@ -107,12 +107,10 @@ const recallDocSchema = z.object({
 });
 
 const recallsMergedResponseSchema = z.object({
-  response: z
-    .object({
-      docs: z.array(recallDocSchema).nullish(),
-      numFound: z.number().nullish(),
-    })
-    .nullish(),
+  response: z.object({
+    docs: z.array(recallDocSchema),
+    numFound: z.number().nullish(),
+  }),
 });
 
 type RecallDoc = z.infer<typeof recallDocSchema>;
@@ -160,10 +158,6 @@ function classifyRecallCategory(doc: RecallDoc): NormalizedRecallCategory {
   }
 
   const rawType = (doc._type ?? "").toLowerCase();
-  if (rawType.includes("food") || categoryHints.some((hint) => hint.includes("lebensmittel"))) {
-    return "food";
-  }
-
   if (
     rawType.includes("product") ||
     categoryHints.some(
@@ -300,7 +294,7 @@ export const foodRecallsTool = defineTool({
       cacheKey: RECALLS_CACHE_KEY,
     });
 
-    const rawDocs = response.data.response?.docs ?? [];
+    const rawDocs = response.data.response.docs;
     const normalized: NormalizedFoodRecall[] = [];
 
     for (const doc of rawDocs) {
