@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computeInclusiveCalendarDays,
+  getBerlinDateHour,
   getBerlinToday,
   isoCalendarDateSchema,
 } from "../../../src/packs/geo-calendar/calendar-dates.js";
@@ -40,6 +41,16 @@ describe("calendar-dates helpers", () => {
     expect(getBerlinToday(new Date("2026-06-15T12:00:00.000Z"))).toEqual({
       date: "2026-06-15",
       year: 2026,
+    });
+    expect(getBerlinDateHour(new Date("2025-12-31T23:30:00.000Z"))).toEqual({
+      date: "2026-01-01",
+      year: 2026,
+      hour: 0,
+    });
+    expect(getBerlinDateHour(new Date("2026-06-15T12:00:00.000Z"))).toEqual({
+      date: "2026-06-15",
+      year: 2026,
+      hour: 14,
     });
   });
 

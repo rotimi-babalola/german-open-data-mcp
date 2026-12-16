@@ -73,6 +73,44 @@ describe("formatToolResult", () => {
     expect(originalData.roadworks.length).toBe(200);
   });
 
+  it("synchronizes sibling count when trimming the sole array on a container, without touching unrelated counts", () => {
+    const stations = Array.from({ length: 80 }, (_, idx) => ({
+      id: idx + 1,
+      name: `Station ${idx + 1} along federal waterway`,
+    }));
+    const singleResult = formatToolResult({
+      source: "pegelonline.wsv.de",
+      retrievedAt: "2026-12-12T10:00:00.000Z",
+      data: { count: stations.length, totalMatched: 150, stations },
+      maxResponseChars: 1200,
+    });
+    const singlePayload = parseTextPayload(singleResult) as {
+      truncated: boolean;
+      data: { count: number; totalMatched: number; stations: unknown[] };
+    };
+    expect(singlePayload.truncated).toBe(true);
+    expect(singlePayload.data.stations.length).toBeLessThan(stations.length);
+    expect(singlePayload.data.count).toBe(singlePayload.data.stations.length);
+    expect(singlePayload.data.totalMatched).toBe(150);
+
+    const multiResult = formatToolResult({
+      source: "verkehr.autobahn.de",
+      retrievedAt: "2026-12-12T10:00:00.000Z",
+      data: {
+        count: 40,
+        closures: Array.from({ length: 40 }, (_, i) => ({ id: i, text: "Closure segment" })),
+        warnings: Array.from({ length: 40 }, (_, i) => ({ id: i, text: "Warning segment" })),
+      },
+      maxResponseChars: 1200,
+    });
+    const multiPayload = parseTextPayload(multiResult) as {
+      truncated: boolean;
+      data: { count: number };
+    };
+    expect(multiPayload.truncated).toBe(true);
+    expect(multiPayload.data.count).toBe(40);
+  });
+
   it("truncates large 2D time-series arrays (SMARD-style) cleanly while keeping intact [timestamp, value] tuples", () => {
     const series = Array.from({ length: 2000 }, (_, i) => [1700000000000 + i * 900000, 42.5 + i]);
     const maxChars = 1200;

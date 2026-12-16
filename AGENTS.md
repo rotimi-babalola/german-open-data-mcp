@@ -43,6 +43,11 @@ Exposes **16 zero-key tools** across 5 default packs (`geo`, `weather`, `mobilit
 ### 5. Cloudflare Workers Configuration
 - Keep `compatibility_date` current in `wrangler.jsonc`, set both `observability.enabled` and `observability.traces.enabled` to `true`, and regenerate types with `npx wrangler types` if bindings change.
 
+### 6. PR Slicing & Commit Hygiene
+- Ship **one upstream tool/API per PR** (aim for ≤ 500 changed lines excluding `tests/fixtures/**`). Split upstream schema/normalization helpers into a sibling `*-normalize.ts` file once a tool module approaches ~350 lines.
+- Keep **one unit test file per tool** with small, focused `it(...)` blocks (one behavior per test so an early failure does not mask later checks).
+- Write a concise 2–4 bullet commit and PR body for non-trivial changes documenting upstream quirks and design tradeoffs (TTL choices, index/enum remapping, lookback windows, sentinel values).
+
 ## Verification & Completion Criteria
 
 Once `package.json` is scaffolded (see [CAPABILITY-MAP.md](./CAPABILITY-MAP.md) for the script contract):

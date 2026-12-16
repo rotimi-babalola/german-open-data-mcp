@@ -12,7 +12,7 @@ export {
   resolveBundeslandCodeFromName,
   type BundeslandInfo,
 } from "./bundesland.js";
-export { isoCalendarDateSchema } from "./calendar-dates.js";
+export { getBerlinDateHour, isoCalendarDateSchema, type BerlinDateHour } from "./calendar-dates.js";
 export { publicHolidaysTool } from "./holidays.js";
 export { lookupPostcodeTool } from "./openplz.js";
 export {
