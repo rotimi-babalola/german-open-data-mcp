@@ -1,0 +1,34 @@
+[
+  {
+    "id": "mow.DE-NW-K-20260715-101",
+    "version": 2,
+    "startDate": "2026-07-15T10:00:00+02:00",
+    "expiresDate": "2026-07-15T22:00:00+02:00",
+    "severity": "Extreme",
+    "type": "Alert",
+    "i18nTitle": {
+      "de": "Großbrand mit starker Rauchentwicklung in Köln"
+    }
+  },
+  {
+    "id": "shared.DE-20260715-DUP",
+    "version": 3,
+    "startDate": "2026-07-15T12:45:00+02:00",
+    "expiresDate": "2026-07-15T18:00:00+02:00",
+    "severity": "Severe",
+    "type": "Update",
+    "i18nTitle": {
+      "de": "Aktualisierte Sturmwarnung Norddeutschland (v3)"
+    }
+  },
+  {
+    "id": "mow.DE-BE-20260715-CANCEL",
+    "version": 2,
+    "startDate": "2026-07-15T08:00:00+02:00",
+    "severity": "Minor",
+    "type": "Cancel",
+    "i18nTitle": {
+      "de": "Aufgehobene Warnung Berlin"
+    }
+  }
+]

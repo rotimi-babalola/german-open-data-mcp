@@ -1,0 +1,24 @@
+[
+  {
+    "id": "shared.DE-20260715-DUP",
+    "version": 1,
+    "startDate": "2026-07-15T11:00:00+02:00",
+    "expiresDate": "2026-07-15T16:00:00+02:00",
+    "severity": "Moderate",
+    "type": "Alert",
+    "i18nTitle": {
+      "de": "Ältere Sturmwarnung Norddeutschland (v1)"
+    }
+  },
+  {
+    "id": "dwd.DE-HH-20260715-202",
+    "version": 1,
+    "startDate": "2026-07-15T13:30:00+02:00",
+    "expiresDate": "2026-07-15T21:00:00+02:00",
+    "severity": "Moderate",
+    "type": "Alert",
+    "i18nTitle": {
+      "de": "Amtliche WARNUNG vor STURMBÖEN in Hamburg"
+    }
+  }
+]

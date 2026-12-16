@@ -1,0 +1,47 @@
+{
+  "weather": {
+    "timestamp": "2026-07-15T14:20:00+02:00",
+    "source_id": 6012,
+    "cloud_cover": 38,
+    "condition": "dry",
+    "dew_point": 11.4,
+    "icon": "partly-cloudy-day",
+    "precipitation_10": 0.0,
+    "precipitation_30": 0.0,
+    "precipitation_60": 0.2,
+    "pressure_msl": 1016.8,
+    "relative_humidity": 52,
+    "sunshine_30": 22,
+    "sunshine_60": 45,
+    "temperature": 23.4,
+    "visibility": 25000,
+    "wind_direction_10": 265,
+    "wind_direction_30": 268,
+    "wind_direction_60": 270,
+    "wind_speed_10": 14.0,
+    "wind_speed_30": 15.1,
+    "wind_speed_60": 16.2,
+    "wind_gust_direction_10": 275,
+    "wind_gust_direction_30": 275,
+    "wind_gust_direction_60": 280,
+    "wind_gust_speed_10": 24.1,
+    "wind_gust_speed_30": 26.0,
+    "wind_gust_speed_60": 28.8,
+    "fallback_source_ids": {
+      "cloud_cover": 6015
+    }
+  },
+  "sources": [
+    {
+      "id": 6012,
+      "dwd_station_id": "00433",
+      "observation_type": "synop",
+      "lat": 52.4675,
+      "lon": 13.4021,
+      "height": 48.0,
+      "station_name": "Berlin-Tempelhof",
+      "wmo_station_id": "10384",
+      "distance": 5840
+    }
+  ]
+}

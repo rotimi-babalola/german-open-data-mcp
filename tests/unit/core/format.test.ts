@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { RateLimitError, ToolInputError, UpstreamHttpError } from "../../../src/core/errors.js";
-import { formatToolError, formatToolResult } from "../../../src/core/format.js";
+import { classifyToolError, formatToolError, formatToolResult } from "../../../src/core/format.js";
 
 function parseTextPayload(result: {
   content: Array<{ type: string; text?: string }>;
@@ -348,5 +348,16 @@ describe("formatToolError", () => {
     expect(hugeText.length).toBeLessThanOrEqual(450);
     const hugePayload = JSON.parse(hugeText) as { error: { code: string; message: string } };
     expect(hugePayload.error.code).toBe("UPSTREAM_SERVER_ERROR");
+  });
+
+  it("exposes classifyToolError directly with secret redaction for structured partial-failure reporting", () => {
+    const classified = classifyToolError(
+      new UpstreamHttpError(503, "Downstream error for ?apikey=direct-secret"),
+      { secrets: ["direct-secret"] },
+    );
+    expect(classified.code).toBe("UPSTREAM_SERVER_ERROR");
+    expect(classified.status).toBe(503);
+    expect(classified.message).not.toContain("direct-secret");
+    expect(classified.message).toContain("[REDACTED]");
   });
 });

@@ -223,7 +223,7 @@ export interface FormatToolErrorOptions {
   maxResponseChars?: number;
 }
 
-interface StructuredToolError {
+export interface StructuredToolError {
   code: string;
   message: string;
   hint: string;
@@ -319,28 +319,25 @@ function fitErrorWithinBudget(payload: ErrorEnvelope, maxChars: number): string 
   return JSON.stringify({ error: { code: payload.error.code } });
 }
 
-export function formatToolError(
+export function classifyToolError(
   error: unknown,
-  options: FormatToolErrorOptions = {},
-): CallToolResult {
-  const retrievedAt = options.retrievedAt ?? new Date().toISOString();
-  const maxChars = resolveMaxChars(options.maxResponseChars);
+  options: Pick<FormatToolErrorOptions, "secrets" | "context"> = {},
+): StructuredToolError {
   const sanitize = (text: string): string => redactSecrets(text, options.secrets);
-
-  let structured: StructuredToolError;
 
   if (error instanceof RateLimitError) {
     const wait = normalizeRetryAfterSeconds(error.retryAfterSeconds);
     const safeHost = sanitize(error.host);
-    structured = {
+    return {
       code: "RATE_LIMITED",
       message: sanitize(collectErrorMessages(error)),
       hint: `Fair-use rate limit active${safeHost ? ` for ${safeHost}` : ""}. Wait ${wait}s before retrying.`,
       retryAfterSeconds: wait,
       ...(safeHost ? { host: safeHost } : {}),
     };
-  } else if (error instanceof ToolInputError) {
-    structured = {
+  }
+  if (error instanceof ToolInputError) {
+    return {
       code: "INVALID_INPUT",
       message: sanitize(error.message || "Tool input validation failed."),
       hint: "Check the reported input fields against the tool schema and retry.",
@@ -353,9 +350,10 @@ export function formatToolError(
           }
         : {}),
     };
-  } else if (error instanceof ZodError) {
+  }
+  if (error instanceof ZodError) {
     const isInput = options.context === "input";
-    structured = {
+    return {
       code: isInput ? "INVALID_INPUT" : "UPSTREAM_SCHEMA_ERROR",
       message: isInput
         ? "Tool input validation failed."
@@ -368,15 +366,17 @@ export function formatToolError(
         message: sanitize(issue.message),
       })),
     };
-  } else if (isTimeoutError(error)) {
-    structured = {
+  }
+  if (isTimeoutError(error)) {
+    return {
       code: "UPSTREAM_TIMEOUT",
       message: sanitize(collectErrorMessages(error) || "Upstream request timed out."),
       hint: "The upstream public API did not respond before the timeout. Retry or narrow your query.",
     };
-  } else if (error instanceof UpstreamHttpError) {
+  }
+  if (error instanceof UpstreamHttpError) {
     const { code, hint } = buildHttpErrorHint(error.status, error.retryAfterSeconds);
-    structured = {
+    return {
       code,
       status: error.status,
       message: sanitize(collectErrorMessages(error) || `Upstream HTTP ${error.status}`),
@@ -385,13 +385,22 @@ export function formatToolError(
         ? { retryAfterSeconds: error.retryAfterSeconds }
         : {}),
     };
-  } else {
-    structured = {
-      code: "TOOL_EXECUTION_ERROR",
-      message: sanitize(collectErrorMessages(error) || "Unexpected tool error."),
-      hint: "Retry the request or adjust parameters. If the issue persists, check upstream availability.",
-    };
   }
+  return {
+    code: "TOOL_EXECUTION_ERROR",
+    message: sanitize(collectErrorMessages(error) || "Unexpected tool error."),
+    hint: "Retry the request or adjust parameters. If the issue persists, check upstream availability.",
+  };
+}
+
+export function formatToolError(
+  error: unknown,
+  options: FormatToolErrorOptions = {},
+): CallToolResult {
+  const retrievedAt = options.retrievedAt ?? new Date().toISOString();
+  const maxChars = resolveMaxChars(options.maxResponseChars);
+  const sanitize = (text: string): string => redactSecrets(text, options.secrets);
+  const structured = classifyToolError(error, options);
 
   const payload: ErrorEnvelope = {
     ...(options.source ? { source: sanitize(options.source) } : {}),

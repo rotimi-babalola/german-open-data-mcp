@@ -12,9 +12,15 @@ export {
   resolveBundeslandCodeFromName,
   type BundeslandInfo,
 } from "./bundesland.js";
+export { isoCalendarDateSchema } from "./calendar-dates.js";
 export { publicHolidaysTool } from "./holidays.js";
 export { lookupPostcodeTool } from "./openplz.js";
-export { geocodeTool, resolveCityCoords, type ResolvedCityCoords } from "./photon.js";
+export {
+  cityQuerySchema,
+  geocodeTool,
+  resolveCityCoords,
+  type ResolvedCityCoords,
+} from "./photon.js";
 export { schoolHolidaysTool } from "./school-holidays.js";
 
 export const geoCalendarPack: ToolPack = Object.freeze({

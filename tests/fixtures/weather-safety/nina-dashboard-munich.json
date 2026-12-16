@@ -1,0 +1,84 @@
+[
+  {
+    "id": "mow.DE-BY-M-W120-20260715-001",
+    "version": 2,
+    "sent": "2026-07-15T11:30:00+02:00",
+    "expiresDate": "2026-07-15T20:00:00+02:00",
+    "i18nTitle": {
+      "de": "Trinkwasserverunreinigung im Stadtgebiet München",
+      "en": "Drinking water contamination in Munich"
+    },
+    "payload": {
+      "version": 2,
+      "type": "ALERT",
+      "id": "mow.DE-BY-M-W120-20260715-001",
+      "hash": "abc123",
+      "data": {
+        "headline": "Trinkwasserverunreinigung im Stadtgebiet München",
+        "provider": "MOWAS",
+        "severity": "Severe",
+        "msgType": "Alert",
+        "transKeys": {
+          "event": "BBK-EVC-030"
+        },
+        "area": {
+          "type": "ZGEM",
+          "data": "091620000000"
+        }
+      }
+    }
+  },
+  {
+    "id": "dwd.2.49.0.0.276.0.DWD.PVW.20260715.002",
+    "version": 1,
+    "startDate": "2026-07-15T13:00:00+02:00",
+    "expiresDate": null,
+    "i18nTitle": {},
+    "payload": {
+      "version": 1,
+      "type": "ALERT",
+      "id": "dwd.2.49.0.0.276.0.DWD.PVW.20260715.002",
+      "data": {
+        "headline": "Amtliche WARNUNG vor STARKEM GEWITTER",
+        "provider": "DWD",
+        "severity": "Moderate",
+        "msgType": "Alert"
+      }
+    }
+  },
+  {
+    "id": "pol.DE-BY-M-20260715-003",
+    "version": 1,
+    "sent": "2026-07-15T12:15:00+02:00",
+    "payload": {
+      "version": 1,
+      "type": "ALERT",
+      "id": "pol.DE-BY-M-20260715-003",
+      "data": {
+        "headline": "Großeinsatz der Polizei am Hauptbahnhof",
+        "provider": "POLIZEI",
+        "severity": "Minor",
+        "msgType": "Update"
+      }
+    }
+  },
+  {
+    "id": "mow.DE-BY-M-W120-20260714-CANCELLED",
+    "version": 3,
+    "sent": "2026-07-15T09:00:00+02:00",
+    "i18nTitle": {
+      "de": "Entwarnung: Geruchsbelästigung beendet"
+    },
+    "payload": {
+      "version": 3,
+      "type": "ALERT",
+      "id": "mow.DE-BY-M-W120-20260714-CANCELLED",
+      "data": {
+        "headline": "Entwarnung: Geruchsbelästigung beendet",
+        "provider": "MOWAS",
+        "severity": "Minor",
+        "msgType": "Cancel"
+      }
+    }
+  }
+]

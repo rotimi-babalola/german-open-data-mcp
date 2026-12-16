@@ -1,0 +1,71 @@
+{
+  "weather": [
+    {
+      "timestamp": "2026-07-15T06:00:00+02:00",
+      "source_id": 6012,
+      "precipitation": 0.0,
+      "pressure_msl": 1017.2,
+      "sunshine": 40,
+      "temperature": 16.5,
+      "wind_direction": 250,
+      "wind_speed": 10.4,
+      "wind_gust_speed": 18.0,
+      "cloud_cover": 25,
+      "dew_point": 11.1,
+      "relative_humidity": 70,
+      "visibility": 30000,
+      "condition": "dry",
+      "icon": "partly-cloudy-day",
+      "solar": 0.25,
+      "fallback_source_ids": {}
+    },
+    {
+      "timestamp": "2026-07-15T12:00:00+02:00",
+      "source_id": 6012,
+      "precipitation": 1.4,
+      "pressure_msl": 1015.6,
+      "sunshine": 10,
+      "temperature": 24.8,
+      "wind_direction": 270,
+      "wind_speed": 19.8,
+      "wind_gust_speed": 34.2,
+      "cloud_cover": 85,
+      "dew_point": 14.2,
+      "relative_humidity": 61,
+      "visibility": 14000,
+      "condition": "rain",
+      "icon": "rain",
+      "solar": 0.41
+    },
+    {
+      "timestamp": "2026-07-15T18:00:00+02:00",
+      "source_id": 6012,
+      "precipitation": 0.6,
+      "pressure_msl": 1016.0,
+      "sunshine": 15,
+      "temperature": 21.2,
+      "wind_direction": 280,
+      "wind_speed": 15.0,
+      "wind_gust_speed": null,
+      "cloud_cover": 75,
+      "dew_point": 13.0,
+      "relative_humidity": 64,
+      "visibility": null,
+      "condition": "rain",
+      "icon": "rain",
+      "solar": null
+    }
+  ],
+  "sources": [
+    {
+      "id": 6012,
+      "dwd_station_id": "00433",
+      "observation_type": "forecast",
+      "lat": 52.4675,
+      "lon": 13.4021,
+      "height": 48.0,
+      "station_name": "Berlin-Tempelhof",
+      "distance": 5840
+    }
+  ]
+}
