@@ -1,0 +1,470 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatToolResult } from "../../../src/core/format.js";
+import {
+  READ_ONLY_TOOL_ANNOTATIONS,
+  defineTool,
+  type ToolPack,
+} from "../../../src/core/registry.js";
+import {
+  TRAVEL_ADVISORY_INDEX_URL,
+  TRAVEL_ADVISORY_SOURCE,
+  travelAdvisoryTool,
+  weatherSafetyPack,
+} from "../../../src/packs/weather-safety/index.js";
+import {
+  createToolTestHarness,
+  jsonResponse,
+  loadJsonFixture,
+  parseToolPayload,
+} from "../../helpers/mcp-tool-harness.js";
+
+interface TravelAdvisoryEnvelope {
+  source: string;
+  cached: boolean;
+  retrievedAt: string;
+  truncated?: boolean;
+  data: {
+    contentId: string;
+    countryCode: string;
+    iso3CountryCode?: string;
+    countryName: string;
+    title: string;
+    warning: boolean;
+    partialWarning: boolean;
+    situationWarning: boolean;
+    situationPartWarning: boolean;
+    lastModified: string | null;
+    effective?: string | null;
+    lastChanges?: string;
+    sections?: Array<{ heading: string; summary: string }>;
+    detailsTruncated?: boolean;
+  };
+}
+
+function createWeatherPackHarness(options?: {
+  enabledPacks?: string;
+  extraPacks?: readonly ToolPack[];
+}) {
+  return createToolTestHarness({
+    packs: [weatherSafetyPack, ...(options?.extraPacks ?? [])],
+    serverName: "test-weather-pack",
+    ...(options?.enabledPacks !== undefined ? { enabledPacks: options.enabledPacks } : {}),
+  });
+}
+
+function createTravelFetchMock(options?: {
+  indexBody?: unknown;
+  detailBodies?: Record<string, unknown>;
+}) {
+  const indexBody =
+    options?.indexBody ?? loadJsonFixture("weather-safety/auswaertiges-amt-index.json");
+  const detailBodies = options?.detailBodies ?? {
+    "213032": loadJsonFixture("weather-safety/auswaertiges-amt-detail-jp.json"),
+  };
+
+  return vi.fn().mockImplementation((input: string | URL) => {
+    const url = String(input);
+    if (url === TRAVEL_ADVISORY_INDEX_URL) {
+      return Promise.resolve(jsonResponse(indexBody));
+    }
+    for (const [contentId, body] of Object.entries(detailBodies)) {
+      if (url === `${TRAVEL_ADVISORY_INDEX_URL}/${contentId}`) {
+        return Promise.resolve(jsonResponse(body));
+      }
+    }
+    return Promise.reject(new Error(`Unexpected URL: ${url}`));
+  });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("weatherSafetyPack assembly & registration", () => {
+  it("registers all 6 zero-key weather tools with read-only MCP annotations", async () => {
+    const harness = await createWeatherPackHarness();
+    try {
+      expect(weatherSafetyPack.id).toBe("weather");
+      expect(harness.summary.activePacks).toEqual(["weather"]);
+      expect(harness.summary.registeredTools).toEqual([
+        "de_weather",
+        "de_official_warnings",
+        "de_river_levels",
+        "de_air_quality",
+        "de_food_recalls",
+        "de_travel_advisory",
+      ]);
+
+      const { tools } = await harness.client.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "de_weather",
+        "de_official_warnings",
+        "de_river_levels",
+        "de_air_quality",
+        "de_food_recalls",
+        "de_travel_advisory",
+      ]);
+      for (const tool of tools) {
+        expect(tool.annotations).toEqual(READ_ONLY_TOOL_ANNOTATIONS);
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("skips all 6 weather tools cleanly when weather is disabled in enabledPacks", async () => {
+    const geoStubPack: ToolPack = {
+      id: "geo",
+      description: "Stub geo pack for pack-gating test",
+      tools: [
+        defineTool({
+          name: "de_stub_geo",
+          pack: "geo",
+          title: "Stub Geo",
+          description: "Stub tool used to verify weather pack gating.",
+          inputSchema: {},
+          annotations: READ_ONLY_TOOL_ANNOTATIONS,
+          async execute() {
+            return formatToolResult({ source: "stub", data: { ok: true } });
+          },
+        }),
+      ],
+    };
+
+    const harness = await createWeatherPackHarness({
+      enabledPacks: "geo",
+      extraPacks: [geoStubPack],
+    });
+    try {
+      expect(harness.summary.activePacks).toEqual(["geo"]);
+      expect(harness.summary.skippedPacks).toEqual(["weather"]);
+      expect(harness.summary.registeredTools).toEqual(["de_stub_geo"]);
+      const { tools } = await harness.client.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual(["de_stub_geo"]);
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+describe("de_travel_advisory via assembled weatherSafetyPack + McpServer + InMemoryTransport", () => {
+  it("looks up a country by case-insensitive ISO-2 code without fetching details by default", async () => {
+    const fetchMock = createTravelFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createWeatherPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "jp" },
+      });
+      expect(result.isError).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const payload = parseToolPayload<TravelAdvisoryEnvelope>(result);
+      expect(payload.source).toBe(TRAVEL_ADVISORY_SOURCE);
+      expect(payload.cached).toBe(false);
+      expect(payload.data).toEqual({
+        contentId: "213032",
+        countryCode: "JP",
+        iso3CountryCode: "JPN",
+        countryName: "Japan",
+        title: "Japan: Reise- und Sicherheitshinweise",
+        warning: false,
+        partialWarning: true,
+        situationWarning: false,
+        situationPartWarning: false,
+        lastModified: "2026-10-13T09:41:06.000Z",
+        effective: "2026-07-07T13:30:00.000Z",
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("resolves ISO-3 codes, German names (with diacritic folding), English names via Intl.DisplayNames, and informal aliases", async () => {
+    vi.stubGlobal("fetch", createTravelFetchMock());
+    const harness = await createWeatherPackHarness();
+    try {
+      const cases: Array<[string, string]> = [
+        ["FRA", "FR"],
+        ["Frankreich", "FR"],
+        ["France", "FR"],
+        ["Tuerkei", "TR"],
+        ["Turkey", "TR"],
+        ["United States", "US"],
+        ["USA", "US"],
+        ["UK", "GB"],
+        ["Ukraine", "UA"],
+      ];
+
+      for (const [query, expectedCode] of cases) {
+        const result = await harness.client.callTool({
+          name: "de_travel_advisory",
+          arguments: { country: query },
+        });
+        expect(result.isError).toBeUndefined();
+        const payload = parseToolPayload<TravelAdvisoryEnvelope>(result);
+        expect(payload.data.countryCode).toBe(expectedCode);
+      }
+
+      // Uppercase CountryCode/CountryName entry (UA) and millisecond timestamp entry (GB) parse cleanly
+      const uaResult = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "UA" },
+      });
+      expect(parseToolPayload<TravelAdvisoryEnvelope>(uaResult).data).toMatchObject({
+        countryCode: "UA",
+        countryName: "Ukraine",
+        warning: true,
+        situationWarning: true,
+      });
+
+      const gbResult = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "GB" },
+      });
+      expect(parseToolPayload<TravelAdvisoryEnvelope>(gbResult).data.lastModified).toBe(
+        "2026-12-15T15:53:20.000Z",
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("fetches /travelwarning/{contentId} when includeDetails is true and strips HTML into plain-text section summaries", async () => {
+    const fetchMock = createTravelFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createWeatherPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "Japan", includeDetails: true },
+      });
+      expect(result.isError).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[1]?.[0])).toBe(`${TRAVEL_ADVISORY_INDEX_URL}/213032`);
+
+      const payload = parseToolPayload<TravelAdvisoryEnvelope>(result);
+      expect(payload.data.lastChanges).toBe("Letzte Änderungen: Redaktionelle Änderungen");
+      expect(payload.data.detailsTruncated).toBe(false);
+      expect(payload.data.sections).toEqual([
+        {
+          heading: "Overview",
+          summary: "Registrieren Sie sich in der Krisenvorsorgeliste.",
+        },
+        {
+          heading: "Sicherheit - Teilreisewarnung",
+          summary:
+            "Kernkraftwerk Fukushima\n\nVor Reisen in die Sperrzone wird gewarnt.\n\n- Anweisungen der Behörden beachten\n- Aktuelle Meldungen prüfen",
+        },
+        {
+          heading: "Natur und Klima",
+          summary: "Erdbeben und Taifune treten regelmäßig auf.",
+        },
+        {
+          heading: "Einreise und Zoll",
+          summary: "Für deutsche Staatsangehörige gilt ein visumfreier Kurzaufenthalt bis 90 Tage.",
+        },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("caps oversized detail documents cleanly within maxResponseChars and marks detailsTruncated", async () => {
+    const hugeSectionsHtml = Array.from(
+      { length: 12 },
+      (_, idx) =>
+        `<h2>Abschnitt ${idx + 1}</h2><p>${"Detaillierte Sicherheitshinweise für Reisende in dieser Region ohne Auslassung. ".repeat(35)}</p>`,
+    ).join("");
+
+    const hugeDetailFixture = {
+      response: {
+        "213032": {
+          lastModified: 1791884466,
+          effective: 1783431000,
+          title: "Japan: Reise- und Sicherheitshinweise",
+          countryCode: "JP",
+          iso3CountryCode: "JPN",
+          countryName: "Japan",
+          warning: false,
+          partialWarning: true,
+          situationWarning: false,
+          situationPartWarning: false,
+          content: hugeSectionsHtml,
+        },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      createTravelFetchMock({ detailBodies: { "213032": hugeDetailFixture } }),
+    );
+
+    const harness = await createWeatherPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "JP", includeDetails: true },
+      });
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload<TravelAdvisoryEnvelope>(result);
+      expect(payload.data.detailsTruncated).toBe(true);
+      expect(payload.data.sections?.length).toBeLessThanOrEqual(8);
+      expect(JSON.stringify(payload).length).toBeLessThanOrEqual(
+        harness.ctx.config.maxResponseChars,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("caches both index and detail responses for 1 hour (3600s) and re-fetches after expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T12:00:00.000Z"));
+    const fetchMock = createTravelFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createWeatherPackHarness();
+    try {
+      const first = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "JP", includeDetails: true },
+      });
+      expect(parseToolPayload<TravelAdvisoryEnvelope>(first).cached).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(3599_000);
+      const second = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "Japan", includeDetails: true },
+      });
+      expect(parseToolPayload<TravelAdvisoryEnvelope>(second).cached).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(2_000);
+      const third = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "JP", includeDetails: true },
+      });
+      expect(parseToolPayload<TravelAdvisoryEnvelope>(third).cached).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("returns actionable isError guidance with candidate suggestions for unknown or ambiguous countries", async () => {
+    vi.stubGlobal("fetch", createTravelFetchMock());
+    const harness = await createWeatherPackHarness();
+    try {
+      const ambiguous = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "Kongo" },
+      });
+      expect(ambiguous.isError).toBe(true);
+      const ambiguousPayload = parseToolPayload<{ error: { code: string; message: string } }>(
+        ambiguous,
+      );
+      expect(ambiguousPayload.error.code).toBe("INVALID_INPUT");
+      expect(ambiguousPayload.error.message).toContain("CG");
+      expect(ambiguousPayload.error.message).toContain("CD");
+
+      const unknown = await harness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "Atlantis" },
+      });
+      expect(unknown.isError).toBe(true);
+      const unknownPayload = parseToolPayload<{ error: { code: string; message: string } }>(
+        unknown,
+      );
+      expect(unknownPayload.error.code).toBe("INVALID_INPUT");
+      expect(unknownPayload.error.message).toContain("ISO-2");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("handles empty/deactivated {} index and detail responses cleanly with structured isError", async () => {
+    vi.stubGlobal("fetch", createTravelFetchMock({ indexBody: {} }));
+    const emptyIndexHarness = await createWeatherPackHarness();
+    try {
+      const result = await emptyIndexHarness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "JP" },
+      });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{ error: { code: string } }>(result);
+      expect(payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
+    } finally {
+      await emptyIndexHarness.close();
+    }
+
+    vi.stubGlobal("fetch", createTravelFetchMock({ detailBodies: { "213032": {} } }));
+    const emptyDetailHarness = await createWeatherPackHarness();
+    try {
+      const result = await emptyDetailHarness.client.callTool({
+        name: "de_travel_advisory",
+        arguments: { country: "JP", includeDetails: true },
+      });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{ error: { code: string; message: string } }>(result);
+      expect(payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
+      expect(payload.error.message).toContain("includeDetails: false");
+    } finally {
+      await emptyDetailHarness.close();
+    }
+  });
+
+  it("rejects blank country and invalid argument types with INVALID_INPUT before touching the network", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createWeatherPackHarness();
+    try {
+      for (const badArgs of [
+        { country: "   " },
+        { country: "" },
+        { country: "JP", includeDetails: "yes" },
+      ]) {
+        const directResult = await travelAdvisoryTool.execute(badArgs, harness.ctx);
+        expect(directResult.isError).toBe(true);
+        expect(parseToolPayload<{ error: { code: string } }>(directResult).error.code).toBe(
+          "INVALID_INPUT",
+        );
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("converts upstream HTTP 4xx/5xx, timeout, and schema errors into structured isError responses", async () => {
+    const scenarios: Array<() => Promise<Response>> = [
+      () => Promise.resolve(new Response("Not Found", { status: 404 })),
+      () => Promise.resolve(new Response("Bad Gateway", { status: 502 })),
+      () => {
+        const err = new Error("Aborted due to timeout");
+        err.name = "TimeoutError";
+        return Promise.reject(err);
+      },
+      () => Promise.resolve(jsonResponse({ response: "not-an-object" })),
+    ];
+
+    for (const responder of scenarios) {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(responder));
+      const harness = await createWeatherPackHarness();
+      try {
+        const result = await harness.client.callTool({
+          name: "de_travel_advisory",
+          arguments: { country: "JP" },
+        });
+        expect(result.isError).toBe(true);
+      } finally {
+        await harness.close();
+      }
+    }
+  });
+});

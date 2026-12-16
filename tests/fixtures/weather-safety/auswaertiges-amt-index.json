@@ -1,0 +1,124 @@
+{
+  "response": {
+    "lastModified": 1797422400,
+    "contentList": [
+      "213032",
+      "200466",
+      "201946",
+      "201382",
+      "201962",
+      "201948",
+      "201950",
+      "201951",
+      "201999"
+    ],
+    "213032": {
+      "lastModified": 1791884466,
+      "effective": 1783431000,
+      "title": "Japan: Reise- und Sicherheitshinweise",
+      "countryCode": "JP",
+      "iso3CountryCode": "JPN",
+      "countryName": "Japan",
+      "warning": false,
+      "partialWarning": true,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "200466": {
+      "lastModified": 1797254623,
+      "effective": 1797255000,
+      "title": "China: Reise- und Sicherheitshinweise",
+      "countryCode": "CN",
+      "iso3CountryCode": "CHN",
+      "countryName": "China",
+      "warning": false,
+      "partialWarning": false,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "201946": {
+      "lastModified": 1797100000,
+      "effective": 1797090000,
+      "title": "Frankreich: Reise- und Sicherheitshinweise",
+      "countryCode": "FR",
+      "iso3CountryCode": "FRA",
+      "countryName": "Frankreich",
+      "warning": false,
+      "partialWarning": false,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "201382": {
+      "lastModified": 1797200000,
+      "effective": 1797190000,
+      "title": "USA / Vereinigte Staaten: Reise- und Sicherheitshinweise",
+      "countryCode": "US",
+      "iso3CountryCode": "USA",
+      "countryName": "Vereinigte Staaten",
+      "warning": false,
+      "partialWarning": false,
+      "situationWarning": false,
+      "situationPartWarning": true
+    },
+    "201962": {
+      "lastModified": 1797300000,
+      "effective": 1797290000,
+      "title": "Türkei: Reise- und Sicherheitshinweise",
+      "countryCode": "TR",
+      "iso3CountryCode": "TUR",
+      "countryName": "Türkei",
+      "warning": false,
+      "partialWarning": true,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "201948": {
+      "lastModified": 1797350000000,
+      "effective": 1797340000000,
+      "title": "Großbritannien und Nordirland: Reise- und Sicherheitshinweise",
+      "countryCode": "GB",
+      "iso3CountryCode": "GBR",
+      "countryName": "Vereinigtes Königreich",
+      "warning": false,
+      "partialWarning": false,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "201950": {
+      "lastModified": 1797150000,
+      "effective": 1797140000,
+      "title": "Kongo (Republik Kongo): Reise- und Sicherheitshinweise",
+      "countryCode": "CG",
+      "iso3CountryCode": "COG",
+      "countryName": "Kongo (Republik Kongo)",
+      "warning": false,
+      "partialWarning": false,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "201951": {
+      "lastModified": 1797160000,
+      "effective": 1797150000,
+      "title": "Kongo (Demokratische Republik): Reise- und Sicherheitshinweise",
+      "countryCode": "CD",
+      "iso3CountryCode": "COD",
+      "countryName": "Kongo (Demokratische Republik)",
+      "warning": false,
+      "partialWarning": true,
+      "situationWarning": false,
+      "situationPartWarning": false
+    },
+    "201999": {
+      "lastModified": 1797400000,
+      "effective": 1797390000,
+      "title": "Ukraine: Reise- und Sicherheitshinweise",
+      "CountryCode": "UA",
+      "iso3CountryCode": "UKR",
+      "CountryName": "Ukraine",
+      "warning": true,
+      "partialWarning": false,
+      "situationWarning": true,
+      "situationPartWarning": false
+    }
+  }
+}
