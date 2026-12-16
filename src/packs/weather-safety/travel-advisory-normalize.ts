@@ -1,6 +1,14 @@
 import { z } from "zod";
+import { UpstreamHttpError } from "../../core/errors.js";
 import type { HtmlSection } from "./html.js";
-import { compareCodeUnits, firstText, nullableFiniteNumber, nullableString } from "./shared.js";
+import {
+  compareCodeUnits,
+  firstText,
+  normalizeUnixTimestamp,
+  nullableFiniteNumber,
+  nullableString,
+  omitUndefined,
+} from "./shared.js";
 
 export interface NormalizedTravelAdvisory {
   contentId: string;
@@ -13,17 +21,19 @@ export interface NormalizedTravelAdvisory {
   situationWarning: boolean;
   situationPartWarning: boolean;
   lastModified: string | null;
-  effective?: string | null;
+  effective?: string;
   sections?: HtmlSection[];
   detailsTruncated?: boolean;
 }
 
-export interface IndexedTravelEntry extends Omit<
-  NormalizedTravelAdvisory,
-  "sections" | "detailsTruncated"
-> {
+export interface IndexedTravelEntry {
+  advisory: NormalizedTravelAdvisory;
   englishName?: string;
   content?: string;
+  countryNameLower: string;
+  countryNameFolded: string;
+  englishNameLower?: string;
+  englishNameFolded?: string;
 }
 
 const travelWarningItemSchema = z.object({
@@ -48,28 +58,34 @@ export const travelWarningEnvelopeSchema = z.object({
 
 type RawTravelWarningItem = z.infer<typeof travelWarningItemSchema>;
 
+/** Folded everyday German & English aliases not directly matching official AA/Intl names. */
 const INFORMAL_COUNTRY_ALIASES: ReadonlyMap<string, string> = new Map([
   ["uk", "GB"],
   ["great britain", "GB"],
   ["britain", "GB"],
   ["england", "GB"],
+  ["grossbritannien", "GB"],
   ["usa", "US"],
   ["u.s.", "US"],
   ["u.s.a.", "US"],
   ["united states of america", "US"],
   ["america", "US"],
+  ["amerika", "US"],
   ["uae", "AE"],
-  ["south korea", "KR"],
-  ["north korea", "KP"],
+  ["vae", "AE"],
+  ["suedkorea", "KR"],
+  ["nordkorea", "KP"],
   ["czech republic", "CZ"],
+  ["tschechische republik", "CZ"],
   ["ivory coast", "CI"],
-  ["russia", "RU"],
+  ["elfenbeinkueste", "CI"],
   ["turkey", "TR"],
   ["turkiye", "TR"],
-  ["tuerkiye", "TR"],
-  ["türkiye", "TR"],
   ["holland", "NL"],
+  ["burma", "MM"],
 ]);
+
+const MIN_PARTIAL_QUERY_LENGTH = 3;
 
 const ENGLISH_REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
 
@@ -83,15 +99,6 @@ function resolveEnglishRegionName(countryCode: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function normalizeUnixTimestamp(raw: number | null | undefined): string | null {
-  if (raw === null || raw === undefined || !Number.isFinite(raw)) {
-    return null;
-  }
-  const ms = Math.abs(raw) < 1e12 ? raw * 1000 : raw;
-  const date = new Date(ms);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function foldLookupText(value: string): string {
@@ -115,23 +122,35 @@ function parseEntry(contentId: string, raw: RawTravelWarningItem): IndexedTravel
     return undefined;
   }
 
-  const iso3 = firstText(raw.iso3CountryCode)?.toUpperCase();
+  const iso3CountryCode = firstText(raw.iso3CountryCode)?.toUpperCase();
   const englishName = resolveEnglishRegionName(countryCode);
-  const effective = normalizeUnixTimestamp(raw.effective);
+  const effective = normalizeUnixTimestamp(raw.effective) ?? undefined;
 
-  return {
+  const advisory = omitUndefined<NormalizedTravelAdvisory>({
     contentId,
     countryCode,
-    ...(iso3 !== undefined ? { iso3CountryCode: iso3 } : {}),
+    iso3CountryCode,
     countryName,
-    ...(englishName !== undefined ? { englishName } : {}),
     title,
     warning: Boolean(raw.warning),
     partialWarning: Boolean(raw.partialWarning),
     situationWarning: Boolean(raw.situationWarning),
     situationPartWarning: Boolean(raw.situationPartWarning),
     lastModified: normalizeUnixTimestamp(raw.lastModified),
-    ...(effective !== null ? { effective } : {}),
+    effective,
+  });
+
+  return {
+    advisory,
+    countryNameLower: countryName.toLowerCase(),
+    countryNameFolded: foldLookupText(countryName),
+    ...(englishName !== undefined
+      ? {
+          englishName,
+          englishNameLower: englishName.toLowerCase(),
+          englishNameFolded: foldLookupText(englishName),
+        }
+      : {}),
     ...(raw.content !== null && raw.content !== undefined ? { content: raw.content } : {}),
   };
 }
@@ -156,22 +175,59 @@ export function extractTravelEntries(
       entries.push(entry);
     }
   }
-  return entries.sort((a, b) => compareCodeUnits(a.countryCode, b.countryCode));
+  return entries.sort((a, b) => compareCodeUnits(a.advisory.countryCode, b.advisory.countryCode));
 }
 
-function findPartialMatches(
+export function createTravelIndexResponseSchema(
+  url: string,
+): z.ZodType<IndexedTravelEntry[], z.ZodTypeDef, unknown> {
+  return travelWarningEnvelopeSchema.transform((envelope) => {
+    const entries = extractTravelEntries(envelope.response);
+    if (entries.length === 0) {
+      throw new UpstreamHttpError(
+        503,
+        "Auswärtiges Amt OpenData travel warning index returned no entries (the feed may be temporarily deactivated).",
+        { url },
+      );
+    }
+    return entries;
+  });
+}
+
+export function createTravelDetailResponseSchema(
+  contentId: string,
+  url: string,
+): z.ZodType<IndexedTravelEntry, z.ZodTypeDef, unknown> {
+  return travelWarningEnvelopeSchema.transform((envelope) => {
+    const entry = extractTravelEntries(envelope.response).find(
+      (candidate) => candidate.advisory.contentId === contentId,
+    );
+    if (entry === undefined) {
+      throw new UpstreamHttpError(
+        503,
+        `Auswärtiges Amt detail endpoint returned no content for contentId ${contentId}. Retry with includeDetails: false for summary warning flags.`,
+        { url },
+      );
+    }
+    return entry;
+  });
+}
+
+function findNameMatches(
   entries: readonly IndexedTravelEntry[],
   needle: string,
-  useFolded: boolean,
+  mode: "prefix-raw" | "prefix-folded" | "includes-raw" | "includes-folded",
 ): IndexedTravelEntry[] {
-  return entries.filter((entry) => {
-    const names = [entry.countryName, entry.englishName].filter(
-      (name): name is string => name !== undefined,
-    );
-    return names.some((name) =>
-      useFolded ? foldLookupText(name).includes(needle) : name.toLowerCase().includes(needle),
-    );
-  });
+  const isPrefix = mode === "prefix-raw" || mode === "prefix-folded";
+  const isFolded = mode === "prefix-folded" || mode === "includes-folded";
+  const matchesText = (name: string | undefined): boolean =>
+    name !== undefined && (isPrefix ? name.startsWith(needle) : name.includes(needle));
+
+  return entries.filter((entry) =>
+    isFolded
+      ? matchesText(entry.countryNameFolded) || matchesText(entry.englishNameFolded)
+      : matchesText(entry.countryNameLower) || matchesText(entry.englishNameLower),
+  );
 }
 
 export function resolveCountryEntry(
@@ -182,55 +238,47 @@ export function resolveCountryEntry(
   const lower = trimmed.toLowerCase();
   const folded = foldLookupText(trimmed);
   const upper = trimmed.toUpperCase();
+  const aliasedIso2 = INFORMAL_COUNTRY_ALIASES.get(folded);
 
-  // 1. Exact ISO-2 code
-  if (/^[A-Z]{2}$/.test(upper)) {
-    const exactIso2 = entries.find((entry) => entry.countryCode === upper);
-    if (exactIso2 !== undefined) {
-      return { match: exactIso2, candidates: [] };
+  const exactMatch =
+    (/^[A-Z]{2}$/.test(upper)
+      ? entries.find((entry) => entry.advisory.countryCode === upper)
+      : undefined) ??
+    (/^[A-Z]{3}$/.test(upper)
+      ? entries.find((entry) => entry.advisory.iso3CountryCode === upper)
+      : undefined) ??
+    entries.find((entry) => entry.countryNameLower === lower) ??
+    entries.find((entry) => entry.countryNameFolded === folded) ??
+    entries.find((entry) => entry.englishNameLower === lower) ??
+    (aliasedIso2 !== undefined
+      ? entries.find((entry) => entry.advisory.countryCode === aliasedIso2)
+      : undefined) ??
+    entries.find((entry) => entry.englishNameFolded === folded);
+
+  if (exactMatch !== undefined) {
+    return { match: exactMatch, candidates: [] };
+  }
+
+  if (trimmed.length < MIN_PARTIAL_QUERY_LENGTH) {
+    return { candidates: [] };
+  }
+
+  const partialChecks = [
+    ["prefix-raw", lower],
+    ["prefix-folded", folded],
+    ["includes-raw", lower],
+    ["includes-folded", folded],
+  ] as const;
+
+  let partials: IndexedTravelEntry[] = [];
+  for (const [mode, needle] of partialChecks) {
+    const found = findNameMatches(entries, needle, mode);
+    if (found.length > 0) {
+      partials = found;
+      break;
     }
   }
 
-  // 2. Exact ISO-3 code
-  if (/^[A-Z]{3}$/.test(upper)) {
-    const exactIso3 = entries.find((entry) => entry.iso3CountryCode === upper);
-    if (exactIso3 !== undefined) {
-      return { match: exactIso3, candidates: [] };
-    }
-  }
-
-  // 3. Exact German countryName (raw case-insensitive, then folded)
-  const exactGerman =
-    entries.find((entry) => entry.countryName.toLowerCase() === lower) ??
-    entries.find((entry) => foldLookupText(entry.countryName) === folded);
-  if (exactGerman !== undefined) {
-    return { match: exactGerman, candidates: [] };
-  }
-
-  // 4. Exact English name (Intl.DisplayNames raw, informal aliases, then folded English)
-  const exactEnglish = entries.find((entry) => entry.englishName?.toLowerCase() === lower);
-  if (exactEnglish !== undefined) {
-    return { match: exactEnglish, candidates: [] };
-  }
-
-  const aliasedIso2 = INFORMAL_COUNTRY_ALIASES.get(lower) ?? INFORMAL_COUNTRY_ALIASES.get(folded);
-  if (aliasedIso2 !== undefined) {
-    const exactAlias = entries.find((entry) => entry.countryCode === aliasedIso2);
-    if (exactAlias !== undefined) {
-      return { match: exactAlias, candidates: [] };
-    }
-  }
-
-  const foldedEnglish = entries.find(
-    (entry) => entry.englishName !== undefined && foldLookupText(entry.englishName) === folded,
-  );
-  if (foldedEnglish !== undefined) {
-    return { match: foldedEnglish, candidates: [] };
-  }
-
-  // 5. Unique prefix/substring match against country names (raw first, folded secondary pass)
-  const rawPartials = findPartialMatches(entries, lower, false);
-  const partials = rawPartials.length > 0 ? rawPartials : findPartialMatches(entries, folded, true);
   if (partials.length === 1) {
     return { match: partials[0], candidates: [] };
   }
@@ -242,20 +290,7 @@ export function toPublicAdvisory(
   entry: IndexedTravelEntry,
   details?: { sections: HtmlSection[]; truncated: boolean },
 ): NormalizedTravelAdvisory {
-  return {
-    contentId: entry.contentId,
-    countryCode: entry.countryCode,
-    ...(entry.iso3CountryCode !== undefined ? { iso3CountryCode: entry.iso3CountryCode } : {}),
-    countryName: entry.countryName,
-    title: entry.title,
-    warning: entry.warning,
-    partialWarning: entry.partialWarning,
-    situationWarning: entry.situationWarning,
-    situationPartWarning: entry.situationPartWarning,
-    lastModified: entry.lastModified,
-    ...(entry.effective !== undefined ? { effective: entry.effective } : {}),
-    ...(details !== undefined
-      ? { sections: details.sections, detailsTruncated: details.truncated }
-      : {}),
-  };
+  return details !== undefined
+    ? { ...entry.advisory, sections: details.sections, detailsTruncated: details.truncated }
+    : entry.advisory;
 }
