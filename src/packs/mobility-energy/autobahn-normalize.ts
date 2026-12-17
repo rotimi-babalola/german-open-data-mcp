@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { stripHtmlToText, truncatePlainText } from "../weather-safety/index.js";
 
 export const AUTOBAHN_SERVICES = ["roadworks", "closure", "warning"] as const;
 export type AutobahnService = (typeof AUTOBAHN_SERVICES)[number];
@@ -23,10 +22,30 @@ export interface NormalizedAutobahnItem {
 }
 
 const MAX_DESCRIPTION_CHARS = 450;
-const ROAD_ID_INPUT_REGEX = /^[aA][\s_-]*([1-9]\d{0,2})(?:[\s_-]*([a-zA-Z]))?$/;
+const ROAD_ID_INPUT_REGEX = /^[aA][\s_-]*([1-9]\d{0,2})([aA])?$/;
 const ROAD_ID_SORT_REGEX = /^A(\d+)([a-zA-Z]*)$/;
 const NUMBER_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const DIVIDER_LINE_REGEX = /^[-\s_=*~•]+$/;
+const HTML_ENTITY_REGEX = /&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]+);/g;
+
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+  ["ndash", "–"],
+  ["mdash", "—"],
+  ["auml", "ä"],
+  ["ouml", "ö"],
+  ["uuml", "ü"],
+  ["Auml", "Ä"],
+  ["Ouml", "Ö"],
+  ["Uuml", "Ü"],
+  ["szlig", "ß"],
+  ["shy", ""],
+]);
 
 const rawCoordinateSchema = z
   .object({
@@ -89,12 +108,12 @@ export function createAutobahnServiceResponseSchema(
 
 export function normalizeRoadId(raw: string): string | undefined {
   const match = ROAD_ID_INPUT_REGEX.exec(raw.trim());
-  if (!match) {
+  const digits = match?.[1];
+  if (digits === undefined) {
     return undefined;
   }
-  const digits = match[1];
-  const suffix = match[2];
-  return digits !== undefined ? `A${digits}${suffix ? suffix.toLowerCase() : ""}` : undefined;
+  const suffix = match?.[2];
+  return `A${digits}${suffix ? suffix.toLowerCase() : ""}`;
 }
 
 function compareCodeUnits(a: string, b: string): number {
@@ -106,10 +125,13 @@ export function compareRoadIds(a: string, b: string): number {
   const matchB = ROAD_ID_SORT_REGEX.exec(b);
   if (matchA?.[1] && matchB?.[1]) {
     const numDiff = Number(matchA[1]) - Number(matchB[1]);
-    if (numDiff !== 0) {
-      return numDiff;
-    }
-    return compareCodeUnits(matchA[2] ?? "", matchB[2] ?? "");
+    return numDiff !== 0 ? numDiff : compareCodeUnits(matchA[2] ?? "", matchB[2] ?? "");
+  }
+  if (matchA?.[1]) {
+    return -1;
+  }
+  if (matchB?.[1]) {
+    return 1;
   }
   return compareCodeUnits(a, b);
 }
@@ -121,8 +143,7 @@ export function normalizeRoadList(rawRoads: readonly string[]): string[] {
     if (trimmed.length === 0) {
       continue;
     }
-    const normalized = normalizeRoadId(trimmed) ?? trimmed.replace(/\s+/g, "").toUpperCase();
-    unique.add(normalized);
+    unique.add(normalizeRoadId(trimmed) ?? trimmed.replace(/\s+/g, "").toUpperCase());
   }
   return [...unique].sort(compareRoadIds);
 }
@@ -155,14 +176,6 @@ function toValidCoordinates(
   return { lat, lon };
 }
 
-function isGermanLat(value: number): boolean {
-  return value >= 45 && value <= 57;
-}
-
-function isGermanLon(value: number): boolean {
-  return value >= 4 && value <= 17;
-}
-
 export function normalizeCoordinates(
   coordinate: RawAutobahnItem["coordinate"],
   point: string | null | undefined,
@@ -186,13 +199,8 @@ export function normalizeCoordinates(
   if (first === undefined || second === undefined) {
     return null;
   }
-  if (isGermanLat(first) && isGermanLon(second)) {
-    return toValidCoordinates(first, second);
-  }
-  if (isGermanLat(second) && isGermanLon(first)) {
-    return toValidCoordinates(second, first);
-  }
-  if (Math.abs(second) > 90 && Math.abs(first) <= 90) {
+  // Live verkehr.autobahn.de uses "lat,long" on traffic events and "lon,lat" on EV chargers.
+  if (first >= 45 && first <= 57 && second >= 4 && second <= 17) {
     return toValidCoordinates(first, second);
   }
   return toValidCoordinates(second, first);
@@ -214,8 +222,48 @@ function normalizeIsBlocked(raw: boolean | string | null | undefined): boolean |
   return undefined;
 }
 
-function trimSingleLine(raw: string | null | undefined): string | undefined {
-  return stripHtmlToText(raw, { singleLine: true });
+function stripInlineMarkup(raw: string): string {
+  const plain = raw
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(?:p|div|li)\b[^>]*>/gi, "\n")
+    .replace(/<\/?[a-zA-Z!?][^>]*>/g, "");
+  return plain
+    .replace(HTML_ENTITY_REGEX, (match, token: string) => {
+      if (token.startsWith("#")) {
+        const isHex = token[1] === "x" || token[1] === "X";
+        const cp = Number.parseInt(token.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+        return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)
+          ? String.fromCodePoint(cp)
+          : match;
+      }
+      return NAMED_ENTITIES.get(token) ?? match;
+    })
+    .replace(/\u00a0/g, " ")
+    .replace(/\r\n?/g, "\n");
+}
+
+function cleanSingleLine(raw: string | null | undefined): string | undefined {
+  if (raw === null || raw === undefined) {
+    return undefined;
+  }
+  const clean = stripInlineMarkup(raw).replace(/\s+/g, " ").trim();
+  return clean.length > 0 ? clean : undefined;
+}
+
+function boundPlainText(text: string): string {
+  if (text.length <= MAX_DESCRIPTION_CHARS) {
+    return text;
+  }
+  let end = MAX_DESCRIPTION_CHARS - 1;
+  if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) {
+    end -= 1;
+  }
+  const slice = text.slice(0, end);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(end * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.trimEnd()}…`;
 }
 
 function normalizeDescription(
@@ -227,20 +275,17 @@ function normalizeDescription(
   const entries = typeof raw === "string" ? [raw] : raw;
   const lines: string[] = [];
   for (const entry of entries) {
-    const cleaned = stripHtmlToText(entry);
-    if (cleaned === undefined) {
+    if (entry === null || entry === undefined) {
       continue;
     }
-    for (const part of cleaned.split("\n")) {
-      const trimmed = part.trim();
-      if (trimmed.length > 0 && !DIVIDER_LINE_REGEX.test(trimmed)) {
-        lines.push(trimmed);
+    for (const part of stripInlineMarkup(entry).split("\n")) {
+      const clean = part.replace(/[ \t\f\v]+/g, " ").trim();
+      if (clean.length > 0 && !DIVIDER_LINE_REGEX.test(clean)) {
+        lines.push(clean);
       }
     }
   }
-  return lines.length > 0
-    ? truncatePlainText(lines.join("\n"), MAX_DESCRIPTION_CHARS).text
-    : undefined;
+  return lines.length > 0 ? boundPlainText(lines.join("\n")) : undefined;
 }
 
 export function normalizeAutobahnItem(
@@ -248,15 +293,15 @@ export function normalizeAutobahnItem(
   service: AutobahnService,
   index: number,
 ): NormalizedAutobahnItem {
-  const id = trimSingleLine(raw.identifier) ?? `${service}-${index + 1}`;
-  const rawTitle = trimSingleLine(raw.title);
-  const rawSubtitle = trimSingleLine(raw.subtitle);
+  const id = cleanSingleLine(raw.identifier) ?? `${service}-${index + 1}`;
+  const rawTitle = cleanSingleLine(raw.title);
+  const rawSubtitle = cleanSingleLine(raw.subtitle);
   const title = rawTitle ?? rawSubtitle ?? id;
   const subtitle = rawSubtitle !== undefined && rawSubtitle !== title ? rawSubtitle : undefined;
   const description = normalizeDescription(raw.description);
   const isBlocked = normalizeIsBlocked(raw.isBlocked);
-  const startTimestamp = trimSingleLine(raw.startTimestamp);
-  const displayType = trimSingleLine(raw.display_type);
+  const startTimestamp = cleanSingleLine(raw.startTimestamp);
+  const displayType = cleanSingleLine(raw.display_type);
 
   return {
     id,

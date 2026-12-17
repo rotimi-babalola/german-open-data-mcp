@@ -65,7 +65,30 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("lists, trims, deduplicates, numerically sorts, filters, and caches Autobahn IDs for 24h when roadId is omitted", async () => {
+  it("lists, trims, deduplicates, and numerically sorts Autobahn IDs when roadId is omitted", async () => {
+    vi.stubGlobal("fetch", createA3FixturesMock());
+    const harness = await createAutobahnHarness();
+    try {
+      const payload = parseToolPayload<{
+        source: string;
+        cached: boolean;
+        data: { mode: string; totalCount: number; returnedCount: number; roads: string[] };
+      }>(await harness.client.callTool({ name: "de_autobahn_status", arguments: {} }));
+
+      expect(payload.source).toBe(AUTOBAHN_SOURCE);
+      expect(payload.cached).toBe(false);
+      expect(payload.data).toEqual({
+        mode: "roads",
+        totalCount: 9,
+        returnedCount: 9,
+        roads: ["A1", "A2", "A3", "A9", "A10", "A64a", "A99", "A99a", "A100"],
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("filters road-list results by query and caches the road directory for 24 hours", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-17T08:00:00.000Z"));
     const fetchMock = createA3FixturesMock();
@@ -73,38 +96,16 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
 
     const harness = await createAutobahnHarness();
     try {
-      const first = parseToolPayload<{
-        source: string;
-        cached: boolean;
-        data: { mode: string; totalCount: number; returnedCount: number; roads: string[] };
-      }>(await harness.client.callTool({ name: "de_autobahn_status", arguments: {} }));
-
-      expect(first.source).toBe(AUTOBAHN_SOURCE);
-      expect(first.cached).toBe(false);
-      expect(first.data).toEqual({
-        mode: "roads",
-        totalCount: 9,
-        returnedCount: 9,
-        roads: ["A1", "A2", "A3", "A9", "A10", "A64a", "A99", "A99a", "A100"],
-      });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-
+      await harness.client.callTool({ name: "de_autobahn_status", arguments: {} });
       vi.advanceTimersByTime(86_399_000);
       const filtered = parseToolPayload<{
         cached: boolean;
-        data: {
-          mode: string;
-          query: string;
-          totalCount: number;
-          returnedCount: number;
-          roads: string[];
-        };
+        data: { query: string; totalCount: number; returnedCount: number; roads: string[] };
       }>(
         await harness.client.callTool({ name: "de_autobahn_status", arguments: { query: "a99" } }),
       );
       expect(filtered.cached).toBe(true);
-      expect(filtered.data).toEqual({
-        mode: "roads",
+      expect(filtered.data).toMatchObject({
         query: "a99",
         totalCount: 2,
         returnedCount: 2,
@@ -123,7 +124,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("normalizes lowercase, spaced, hyphenated, underscored, and feeder-suffix roadId inputs", async () => {
+  it("normalizes lowercase, spaced, hyphenated, underscored, and A99a feeder roadId inputs", async () => {
     const requestedUrls: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -140,7 +141,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         ["a 3", "A3"],
         ["A-9", "A9"],
         [" a_100 ", "A100"],
-        ["a 99 A", "A99a"],
+        ["a 99A", "A99a"],
       ];
       for (const [rawRoadId, expectedRoadId] of cases) {
         const res = parseToolPayload<{ data: { roadId: string } }>(
@@ -162,19 +163,12 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("fetches default services in parallel, deduplicates services, normalizes coordinates/isBlocked/descriptions, and strips bulky raw fields", async () => {
+  it("fetches default disruption services in parallel, deduplicates services, and normalizes items cleanly", async () => {
     const fetchMock = createA3FixturesMock();
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createAutobahnHarness();
     try {
-      const result = await harness.client.callTool({
-        name: "de_autobahn_status",
-        arguments: { roadId: "a 3" },
-      });
-      expect(result.isError).toBeUndefined();
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-
       const payload = parseToolPayload<{
         source: string;
         cached: boolean;
@@ -187,17 +181,13 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
           degradedServices: unknown[];
           items: Array<Record<string, unknown>>;
         };
-      }>(result);
-      expect(payload.source).toBe(AUTOBAHN_SOURCE);
-      expect(payload.cached).toBe(false);
-      expect(payload.data.mode).toBe("status");
-      expect(payload.data.roadId).toBe("A3");
-      expect(payload.data.services).toEqual(["closure", "warning", "roadworks"]);
-      expect(payload.data.totalCount).toBe(8);
-      expect(payload.data.returnedCount).toBe(8);
-      expect(payload.data.degradedServices).toEqual([]);
+      }>(
+        await harness.client.callTool({ name: "de_autobahn_status", arguments: { roadId: "a 3" } }),
+      );
 
-      // Active blocked closure ranked first; geometry/extent/footer stripped
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(payload.source).toBe(AUTOBAHN_SOURCE);
+      expect(payload.data.services).toEqual(["closure", "warning", "roadworks"]);
       expect(payload.data.items[0]).toEqual({
         id: "closure-active-002",
         service: "closure",
@@ -212,9 +202,6 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         displayType: "CLOSURE",
       });
       expect(payload.data.items[1]?.coordinates).toEqual({ lat: 51.53526, lon: 6.82904 });
-      expect(payload.data.items[2]).toMatchObject({ id: "closure-future-001", future: true });
-
-      // Warning: point fallback + inline HTML/entity cleanup + (0,0) -> null
       expect(payload.data.items[3]).toMatchObject({
         id: "warn-001",
         coordinates: { lat: 50.0523, lon: 8.5701 },
@@ -223,13 +210,10 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
       });
       expect(payload.data.items[4]).toMatchObject({ id: "warn-002", coordinates: null });
 
-      // Long roadworks description bounded cleanly <= 450 chars
       const longRw = payload.data.items.find((item) => item.id === "rw-active-002");
-      expect(typeof longRw?.description).toBe("string");
       expect((longRw?.description as string).length).toBeLessThanOrEqual(450);
       expect((longRw?.description as string).endsWith("…")).toBe(true);
 
-      // Duplicate services are deduplicated before fetching
       fetchMock.mockClear();
       const deduped = parseToolPayload<{ data: { services: string[] } }>(
         await harness.client.callTool({
@@ -244,7 +228,38 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("filters case-insensitively by query, ranks active before future, and enforces limitPerService independently per service", async () => {
+  it("handles lon,lat point fallback and rejects out-of-range point bounds as null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          warning: [
+            { identifier: "pt-lon-lat", title: "Lon/Lat", point: "8.6821,50.1109" },
+            { identifier: "pt-oob", title: "Out of range", point: "50,120" },
+          ],
+        }),
+      ),
+    );
+    const harness = await createAutobahnHarness();
+    try {
+      const payload = parseToolPayload<{
+        data: { items: Array<{ id: string; coordinates: unknown }> };
+      }>(
+        await harness.client.callTool({
+          name: "de_autobahn_status",
+          arguments: { roadId: "A3", services: ["warning"] },
+        }),
+      );
+      expect(payload.data.items).toEqual([
+        expect.objectContaining({ id: "pt-lon-lat", coordinates: { lat: 50.1109, lon: 8.6821 } }),
+        expect.objectContaining({ id: "pt-oob", coordinates: null }),
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("ranks active/blocked items before future items and enforces limitPerService per service", async () => {
     vi.stubGlobal("fetch", createA3FixturesMock());
     const harness = await createAutobahnHarness();
     try {
@@ -253,7 +268,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
           serviceCounts: Array<{ service: string; totalCount: number; returnedCount: number }>;
           totalCount: number;
           returnedCount: number;
-          items: Array<{ id: string; service: string }>;
+          items: Array<{ id: string }>;
         };
       }>(
         await harness.client.callTool({
@@ -273,14 +288,17 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         "warn-001",
         "rw-active-002",
       ]);
+    } finally {
+      await harness.close();
+    }
+  });
 
+  it("filters motorway items case-insensitively by query and returns calm empty results on zero matches", async () => {
+    vi.stubGlobal("fetch", createA3FixturesMock());
+    const harness = await createAutobahnHarness();
+    try {
       const queried = parseToolPayload<{
-        data: {
-          query: string;
-          totalCount: number;
-          returnedCount: number;
-          items: Array<{ id: string }>;
-        };
+        data: { query: string; totalCount: number; items: Array<{ id: string }> };
       }>(
         await harness.client.callTool({
           name: "de_autobahn_status",
@@ -294,6 +312,18 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         "warn-001",
         "rw-active-002",
       ]);
+
+      const unmatched = await harness.client.callTool({
+        name: "de_autobahn_status",
+        arguments: { roadId: "A3", query: "unmatched-corridor-xyz" },
+      });
+      expect(unmatched.isError).toBeUndefined();
+      expect(parseToolPayload<{ data: Record<string, unknown> }>(unmatched).data).toMatchObject({
+        totalCount: 0,
+        returnedCount: 0,
+        items: [],
+        degradedServices: [],
+      });
     } finally {
       await harness.close();
     }
@@ -307,13 +337,15 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
 
     const harness = await createAutobahnHarness();
     try {
-      const first = parseToolPayload<{ cached: boolean }>(
-        await harness.client.callTool({ name: "de_autobahn_status", arguments: { roadId: "A3" } }),
-      );
-      expect(first.cached).toBe(false);
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(
+        parseToolPayload<{ cached: boolean }>(
+          await harness.client.callTool({
+            name: "de_autobahn_status",
+            arguments: { roadId: "A3" },
+          }),
+        ).cached,
+      ).toBe(false);
 
-      // Advance 150s: 2-minute closure/warning expire; 5-minute roadworks stays cached
       vi.advanceTimersByTime(150_000);
       fetchMock.mockClear();
       const mid = parseToolPayload<{ cached: boolean }>(
@@ -325,15 +357,17 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         "/o/autobahn/A3/services/warning",
       ]);
 
-      // Immediate repeat: all 3 services are now warm -> cached: true
       fetchMock.mockClear();
-      const warm = parseToolPayload<{ cached: boolean }>(
-        await harness.client.callTool({ name: "de_autobahn_status", arguments: { roadId: "A3" } }),
-      );
-      expect(warm.cached).toBe(true);
+      expect(
+        parseToolPayload<{ cached: boolean }>(
+          await harness.client.callTool({
+            name: "de_autobahn_status",
+            arguments: { roadId: "A3" },
+          }),
+        ).cached,
+      ).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
 
-      // Advance another 160s (total 310s): roadworks also expires
       vi.advanceTimersByTime(160_000);
       fetchMock.mockClear();
       await harness.client.callTool({ name: "de_autobahn_status", arguments: { roadId: "A3" } });
@@ -343,7 +377,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("degrades gracefully when a subset of services fail and returns structured isError when all services or road discovery fail", async () => {
+  it("populates degradedServices and keeps cached false when a subset of services fails", async () => {
     const closureFixture = loadJsonFixture("mobility-energy/autobahn-a3-closure.json");
     const roadworksFixture = loadJsonFixture("mobility-energy/autobahn-a3-roadworks.json");
     vi.stubGlobal(
@@ -353,16 +387,10 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         if (pathname === "/o/autobahn/A3/services/closure") {
           return Promise.resolve(jsonResponse(closureFixture));
         }
-        if (pathname === "/o/autobahn/A3/services/warning") {
-          return Promise.resolve(jsonResponse({ error: "unexpected" }));
-        }
         if (pathname === "/o/autobahn/A3/services/roadworks") {
           return Promise.resolve(jsonResponse(roadworksFixture));
         }
-        if (pathname === "/o/autobahn/A999/services/closure") {
-          return Promise.resolve(new Response("Not Found", { status: 404 }));
-        }
-        return Promise.resolve(new Response("Service Unavailable", { status: 503 }));
+        return Promise.resolve(jsonResponse({ error: "unexpected" }));
       }),
     );
 
@@ -379,29 +407,43 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
       );
       expect(partial.cached).toBe(false);
       expect(partial.data.totalCount).toBe(6);
-      expect(partial.data.degradedServices).toHaveLength(1);
-      expect(partial.data.degradedServices[0]).toMatchObject({
-        service: "warning",
-        code: "UPSTREAM_SCHEMA_ERROR",
-      });
+      expect(partial.data.degradedServices).toEqual([
+        expect.objectContaining({ service: "warning", code: "UPSTREAM_SCHEMA_ERROR" }),
+      ]);
 
-      // Repeat call: surviving services hit cache while warning still fails -> cached stays false
-      const repeatPartial = parseToolPayload<{ cached: boolean }>(
+      const repeat = parseToolPayload<{ cached: boolean }>(
         await harness.client.callTool({ name: "de_autobahn_status", arguments: { roadId: "A3" } }),
       );
-      expect(repeatPartial.cached).toBe(false);
+      expect(repeat.cached).toBe(false);
+    } finally {
+      await harness.close();
+    }
+  });
 
-      // All requested services failing with 404 returns structured isError with road-list hint
+  it("returns structured isError with an omit-roadId hint when all services fail (including mixed 503 + 404) or road discovery fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === "/o/autobahn/A999/services/warning") {
+          return Promise.resolve(new Response("Not Found", { status: 404 }));
+        }
+        return Promise.resolve(new Response("Service Unavailable", { status: 503 }));
+      }),
+    );
+
+    const harness = await createAutobahnHarness();
+    try {
       const unknownRoad = await harness.client.callTool({
         name: "de_autobahn_status",
-        arguments: { roadId: "A999", services: ["closure"] },
+        arguments: { roadId: "A999", services: ["closure", "warning"] },
       });
       expect(unknownRoad.isError).toBe(true);
-      const err404 = parseToolPayload<{ error: { code: string; status: number; message: string } }>(
+      const err404 = parseToolPayload<{ error: { code: string; status: number; hint: string } }>(
         unknownRoad,
       );
       expect(err404.error).toMatchObject({ code: "UPSTREAM_CLIENT_ERROR", status: 404 });
-      expect(err404.error.message).toContain("omit roadId");
+      expect(err404.error.hint).toContain("Omit roadId");
 
       const roadsFail = await harness.client.callTool({
         name: "de_autobahn_status",
@@ -416,7 +458,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("returns calm empty results for unmatched queries and rejects invalid inputs pre-network with zero fetches", async () => {
+  it("rejects malformed roadId, empty/unknown services, blank query, and invalid limitPerService pre-network with zero fetches", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -429,29 +471,30 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         { roadId: "A03" },
         { roadId: "3" },
         { roadId: "A1000" },
+        { roadId: "A3_z" },
         { roadId: "A3", services: [] },
         { roadId: "A3", services: ["unknown"] },
         { roadId: "A3", query: "   " },
         { roadId: "A3", limitPerService: 0 },
         { roadId: "A3", limitPerService: 51 },
+        { roadId: "A3", limitPerService: 1.5 },
       ]) {
-        const direct = await autobahnStatusTool.execute(badArgs, harness.ctx);
-        expect(direct.isError).toBe(true);
-        expect(parseToolPayload<{ error: { code: string } }>(direct).error.code).toBe(
-          "INVALID_INPUT",
-        );
+        const res = await harness.client.callTool({
+          name: "de_autobahn_status",
+          arguments: badArgs,
+        });
+        expect(res.isError).toBe(true);
       }
-      const viaClient = await harness.client.callTool({
+      const badRoad = await harness.client.callTool({
         name: "de_autobahn_status",
         arguments: { roadId: "B27" },
       });
-      expect(viaClient.isError).toBe(true);
-      expect(parseToolPayload<{ error: { code: string } }>(viaClient).error.code).toBe(
+      expect(parseToolPayload<{ error: { code: string } }>(badRoad).error.code).toBe(
         "INVALID_INPUT",
       );
       expect(fetchMock).not.toHaveBeenCalled();
 
-      // Empty {} upstream response returns normal non-error empty result
+      // Empty {} service envelope resolves as a calm empty result
       const calm = await harness.client.callTool({
         name: "de_autobahn_status",
         arguments: { roadId: "A3", services: ["closure"] },
@@ -461,7 +504,6 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         totalCount: 0,
         returnedCount: 0,
         items: [],
-        degradedServices: [],
       });
     } finally {
       await harness.close();

@@ -1,7 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { UpstreamHttpError } from "../../core/errors.js";
-import { classifyToolError, formatToolResult } from "../../core/format.js";
+import { classifyToolError, formatToolError, formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 import {
   AUTOBAHN_SERVICES,
@@ -22,7 +22,7 @@ export const AUTOBAHN_SOURCE = "verkehr.autobahn.de";
 export const AUTOBAHN_API_BASE_URL = "https://verkehr.autobahn.de/o/autobahn";
 export const AUTOBAHN_ROADS_TTL_SECONDS = 86_400;
 export const AUTOBAHN_LIVE_TTL_SECONDS = 120;
-export const AUTOBAHN_INFRA_TTL_SECONDS = 300;
+export const AUTOBAHN_ROADWORKS_TTL_SECONDS = 300;
 export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
   "closure",
   "warning",
@@ -30,25 +30,21 @@ export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
 ];
 
 interface ServiceDescriptor {
-  readonly upstreamSegment: string;
   readonly ttlSeconds: number;
   readonly schema: z.ZodType<RawAutobahnItem[], z.ZodTypeDef, unknown>;
 }
 
 const SERVICE_DESCRIPTORS: Readonly<Record<AutobahnService, ServiceDescriptor>> = {
   closure: {
-    upstreamSegment: "closure",
     ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
     schema: createAutobahnServiceResponseSchema("closure"),
   },
   warning: {
-    upstreamSegment: "warning",
     ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
     schema: createAutobahnServiceResponseSchema("warning"),
   },
   roadworks: {
-    upstreamSegment: "roadworks",
-    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
+    ttlSeconds: AUTOBAHN_ROADWORKS_TTL_SECONDS,
     schema: createAutobahnServiceResponseSchema("roadworks"),
   },
 };
@@ -116,6 +112,27 @@ function latestTimestamp(current: string, candidate: string): string {
   return candidate > current ? candidate : current;
 }
 
+function buildUnknownRoadErrorResult(
+  error: UpstreamHttpError,
+  roadId: string,
+  ctx: ToolContext,
+): CallToolResult {
+  const base = formatToolError(error, {
+    source: AUTOBAHN_SOURCE,
+    maxResponseChars: ctx.config.maxResponseChars,
+  });
+  const first = base.content[0];
+  if (first?.type === "text") {
+    const parsed = JSON.parse(first.text) as { error: { hint?: string } };
+    parsed.error.hint = `Unknown or unavailable roadId "${roadId}". Omit roadId to list all valid German Autobahn IDs (e.g. 'A1', 'A3', 'A9').`;
+    return {
+      isError: true,
+      content: [{ type: "text", text: JSON.stringify(parsed, null, 2) }],
+    };
+  }
+  return base;
+}
+
 async function executeRoadListMode(
   input: ValidatedAutobahnInput,
   ctx: ToolContext,
@@ -157,7 +174,7 @@ async function executeStatusMode(
   const settled = await Promise.allSettled(
     requestedServices.map(async (service) => {
       const descriptor = SERVICE_DESCRIPTORS[service];
-      const url = `${AUTOBAHN_API_BASE_URL}/${encodeURIComponent(roadId)}/services/${descriptor.upstreamSegment}`;
+      const url = `${AUTOBAHN_API_BASE_URL}/${encodeURIComponent(roadId)}/services/${service}`;
       const response = await ctx.http.fetchJson(url, {
         schema: descriptor.schema,
         ttlSeconds: descriptor.ttlSeconds,
@@ -169,19 +186,17 @@ async function executeStatusMode(
   const items: NormalizedAutobahnItem[] = [];
   const serviceCounts: AutobahnServiceCount[] = [];
   const degradedServices: DegradedAutobahnService[] = [];
+  const rejectedErrors: unknown[] = [];
   let totalCount = 0;
   let successCount = 0;
   let allCached = true;
   let latestRetrievedAt = "";
-  let firstError: unknown;
 
   for (const [index, outcome] of settled.entries()) {
     const service = requestedServices[index]!;
     if (outcome.status === "rejected") {
       allCached = false;
-      if (firstError === undefined) {
-        firstError = outcome.reason;
-      }
+      rejectedErrors.push(outcome.reason);
       const classified = classifyToolError(outcome.reason);
       degradedServices.push({ service, code: classified.code, message: classified.message });
       continue;
@@ -208,22 +223,14 @@ async function executeStatusMode(
   }
 
   if (successCount === 0) {
-    if (
-      firstError instanceof UpstreamHttpError &&
-      (firstError.status === 400 || firstError.status === 404)
-    ) {
-      throw new UpstreamHttpError(
-        firstError.status,
-        `${firstError.message} (unknown or unavailable roadId "${roadId}"; omit roadId to list valid German Autobahn IDs)`,
-        {
-          ...(firstError.url !== undefined ? { url: firstError.url } : {}),
-          ...(firstError.retryAfterSeconds !== undefined
-            ? { retryAfterSeconds: firstError.retryAfterSeconds }
-            : {}),
-        },
-      );
+    const clientError = rejectedErrors.find(
+      (err): err is UpstreamHttpError =>
+        err instanceof UpstreamHttpError && (err.status === 400 || err.status === 404),
+    );
+    if (clientError !== undefined) {
+      return buildUnknownRoadErrorResult(clientError, roadId, ctx);
     }
-    throw firstError;
+    throw rejectedErrors[0];
   }
 
   return formatToolResult({
