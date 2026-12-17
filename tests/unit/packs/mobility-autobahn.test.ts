@@ -215,14 +215,19 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         startTimestamp: "2026-12-17T06:00:00+01:00",
         displayType: "CLOSURE",
       });
-      expect(payload.data.items[1]?.coordinates).toEqual({ lat: 51.53526, lon: 6.82904 });
-      expect(payload.data.items[3]).toMatchObject({
+      expect(
+        payload.data.items.find((item) => item.id === "closure-active-003")?.coordinates,
+      ).toEqual({ lat: 51.53526, lon: 6.82904 });
+      expect(payload.data.items.find((item) => item.id === "warn-001")).toMatchObject({
         id: "warn-001",
         coordinates: { lat: 50.0523, lon: 8.5701 },
         description:
           "Stau – Reisezeitverlust: 25 Minuten\nLänge: 6 km\nVerkehr stockt bei Temperaturen < 4 °C.",
       });
-      expect(payload.data.items[4]).toMatchObject({ id: "warn-002", coordinates: null });
+      expect(payload.data.items.find((item) => item.id === "warn-002")).toMatchObject({
+        id: "warn-002",
+        coordinates: null,
+      });
 
       const longRw = payload.data.items.find((item) => item.id === "rw-active-002");
       expect((longRw?.description as string).length).toBeLessThanOrEqual(450);
@@ -242,14 +247,20 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("handles lon,lat point fallback and rejects out-of-range point bounds as null", async () => {
+  it("handles lon,lat point fallback and rejects out-of-corridor points (even within global WGS84 bounds) as null", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
         jsonResponse({
           warning: [
             { identifier: "pt-lon-lat", title: "Lon/Lat", point: "8.6821,50.1109" },
-            { identifier: "pt-oob", title: "Out of range", point: "50,120" },
+            { identifier: "pt-oob-lat", title: "Out of range", point: "50,120" },
+            { identifier: "pt-oob-wgs84", title: "Out of corridor", point: "50,30" },
+            {
+              identifier: "pt-deg",
+              title: "Entity test",
+              description: ["Glätte bei 4&nbsp;&deg;C &bdquo;Achtung&ldquo;"],
+            },
           ],
         }),
       ),
@@ -257,7 +268,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     const harness = await createAutobahnHarness();
     try {
       const payload = parseToolPayload<{
-        data: { items: Array<{ id: string; coordinates: unknown }> };
+        data: { items: Array<{ id: string; coordinates: unknown; description?: string }> };
       }>(
         await harness.client.callTool({
           name: "de_autobahn_status",
@@ -266,7 +277,9 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
       );
       expect(payload.data.items).toEqual([
         expect.objectContaining({ id: "pt-lon-lat", coordinates: { lat: 50.1109, lon: 8.6821 } }),
-        expect.objectContaining({ id: "pt-oob", coordinates: null }),
+        expect.objectContaining({ id: "pt-oob-lat", coordinates: null }),
+        expect.objectContaining({ id: "pt-oob-wgs84", coordinates: null }),
+        expect.objectContaining({ id: "pt-deg", description: "Glätte bei 4 °C „Achtung“" }),
       ]);
     } finally {
       await harness.close();
@@ -592,6 +605,39 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
+  it("omits non-HTTP webcam URLs while preserving valid http/https links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          webcam: [
+            {
+              identifier: "cam-unsafe",
+              title: "A3 Unsafe Link Test",
+              imageurl: "javascript:alert(1)",
+              linkurl: "-",
+            },
+          ],
+        }),
+      ),
+    );
+    const harness = await createAutobahnHarness();
+    try {
+      const payload = parseToolPayload<{
+        data: { items: Array<Record<string, unknown>> };
+      }>(
+        await harness.client.callTool({
+          name: "de_autobahn_status",
+          arguments: { roadId: "A3", services: ["webcam"] },
+        }),
+      );
+      expect(payload.data.items[0]).not.toHaveProperty("imageUrl");
+      expect(payload.data.items[0]).not.toHaveProperty("linkUrl");
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("extracts deduplicated parking features, strips raw icon objects, and matches features via query", async () => {
     vi.stubGlobal("fetch", createA3FixturesMock());
     const harness = await createAutobahnHarness();
@@ -740,7 +786,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("truncates oversized six-service responses safely within maxResponseChars", async () => {
+  it("truncates oversized six-service responses fairly across services with reconciled counts", async () => {
     const makeItems = (prefix: string) =>
       Array.from({ length: 50 }, (_, idx) => ({
         identifier: `${prefix}-${idx + 1}`,
@@ -770,7 +816,24 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
       expect(res.isError).toBeUndefined();
       const rawText = (res.content as Array<{ text: string }>)[0]?.text ?? "";
       expect(rawText.length).toBeLessThanOrEqual(harness.ctx.config.maxResponseChars);
-      expect(parseToolPayload<{ truncated?: boolean }>(res).truncated).toBe(true);
+      const parsed = parseToolPayload<{
+        truncated?: boolean;
+        data: {
+          totalCount: number;
+          returnedCount: number;
+          serviceCounts: Array<{ service: string; totalCount: number; returnedCount: number }>;
+          items: Array<{ service: string }>;
+        };
+      }>(res);
+      expect(parsed.truncated).toBe(true);
+      expect(parsed.data.totalCount).toBe(300);
+      expect(parsed.data.returnedCount).toBe(parsed.data.items.length);
+      expect(new Set(parsed.data.items.map((item) => item.service)).size).toBe(6);
+      for (const entry of parsed.data.serviceCounts) {
+        const actual = parsed.data.items.filter((item) => item.service === entry.service).length;
+        expect(entry.returnedCount).toBe(actual);
+        expect(entry.returnedCount).toBeGreaterThan(0);
+      }
     } finally {
       await harness.close();
     }

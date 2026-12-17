@@ -3,11 +3,13 @@ import { z } from "zod";
 import { UpstreamHttpError } from "../../core/errors.js";
 import { classifyToolError, formatToolError, formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
+import { latestIsoTimestamp } from "../../core/text.js";
 import {
   AUTOBAHN_SERVICES,
   autobahnRoadsResponseSchema,
   createAutobahnServiceResponseSchema,
   filterAndRankAutobahnItems,
+  interleaveServiceBuckets,
   normalizeAutobahnItem,
   normalizeRoadId,
   normalizeRoadList,
@@ -113,37 +115,28 @@ const validatedAutobahnInputSchema = z.object({
 
 type ValidatedAutobahnInput = z.infer<typeof validatedAutobahnInputSchema>;
 
-function latestTimestamp(current: string, candidate: string): string {
-  return candidate > current ? candidate : current;
+interface StatusResponseData {
+  serviceCounts: AutobahnServiceCount[];
+  returnedCount: number;
+  items: NormalizedAutobahnItem[];
 }
 
-function buildUnknownRoadErrorResult(
-  error: UpstreamHttpError,
-  roadId: string,
-  ctx: ToolContext,
-): CallToolResult {
-  const base = formatToolError(error, {
-    source: AUTOBAHN_SOURCE,
-    maxResponseChars: ctx.config.maxResponseChars,
-  });
-  const first = base.content[0];
-  if (first?.type === "text") {
-    const parsed = JSON.parse(first.text) as { error: { hint?: string } };
-    parsed.error.hint = `Unknown or unavailable roadId "${roadId}". Omit roadId to list all valid German Autobahn IDs (e.g. 'A1', 'A3', 'A9').`;
-    const pretty = JSON.stringify(parsed, null, 2);
-    const compact = JSON.stringify(parsed);
-    const bounded =
-      pretty.length <= ctx.config.maxResponseChars
-        ? pretty
-        : compact.length <= ctx.config.maxResponseChars
-          ? compact
-          : first.text;
-    return {
-      isError: true,
-      content: [{ type: "text", text: bounded }],
-    };
+function reconcileTruncatedStatusCounts(data: unknown): void {
+  if (data === null || typeof data !== "object") {
+    return;
   }
-  return base;
+  const status = data as Partial<StatusResponseData>;
+  if (!Array.isArray(status.items) || !Array.isArray(status.serviceCounts)) {
+    return;
+  }
+  const countsByService = new Map<AutobahnService, number>();
+  for (const item of status.items) {
+    countsByService.set(item.service, (countsByService.get(item.service) ?? 0) + 1);
+  }
+  status.returnedCount = status.items.length;
+  for (const entry of status.serviceCounts) {
+    entry.returnedCount = countsByService.get(entry.service) ?? 0;
+  }
 }
 
 async function executeRoadListMode(
@@ -196,7 +189,7 @@ async function executeStatusMode(
     }),
   );
 
-  const items: NormalizedAutobahnItem[] = [];
+  const serviceBuckets: NormalizedAutobahnItem[][] = [];
   const serviceCounts: AutobahnServiceCount[] = [];
   const degradedServices: DegradedAutobahnService[] = [];
   const rejectedErrors: unknown[] = [];
@@ -220,7 +213,7 @@ async function executeStatusMode(
     if (!response.cached) {
       allCached = false;
     }
-    latestRetrievedAt = latestTimestamp(latestRetrievedAt, response.retrievedAt);
+    latestRetrievedAt = latestIsoTimestamp(latestRetrievedAt, response.retrievedAt);
 
     const normalized = response.data.map((raw, itemIndex) =>
       normalizeAutobahnItem(raw, service, itemIndex),
@@ -232,7 +225,7 @@ async function executeStatusMode(
       totalCount: ranked.totalCount,
       returnedCount: ranked.returnedCount,
     });
-    items.push(...ranked.items);
+    serviceBuckets.push(ranked.items);
   }
 
   if (successCount === 0) {
@@ -241,16 +234,23 @@ async function executeStatusMode(
         err instanceof UpstreamHttpError && (err.status === 400 || err.status === 404),
     );
     if (clientError !== undefined) {
-      return buildUnknownRoadErrorResult(clientError, roadId, ctx);
+      return formatToolError(clientError, {
+        source: AUTOBAHN_SOURCE,
+        maxResponseChars: ctx.config.maxResponseChars,
+        hint: `Unknown or unavailable roadId "${roadId}". Omit roadId to list all valid German Autobahn IDs (e.g. 'A1', 'A3', 'A9').`,
+      });
     }
     throw rejectedErrors[0];
   }
+
+  const items = interleaveServiceBuckets(serviceBuckets);
 
   return formatToolResult({
     source: AUTOBAHN_SOURCE,
     retrievedAt: latestRetrievedAt || new Date().toISOString(),
     cached: allCached,
     maxResponseChars: ctx.config.maxResponseChars,
+    onTruncate: reconcileTruncatedStatusCounts,
     data: {
       mode: "status",
       roadId,

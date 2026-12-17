@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { compareCodeUnits, latestIsoTimestamp } from "../../core/text.js";
+
+export { compareCodeUnits, latestIsoTimestamp };
 
 export const nullableString = z.string().nullish();
 export const nullableFiniteNumber = z.number().finite().nullish();
@@ -30,10 +33,6 @@ export function firstNumber(...values: Array<number | null | undefined>): number
   return undefined;
 }
 
-export function compareCodeUnits(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 export function compareIsoTimestamps(
   a: string | null | undefined,
   b: string | null | undefined,
@@ -59,16 +58,6 @@ export function compareIsoTimestamps(
     return order === "asc" ? msA - msB : msB - msA;
   }
   return order === "asc" ? compareCodeUnits(a, b) : compareCodeUnits(b, a);
-}
-
-export function latestIsoTimestamp(...timestamps: Array<string | undefined>): string {
-  let latest = "";
-  for (const ts of timestamps) {
-    if (ts !== undefined && ts > latest) {
-      latest = ts;
-    }
-  }
-  return latest;
 }
 
 export function normalizeUnixTimestamp(raw: number | string | null | undefined): string | null {

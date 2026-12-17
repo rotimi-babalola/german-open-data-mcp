@@ -244,6 +244,38 @@ describe("formatToolResult", () => {
       expect(payload["truncated"]).toBe(true);
     }
   });
+
+  it("syncs returnedCount and invokes onTruncate when trimming the primary array alongside sibling arrays", () => {
+    const result = formatToolResult({
+      source: "verkehr.autobahn.de",
+      retrievedAt: "2026-12-12T10:00:00.000Z",
+      maxResponseChars: 1100,
+      onTruncate(data) {
+        const record = data as { items: unknown[]; reconciled?: number };
+        record.reconciled = record.items.length;
+      },
+      data: {
+        services: ["closure", "warning"],
+        returnedCount: 40,
+        reconciled: 40,
+        items: Array.from({ length: 40 }, (_, i) => ({
+          id: `item-${i + 1}`,
+          title: `Motorway disruption message ${i + 1}`,
+        })),
+      },
+    });
+    const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+    expect(text.length).toBeLessThanOrEqual(1100);
+    const payload = JSON.parse(text) as {
+      truncated: boolean;
+      data: { returnedCount: number; reconciled: number; items: unknown[] };
+    };
+    expect(payload.truncated).toBe(true);
+    expect(payload.data.returnedCount).toBe(payload.data.items.length);
+    expect(payload.data.reconciled).toBe(payload.data.items.length);
+    expect(payload.data.items.length).toBeGreaterThan(0);
+    expect(payload.data.items.length).toBeLessThan(40);
+  });
 });
 
 describe("formatToolError", () => {
@@ -397,5 +429,22 @@ describe("formatToolError", () => {
     expect(classified.status).toBe(503);
     expect(classified.message).not.toContain("direct-secret");
     expect(classified.message).toContain("[REDACTED]");
+  });
+
+  it("supports custom hint overrides with secret redaction and maxResponseChars clamping", () => {
+    const result = formatToolError(new UpstreamHttpError(404, "Not Found"), {
+      source: "verkehr.autobahn.de",
+      secrets: ["hint-secret-value"],
+      hint: "Unknown roadId; omit roadId to list valid IDs (hint-secret-value).",
+      maxResponseChars: 400,
+    });
+    expect(result.isError).toBe(true);
+    const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+    expect(text.length).toBeLessThanOrEqual(400);
+    expect(text).not.toContain("hint-secret-value");
+    const payload = JSON.parse(text) as { error: { code: string; hint: string } };
+    expect(payload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
+    expect(payload.error.hint).toContain("omit roadId");
+    expect(payload.error.hint).toContain("[REDACTED]");
   });
 });

@@ -22,6 +22,7 @@ export interface FormatToolResultOptions {
   retrievedAt?: string;
   cached?: boolean;
   maxResponseChars?: number;
+  onTruncate?: (data: unknown) => void;
 }
 
 interface TruncatedPayload {
@@ -62,11 +63,16 @@ function findLargestTrimmableArray(root: { data: unknown }): ReachableArray | un
       if (value.length > 1) {
         const size = JSON.stringify(value).length;
         if (!largest || size > largest.size) {
+          const singleArray = Object.values(container).filter(Array.isArray).length === 1;
           const canSyncCount =
             !Array.isArray(container) &&
             typeof container["count"] === "number" &&
             container["count"] === value.length &&
-            Object.values(container).filter(Array.isArray).length === 1;
+            singleArray;
+          const canSyncReturnedCount =
+            !Array.isArray(container) &&
+            typeof container["returnedCount"] === "number" &&
+            container["returnedCount"] === value.length;
           largest = {
             value,
             size,
@@ -74,6 +80,9 @@ function findLargestTrimmableArray(root: { data: unknown }): ReachableArray | un
               container[key] = next;
               if (canSyncCount) {
                 container["count"] = next.length;
+              }
+              if (canSyncReturnedCount) {
+                container["returnedCount"] = next.length;
               }
             },
           };
@@ -129,7 +138,11 @@ function serialize(payload: unknown, pretty: boolean): string {
   return pretty ? JSON.stringify(payload, null, 2) : JSON.stringify(payload);
 }
 
-function fitWithinBudget(base: TruncatedPayload, maxChars: number): string {
+function fitWithinBudget(
+  base: TruncatedPayload,
+  maxChars: number,
+  onTruncate?: (data: unknown) => void,
+): string {
   const initial = serialize(base, true);
   if (initial.length <= maxChars) {
     return initial;
@@ -168,7 +181,20 @@ function fitWithinBudget(base: TruncatedPayload, maxChars: number): string {
       }
     }
     target.set(target.value.slice(0, low));
-    return serialize(working, true);
+    onTruncate?.(working.data);
+    const reconciled = serialize(working, true);
+    if (reconciled.length <= maxChars) {
+      return reconciled;
+    }
+    if (low > 0) {
+      target.set(target.value.slice(0, low - 1));
+      onTruncate?.(working.data);
+      const shrunk = serialize(working, true);
+      if (shrunk.length <= maxChars) {
+        return shrunk;
+      }
+    }
+    break;
   }
 
   // Pass 2: trim long strings from the post-Pass-1 snapshot so caps never double-suffix
@@ -219,7 +245,7 @@ export function formatToolResult(options: FormatToolResultOptions): CallToolResu
   };
 
   return {
-    content: [{ type: "text", text: fitWithinBudget(payload, maxChars) }],
+    content: [{ type: "text", text: fitWithinBudget(payload, maxChars, options.onTruncate) }],
   };
 }
 
@@ -228,6 +254,7 @@ export interface FormatToolErrorOptions {
   retrievedAt?: string;
   secrets?: readonly string[];
   context?: "input" | "upstream";
+  hint?: string;
   maxResponseChars?: number;
 }
 
@@ -409,6 +436,9 @@ export function formatToolError(
   const maxChars = resolveMaxChars(options.maxResponseChars);
   const sanitize = (text: string): string => redactSecrets(text, options.secrets);
   const structured = classifyToolError(error, options);
+  if (options.hint !== undefined) {
+    structured.hint = sanitize(options.hint);
+  }
 
   const payload: ErrorEnvelope = {
     ...(options.source ? { source: sanitize(options.source) } : {}),
