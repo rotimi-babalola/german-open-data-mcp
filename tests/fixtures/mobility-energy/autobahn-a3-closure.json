@@ -1,0 +1,80 @@
+{
+  "closure": [
+    {
+      "identifier": "closure-future-001",
+      "icon": "448",
+      "isBlocked": "false",
+      "future": true,
+      "extent": "50.0601,8.6459,50.0602,8.6463",
+      "point": "50.0601,8.6459",
+      "display_type": "CLOSURE_ENTRY_EXIT",
+      "subtitle": " AS Frankfurt am Main-Süd ",
+      "title": "A3 Geplante Nachtsperrung Frankfurt ",
+      "startTimestamp": "2026-12-20T22:00:00+01:00",
+      "coordinate": {
+        "lat": "50.0601",
+        "long": "8.6459"
+      },
+      "description": [
+        "Geplante Sperrung der Ausfahrt Frankfurt-Süd.",
+        "",
+        "---",
+        "Umleitung über U12 ausgeschildert."
+      ],
+      "routeRecommendation": [],
+      "footer": ["Koordinaten: 8.6459 lng, 50.0601 lat"],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [8.6459, 50.0601],
+          [8.6463, 50.0602]
+        ]
+      }
+    },
+    {
+      "identifier": "closure-active-002",
+      "icon": "250",
+      "isBlocked": "true",
+      "future": false,
+      "extent": "51.4442,6.7997,51.4417,6.8076",
+      "point": "51.4442,6.7997",
+      "display_type": "CLOSURE",
+      "subtitle": " Oberhausen -> Köln ",
+      "title": " A3 Vollsperrung AK Kaiserberg ",
+      "startTimestamp": "2026-12-17T06:00:00+01:00",
+      "coordinate": {
+        "lat": 51.44426,
+        "long": 6.79971
+      },
+      "description": [
+        "Beginn: 17.12.26 um 06:00 Uhr",
+        "",
+        "Vollsperrung zwischen AK Kaiserberg und AS Duisburg-Wedau."
+      ],
+      "routeRecommendation": [],
+      "footer": [],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [6.79971, 51.44426],
+          [6.80765, 51.44174]
+        ]
+      }
+    },
+    {
+      "identifier": "closure-active-003",
+      "icon": "448",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "CLOSURE_ENTRY_EXIT",
+      "subtitle": " AK Oberhausen ",
+      "title": "A3 Ausfahrt AK Oberhausen gesperrt",
+      "startTimestamp": "2026-12-17T05:00:00+01:00",
+      "coordinate": {
+        "lat": "51,53526",
+        "long": "6,82904"
+      },
+      "description": ["Abfahrt von der A3: AK Oberhausen (aus Richtung Oberhausen-Holten)."]
+    }
+  ]
+}

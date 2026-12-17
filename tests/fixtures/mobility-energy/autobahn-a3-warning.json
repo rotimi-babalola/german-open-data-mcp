@@ -1,0 +1,43 @@
+{
+  "warning": [
+    {
+      "identifier": "warn-001",
+      "icon": "101",
+      "isBlocked": "false",
+      "future": false,
+      "point": "50.0523,8.5701",
+      "display_type": "WARNING",
+      "subtitle": " Frankfurt -> Würzburg ",
+      "title": "A3 | Frankfurter Kreuz - Offenbach",
+      "startTimestamp": "2026-12-17T08:15:00Z",
+      "description": [
+        "<b>Stau</b> &ndash; Reisezeitverlust: 25 Minuten<br>L&auml;nge: 6 km",
+        "   ",
+        "---",
+        "Verkehr stockt bei Temperaturen < 4 °C."
+      ],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [8.5701, 50.0523],
+          [8.6101, 50.0723]
+        ]
+      }
+    },
+    {
+      "identifier": "warn-002",
+      "icon": "101",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "WARNING",
+      "subtitle": " Köln -> Oberhausen ",
+      "title": "A3 | Hilden - Mettmann",
+      "startTimestamp": "2026-12-17T07:25:53Z",
+      "coordinate": {
+        "lat": "0",
+        "long": "0"
+      },
+      "description": ["Unfall mit mehreren Fahrzeugen.", "Rechter Fahrstreifen blockiert."]
+    }
+  ]
+}
