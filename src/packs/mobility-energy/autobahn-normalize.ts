@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-export const AUTOBAHN_SERVICES = ["roadworks", "closure", "warning"] as const;
+export const AUTOBAHN_SERVICES = [
+  "roadworks",
+  "closure",
+  "warning",
+  "webcam",
+  "parking",
+  "ev_charging",
+] as const;
 export type AutobahnService = (typeof AUTOBAHN_SERVICES)[number];
 
 export interface AutobahnCoordinates {
@@ -19,6 +26,10 @@ export interface NormalizedAutobahnItem {
   future?: boolean;
   startTimestamp?: string;
   displayType?: string;
+  operator?: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  features?: string[];
 }
 
 const MAX_DESCRIPTION_CHARS = 450;
@@ -54,6 +65,12 @@ const rawCoordinateSchema = z
   })
   .nullish();
 
+const rawParkingFeatureIconSchema = z.object({
+  description: z.string().nullish(),
+  icon: z.string().nullish(),
+  style: z.string().nullish(),
+});
+
 export const rawAutobahnItemSchema = z.object({
   identifier: z.string().nullish(),
   title: z.string().nullish(),
@@ -65,6 +82,10 @@ export const rawAutobahnItemSchema = z.object({
   future: z.boolean().nullish(),
   startTimestamp: z.string().nullish(),
   display_type: z.string().nullish(),
+  operator: z.string().nullish(),
+  imageurl: z.string().nullish(),
+  linkurl: z.string().nullish(),
+  lorryParkingFeatureIcons: z.array(rawParkingFeatureIconSchema).nullish(),
 });
 
 export type RawAutobahnItem = z.infer<typeof rawAutobahnItemSchema>;
@@ -288,6 +309,22 @@ function normalizeDescription(
   return lines.length > 0 ? boundPlainText(lines.join("\n")) : undefined;
 }
 
+function extractParkingFeatures(
+  icons: RawAutobahnItem["lorryParkingFeatureIcons"],
+): string[] | undefined {
+  if (!icons || icons.length === 0) {
+    return undefined;
+  }
+  const unique = new Set<string>();
+  for (const icon of icons) {
+    const label = cleanSingleLine(icon.description);
+    if (label !== undefined) {
+      unique.add(label);
+    }
+  }
+  return unique.size > 0 ? [...unique] : undefined;
+}
+
 export function normalizeAutobahnItem(
   raw: RawAutobahnItem,
   service: AutobahnService,
@@ -302,6 +339,11 @@ export function normalizeAutobahnItem(
   const isBlocked = normalizeIsBlocked(raw.isBlocked);
   const startTimestamp = cleanSingleLine(raw.startTimestamp);
   const displayType = cleanSingleLine(raw.display_type);
+  const operator = service === "webcam" ? cleanSingleLine(raw.operator) : undefined;
+  const imageUrl = service === "webcam" ? cleanSingleLine(raw.imageurl) : undefined;
+  const linkUrl = service === "webcam" ? cleanSingleLine(raw.linkurl) : undefined;
+  const features =
+    service === "parking" ? extractParkingFeatures(raw.lorryParkingFeatureIcons) : undefined;
 
   return {
     id,
@@ -314,6 +356,10 @@ export function normalizeAutobahnItem(
     ...(typeof raw.future === "boolean" ? { future: raw.future } : {}),
     ...(startTimestamp !== undefined ? { startTimestamp } : {}),
     ...(displayType !== undefined ? { displayType } : {}),
+    ...(operator !== undefined ? { operator } : {}),
+    ...(imageUrl !== undefined ? { imageUrl } : {}),
+    ...(linkUrl !== undefined ? { linkUrl } : {}),
+    ...(features !== undefined ? { features } : {}),
   };
 }
 
@@ -336,8 +382,9 @@ export function filterAndRankAutobahnItems(
       if (needle === undefined) {
         return true;
       }
+      const featureText = item.features ? item.features.join("\n") : "";
       const haystack =
-        `${item.title}\n${item.subtitle ?? ""}\n${item.description ?? ""}`.toLowerCase();
+        `${item.title}\n${item.subtitle ?? ""}\n${item.description ?? ""}\n${featureText}`.toLowerCase();
       return haystack.includes(needle);
     })
     .sort(

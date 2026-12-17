@@ -1,0 +1,68 @@
+{
+  "electric_charging_station": [
+    {
+      "identifier": "30256",
+      "icon": "charging_plug_strong",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "STRONG_ELECTRIC_CHARGING_STATION",
+      "subtitle": "Schnellladeeinrichtung",
+      "title": "A3 | Arnheim | Logebachtal (Ost)",
+      "startTimestamp": "30.03.2026",
+      "coordinate": {
+        "lat": 50.675099,
+        "long": 7.296315
+      },
+      "description": [
+        "A3 | Arnheim | Logebachtal (Ost)",
+        "",
+        "4 Ladepunkte ",
+        "DC Kupplung Combo (CCS)",
+        "200+kW",
+        "",
+        "Ladesäulenbetreiber: Autostrom plus GmbH"
+      ],
+      "routeRecommendation": [],
+      "footer": [],
+      "lorryParkingFeatureIcons": []
+    },
+    {
+      "identifier": "RUxFQ1RSSUNfQ0hBUkdJTkdfU1RBVElPTl9fMTM5MjM=",
+      "icon": "charging_plug_strong",
+      "isBlocked": "false",
+      "future": false,
+      "extent": "6.891473,51.326157,6.891473,51.326157",
+      "point": "6.891473,51.326157",
+      "display_type": "STRONG_ELECTRIC_CHARGING_STATION",
+      "subtitle": "Schnellladeeinrichtung",
+      "title": "A3 | Duisburg | Raststätte Hösel Ost",
+      "coordinate": {
+        "lat": "51.326157",
+        "long": "6.891473"
+      },
+      "description": [
+        "Duisburg | Raststätte Hösel Ost",
+        "40883 Ratingen",
+        "",
+        "Ladepunkt 1:",
+        "AC Kupplung Typ 2",
+        "43 kW",
+        "",
+        "Ladepunkt 2:",
+        "DC Kupplung Combo, DC CHAdeMO",
+        "50 kW"
+      ]
+    },
+    {
+      "identifier": "ev-point-fallback-003",
+      "icon": "charging_plug",
+      "isBlocked": "false",
+      "future": false,
+      "point": "8.897487,50.055283",
+      "display_type": "ELECTRIC_CHARGING_STATION",
+      "subtitle": "Normalladeeinrichtung",
+      "title": "A3 | AS Hanau | Liebigstraße 7",
+      "description": ["Ladepunkt 1: AC Steckdose Typ 2, 22 kW"]
+    }
+  ]
+}

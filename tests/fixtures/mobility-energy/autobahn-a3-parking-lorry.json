@@ -1,0 +1,44 @@
+{
+  "parking_lorry": [
+    {
+      "identifier": "DE-NW-000090",
+      "icon": "314-50",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "PARKING",
+      "subtitle": " Knauheide ",
+      "title": "A3 | Linz",
+      "coordinate": {
+        "lat": 51.897773,
+        "long": 6.165202
+      },
+      "description": ["PKW Stellplätze: 75", "LKW Stellplätze: 42"],
+      "footer": ["Koordinaten: 6.165202 lng, 51.897773 lat"],
+      "lorryParkingFeatureIcons": [
+        { "icon": "almofont almo-utensils", "description": "Raststätte/Restaurant", "style": "" },
+        { "icon": "fa fa-trash", "description": "Mülleimer", "style": "" },
+        { "icon": "fa fa-trash", "description": " Mülleimer ", "style": "" },
+        { "icon": "empty-icon", "description": "   ", "style": "" }
+      ]
+    },
+    {
+      "identifier": "DE-RP-000019",
+      "icon": "314-50",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "PARKING",
+      "subtitle": "Fernthal",
+      "title": "A3 | Linz",
+      "coordinate": {
+        "lat": "50.598714",
+        "long": "7.434486"
+      },
+      "description": ["PKW Stellplätze: 175", "LKW Stellplätze: 36"],
+      "lorryParkingFeatureIcons": [
+        { "icon": "almofont almo-gaspump", "description": "Tankstelle", "style": "" },
+        { "icon": "fa fa-shower", "description": "Dusche vorhanden", "style": "" },
+        { "icon": "WC-Barrierefrei", "description": "Barrierefreie Toilettenkabine", "style": "" }
+      ]
+    }
+  ]
+}

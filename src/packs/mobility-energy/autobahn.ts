@@ -22,7 +22,8 @@ export const AUTOBAHN_SOURCE = "verkehr.autobahn.de";
 export const AUTOBAHN_API_BASE_URL = "https://verkehr.autobahn.de/o/autobahn";
 export const AUTOBAHN_ROADS_TTL_SECONDS = 86_400;
 export const AUTOBAHN_LIVE_TTL_SECONDS = 120;
-export const AUTOBAHN_ROADWORKS_TTL_SECONDS = 300;
+export const AUTOBAHN_INFRA_TTL_SECONDS = 300;
+export const AUTOBAHN_ROADWORKS_TTL_SECONDS = AUTOBAHN_INFRA_TTL_SECONDS;
 export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
   "closure",
   "warning",
@@ -30,22 +31,41 @@ export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
 ];
 
 interface ServiceDescriptor {
+  readonly upstreamSegment: string;
   readonly ttlSeconds: number;
   readonly schema: z.ZodType<RawAutobahnItem[], z.ZodTypeDef, unknown>;
 }
 
 const SERVICE_DESCRIPTORS: Readonly<Record<AutobahnService, ServiceDescriptor>> = {
   closure: {
+    upstreamSegment: "closure",
     ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
     schema: createAutobahnServiceResponseSchema("closure"),
   },
   warning: {
+    upstreamSegment: "warning",
     ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
     schema: createAutobahnServiceResponseSchema("warning"),
   },
   roadworks: {
-    ttlSeconds: AUTOBAHN_ROADWORKS_TTL_SECONDS,
+    upstreamSegment: "roadworks",
+    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
     schema: createAutobahnServiceResponseSchema("roadworks"),
+  },
+  webcam: {
+    upstreamSegment: "webcam",
+    ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
+    schema: createAutobahnServiceResponseSchema("webcam"),
+  },
+  parking: {
+    upstreamSegment: "parking_lorry",
+    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
+    schema: createAutobahnServiceResponseSchema("parking_lorry"),
+  },
+  ev_charging: {
+    upstreamSegment: "electric_charging_station",
+    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
+    schema: createAutobahnServiceResponseSchema("electric_charging_station"),
   },
 };
 
@@ -174,7 +194,7 @@ async function executeStatusMode(
   const settled = await Promise.allSettled(
     requestedServices.map(async (service) => {
       const descriptor = SERVICE_DESCRIPTORS[service];
-      const url = `${AUTOBAHN_API_BASE_URL}/${encodeURIComponent(roadId)}/services/${service}`;
+      const url = `${AUTOBAHN_API_BASE_URL}/${encodeURIComponent(roadId)}/services/${descriptor.upstreamSegment}`;
       const response = await ctx.http.fetchJson(url, {
         schema: descriptor.schema,
         ttlSeconds: descriptor.ttlSeconds,
@@ -258,7 +278,7 @@ export const autobahnStatusTool = defineTool({
   pack: "mobility",
   title: "German Autobahn Motorway Status",
   description:
-    "List valid German Autobahn IDs or query live motorway closures, traffic warnings, and roadworks from Die Autobahn GmbH (verkehr.autobahn.de).",
+    "List valid German Autobahn IDs or query live motorway closures, traffic warnings, roadworks, webcams, truck parking, and EV charging stations from Die Autobahn GmbH (verkehr.autobahn.de).",
   source: AUTOBAHN_SOURCE,
   inputSchema: autobahnInputShape,
   validateInput: validatedAutobahnInputSchema,
