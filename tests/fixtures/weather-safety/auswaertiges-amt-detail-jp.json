@@ -1,0 +1,19 @@
+{
+  "response": {
+    "213032": {
+      "lastModified": 1791884466,
+      "effective": 1783431000,
+      "title": "Japan: Reise- und Sicherheitshinweise",
+      "countryCode": "JP",
+      "iso3CountryCode": "JPN",
+      "countryName": "Japan",
+      "warning": false,
+      "partialWarning": true,
+      "situationWarning": false,
+      "situationPartWarning": false,
+      "lastChanges": "Letzte &Auml;nderungen: <span>Redaktionelle &Auml;nderungen</span>",
+      "content": "<div><blockquote class=\"info-box\"><p>Registrieren Sie sich in der Krisenvorsorgeliste.</p></blockquote><script>window.__tracking=1;</script><style>.info-box{color:red}</style><h2>Sicherheit - Teilreisewarnung</h2><h3>Kernkraftwerk Fukushima</h3><p>Vor Reisen in die Sperrzone wird gewarnt.</p><ul><li>Anweisungen der Beh&ouml;rden beachten</li><li>Aktuelle Meldungen pr&uuml;fen</li></ul><h2>Natur und Klima</h2><p>Erdbeben und Taifune treten regelm&auml;&szlig;ig auf.</p><h2>Einreise und Zoll</h2><p>F&uuml;r deutsche Staatsangeh&#x00F6;rige gilt ein visumfreier Kurzaufenthalt bis 90 Tage.</p></div>"
+    },
+    "contentList": ["213032"]
+  }
+}

@@ -7,6 +7,23 @@ export interface TruncateTextResult {
   truncated: boolean;
 }
 
+export interface HtmlSection {
+  heading: string;
+  summary: string;
+}
+
+export interface ExtractHtmlSectionsOptions {
+  maxSections?: number;
+  maxSectionChars?: number;
+  maxTotalChars?: number;
+  fallbackHeading?: string;
+}
+
+export interface ExtractHtmlSectionsResult {
+  sections: HtmlSection[];
+  truncated: boolean;
+}
+
 const NAMED_HTML_ENTITIES: ReadonlyMap<string, string> = new Map<string, string>([
   ["amp", "&"],
   ["lt", "<"],
@@ -77,25 +94,23 @@ export function decodeHtmlEntities(input: string): string {
   return input.replace(HTML_ENTITY_REGEX, decodeHtmlEntity);
 }
 
-export function stripHtmlToText(
-  html: string | null | undefined,
+function stripNonVisibleHtml(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+}
+
+function stripSanitizedHtmlToText(
+  sanitizedHtml: string,
   options: StripHtmlOptions = {},
 ): string | undefined {
-  if (html === null || html === undefined || html.trim().length === 0) {
-    return undefined;
-  }
-
-  let text = html;
-
-  // Remove non-visible embedded blocks and HTML comments before tag stripping
-  text = text.replace(/<!--[\s\S]*?-->/g, " ");
-  text = text.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+  let text = sanitizedHtml;
 
   // Convert structural boundaries to newlines / list prefixes so adjacent text never collides
   text = text.replace(/<br\s*\/?>/gi, "\n");
   text = text.replace(/<hr\s*\/?>/gi, "\n\n");
   text = text.replace(/<li\b[^>]*>/gi, "\n- ");
-  text = text.replace(/<\/li\s*>/gi, "\n");
+  text = text.replace(/<\/li\s*>/gi, "");
   text = text.replace(
     /<\/?(?:p|div|h[1-6]|ul|ol|tr|section|article|blockquote|header|footer|aside|table|thead|tbody|dl|dt|dd)\b[^>]*>/gi,
     "\n\n",
@@ -124,6 +139,16 @@ export function stripHtmlToText(
     .trim();
 
   return normalized.length > 0 ? normalized : undefined;
+}
+
+export function stripHtmlToText(
+  html: string | null | undefined,
+  options: StripHtmlOptions = {},
+): string | undefined {
+  if (html === null || html === undefined || html.trim().length === 0) {
+    return undefined;
+  }
+  return stripSanitizedHtmlToText(stripNonVisibleHtml(html), options);
 }
 
 function safeSliceCodeUnits(text: string, maxLength: number): string {
@@ -163,4 +188,78 @@ export function truncatePlainText(text: string, maxChars: number): TruncateTextR
   const lastSpace = rawSlice.lastIndexOf(" ");
   const cut = lastSpace >= Math.floor(budget * 0.5) ? rawSlice.slice(0, lastSpace) : rawSlice;
   return { text: `${cut.trimEnd()}…`, truncated: true };
+}
+
+export function extractHtmlSections(
+  html: string | null | undefined,
+  options: ExtractHtmlSectionsOptions = {},
+): ExtractHtmlSectionsResult {
+  if (html === null || html === undefined || html.trim().length === 0) {
+    return { sections: [], truncated: false };
+  }
+
+  const maxSections = options.maxSections ?? 8;
+  const maxSectionChars = options.maxSectionChars ?? 1600;
+  const maxTotalChars = options.maxTotalChars ?? 9000;
+  const fallbackHeading = options.fallbackHeading ?? "Summary";
+
+  const sanitized = stripNonVisibleHtml(html);
+
+  const headingRegex = /<h2\b[^>]*>([\s\S]*?)<\/h2\s*>/gi;
+  const matches = [...sanitized.matchAll(headingRegex)];
+  const rawSections: Array<{ heading: string; bodyText: string }> = [];
+
+  const pushSection = (heading: string, bodyHtml: string): void => {
+    const bodyText = stripSanitizedHtmlToText(bodyHtml);
+    if (bodyText !== undefined) {
+      rawSections.push({ heading, bodyText });
+    }
+  };
+
+  if (matches.length === 0) {
+    pushSection(fallbackHeading, sanitized);
+  } else {
+    const firstIndex = matches[0]?.index ?? 0;
+    pushSection(fallbackHeading, sanitized.slice(0, firstIndex));
+
+    for (let i = 0; i < matches.length; i += 1) {
+      const current = matches[i];
+      if (!current || current.index === undefined) {
+        continue;
+      }
+      const heading =
+        stripSanitizedHtmlToText(current[1] ?? "", { singleLine: true }) ?? fallbackHeading;
+      const bodyStart = current.index + current[0].length;
+      const bodyEnd = matches[i + 1]?.index ?? sanitized.length;
+      pushSection(heading, sanitized.slice(bodyStart, bodyEnd));
+    }
+  }
+
+  const sections: HtmlSection[] = [];
+  let totalChars = 0;
+  let truncated = false;
+
+  for (const raw of rawSections) {
+    if (sections.length >= maxSections) {
+      truncated = true;
+      break;
+    }
+    const remainingForSummary = maxTotalChars - totalChars - raw.heading.length;
+    if (
+      remainingForSummary <= 0 ||
+      (raw.bodyText.length > remainingForSummary && remainingForSummary < 40)
+    ) {
+      truncated = true;
+      break;
+    }
+
+    const bounded = truncatePlainText(raw.bodyText, Math.min(maxSectionChars, remainingForSummary));
+    if (bounded.truncated) {
+      truncated = true;
+    }
+    sections.push({ heading: raw.heading, summary: bounded.text });
+    totalChars += raw.heading.length + bounded.text.length;
+  }
+
+  return { sections, truncated };
 }

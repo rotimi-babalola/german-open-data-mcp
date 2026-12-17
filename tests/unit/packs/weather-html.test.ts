@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decodeHtmlEntities,
+  extractHtmlSections,
   stripHtmlToText,
   truncatePlainText,
 } from "../../../src/packs/weather-safety/html.js";
@@ -48,5 +49,40 @@ describe("weather-safety HTML utilities", () => {
     expect(sliced.truncated).toBe(true);
     expect(sliced.text).toBe("AAAA…");
     expect(sliced.text.length).toBeLessThanOrEqual(6);
+  });
+
+  it("uses fallbackHeading when no <h2> tags exist and skips empty sections", () => {
+    expect(extractHtmlSections(null)).toEqual({ sections: [], truncated: false });
+    expect(
+      extractHtmlSections("<p>Allgemeiner Hinweis.</p>", { fallbackHeading: "Overview" }),
+    ).toEqual({
+      sections: [{ heading: "Overview", summary: "Allgemeiner Hinweis." }],
+      truncated: false,
+    });
+    expect(
+      extractHtmlSections("<h2>Leer</h2><p>   </p><h2>Aktiv</h2><p>Gültiger Text.</p>"),
+    ).toEqual({
+      sections: [{ heading: "Aktiv", summary: "Gültiger Text." }],
+      truncated: false,
+    });
+  });
+
+  it("keeps short sections that fit in remaining budget even when remaining budget is under 40 chars", () => {
+    const html = "<h2>A</h2><p>Erster Inhalt mit zwanzig.</p><h2>B</h2><p>Kurz.</p>";
+    const result = extractHtmlSections(html, { maxTotalChars: 40 });
+    expect(result).toEqual({
+      sections: [
+        { heading: "A", summary: "Erster Inhalt mit zwanzig." },
+        { heading: "B", summary: "Kurz." },
+      ],
+      truncated: false,
+    });
+  });
+
+  it("drops an oversized trailing section when remaining budget is below the 40-char snippet floor", () => {
+    const html = `<h2>A</h2><p>${"X".repeat(30)}</p><h2>B</h2><p>${"Langer Text ".repeat(10)}</p>`;
+    const result = extractHtmlSections(html, { maxTotalChars: 55 });
+    expect(result.sections).toEqual([{ heading: "A", summary: "X".repeat(30) }]);
+    expect(result.truncated).toBe(true);
   });
 });
