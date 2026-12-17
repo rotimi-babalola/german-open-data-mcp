@@ -1,0 +1,109 @@
+{
+  "response": {
+    "numFound": 6,
+    "docs": [
+      {
+        "_type": ".FoodWarning",
+        "archived": false,
+        "id": 52340,
+        "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/bio-kaese.html",
+        "publishedDate": 1797336000000,
+        "title": "Bio-Bergk&auml;se &ldquo;Alpen&szlig;pa&szlig;&rdquo; 200g<script>alert('xss')</script>",
+        "warning": "<p>Verdacht auf <strong>Listerien</strong> (Listeria monocytogenes).</p><ul><li>Nicht verzehren</li><li>Im Handel zur&uuml;ckgeben</li></ul><style>.hidden{display:none}</style><noscript>Enable JS</noscript><!-- internal note -->",
+        "affectedStates": ["Bayern", "Baden-Württemberg"],
+        "product": {
+          "_type": ".FoodWarning$Food",
+          "designation": "Bio-Bergkäse 200g",
+          "imageUrls": [
+            "https://www.lebensmittelwarnung.de/images/kaese-1.jpg",
+            "https://www.lebensmittelwarnung.de/images/kaese-2.jpg"
+          ],
+          "manufacturer": "Alpen&nbsp;Molkerei&shy; GmbH &amp; Co. KG"
+        }
+      },
+      {
+        "_type": ".FoodWarning",
+        "archived": false,
+        "id": 52342,
+        "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/bio-rinderbratwurst.html",
+        "publishedDate": 1797422400000,
+        "title": "Bio-Rinderbratwurst 330 Gramm",
+        "warning": "Fremdk&#246;rper (Metallteile) &mdash; bitte nicht essen! &amp;lt;script&amp;gt;safe&amp;lt;/script&amp;gt;",
+        "affectedStates": ["Niedersachsen", "Hamburg", "Niedersachsen"],
+        "product": {
+          "_type": ".FoodWarning$Food",
+          "designation": "Bio-Rinderbratwurst 330 Gramm",
+          "imageUrls": ["https://www.lebensmittelwarnung.de/images/wurst.jpg"],
+          "manufacturer": "Hersteller/ Inverkehrbringer: Fleischerei Eric Handke, Seelze"
+        }
+      },
+      {
+        "_type": ".ProductWarning",
+        "archived": false,
+        "id": 52345,
+        "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/hautcreme-retinol.html",
+        "publishedDate": 1797415200000,
+        "title": "Gesichtscreme &bdquo;Pure Glow&ldquo; 50 ml",
+        "category": "Kosmetische Mittel",
+        "safetyInformation": {
+          "hazardDescription": "<div>Erh&#x00F6;hter Gehalt an verbotener Substanz.<br/>Hautallergien m&ouml;glich.</div>"
+        },
+        "affectedStates": ["alle Bundesländer"],
+        "product": {
+          "_type": ".ProductWarning$Product",
+          "designation": "Gesichtscreme Pure Glow",
+          "category": "Kosmetik",
+          "manufacturer": "Cosma Care Distribution GmbH",
+          "imageUrls": ["https://www.lebensmittelwarnung.de/images/creme.jpg"]
+        }
+      },
+      {
+        "_type": ".ProductWarning",
+        "archived": false,
+        "id": 52338,
+        "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/kinder-trinkflasche.html",
+        "publishedDate": 1797249600000,
+        "title": "Kinder-Trinkflasche Edelstahl 400ml &constructor;",
+        "category": "Bedarfsgegenstände mit Lebensmittelkontakt",
+        "rapexInformation": {
+          "hazard": "Erstickungsgefahr durch l&ouml;sbare Kleinteile am Deckel"
+        },
+        "affectedStates": ["Nordrhein-Westfalen", "Hessen"],
+        "product": {
+          "_type": ".ProductWarning$Product",
+          "designation": "Kinder-Trinkflasche",
+          "manufacturer": "Nordic Kids Living AG"
+        }
+      },
+      {
+        "_type": ".FoodWarning",
+        "archived": false,
+        "id": 52335,
+        "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/12/sesampaste-tahini.html",
+        "publishedDate": 1797249600000,
+        "title": "A-Markt Sesampaste Tahini 300g",
+        "warning": "Salmonellen nachgewiesen",
+        "affectedStates": ["Berlin", "Brandenburg"],
+        "product": {
+          "_type": ".FoodWarning$Food",
+          "designation": "Sesampaste Tahini 300g",
+          "manufacturer": "Orient Feinkost GmbH"
+        }
+      },
+      {
+        "_type": ".FoodWarning",
+        "archived": false,
+        "id": 52301,
+        "link": "https://www.lebensmittelwarnung.de/Meldungen/2026/11/unbekannt-datum.html",
+        "publishedDate": null,
+        "title": "Kräutertee Mischung",
+        "warning": "Pyrrolizidinalkaloide",
+        "affectedStates": ["BE"],
+        "product": {
+          "_type": ".FoodWarning$Food",
+          "designation": "Kräutertee Mischung"
+        }
+      }
+    ]
+  }
+}

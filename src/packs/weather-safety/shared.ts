@@ -71,6 +71,29 @@ export function latestIsoTimestamp(...timestamps: Array<string | undefined>): st
   return latest;
 }
 
+export function normalizeUnixTimestamp(raw: number | string | null | undefined): string | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) {
+      return null;
+    }
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    const date = new Date(ms);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^\d{9,}$/.test(trimmed)) {
+    return normalizeUnixTimestamp(Number(trimmed));
+  }
+  const parsedMs = Date.parse(trimmed);
+  return Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : null;
+}
+
 export function matchesCaseInsensitive(
   needle: string | undefined,
   ...candidates: Array<string | null | undefined>
