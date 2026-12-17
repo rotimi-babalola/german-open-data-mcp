@@ -23,7 +23,6 @@ export const AUTOBAHN_API_BASE_URL = "https://verkehr.autobahn.de/o/autobahn";
 export const AUTOBAHN_ROADS_TTL_SECONDS = 86_400;
 export const AUTOBAHN_LIVE_TTL_SECONDS = 120;
 export const AUTOBAHN_INFRA_TTL_SECONDS = 300;
-export const AUTOBAHN_ROADWORKS_TTL_SECONDS = AUTOBAHN_INFRA_TTL_SECONDS;
 export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
   "closure",
   "warning",
@@ -36,37 +35,21 @@ interface ServiceDescriptor {
   readonly schema: z.ZodType<RawAutobahnItem[], z.ZodTypeDef, unknown>;
 }
 
+function createServiceDescriptor(upstreamSegment: string, ttlSeconds: number): ServiceDescriptor {
+  return {
+    upstreamSegment,
+    ttlSeconds,
+    schema: createAutobahnServiceResponseSchema(upstreamSegment),
+  };
+}
+
 const SERVICE_DESCRIPTORS: Readonly<Record<AutobahnService, ServiceDescriptor>> = {
-  closure: {
-    upstreamSegment: "closure",
-    ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("closure"),
-  },
-  warning: {
-    upstreamSegment: "warning",
-    ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("warning"),
-  },
-  roadworks: {
-    upstreamSegment: "roadworks",
-    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("roadworks"),
-  },
-  webcam: {
-    upstreamSegment: "webcam",
-    ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("webcam"),
-  },
-  parking: {
-    upstreamSegment: "parking_lorry",
-    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("parking_lorry"),
-  },
-  ev_charging: {
-    upstreamSegment: "electric_charging_station",
-    ttlSeconds: AUTOBAHN_INFRA_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("electric_charging_station"),
-  },
+  closure: createServiceDescriptor("closure", AUTOBAHN_LIVE_TTL_SECONDS),
+  warning: createServiceDescriptor("warning", AUTOBAHN_LIVE_TTL_SECONDS),
+  roadworks: createServiceDescriptor("roadworks", AUTOBAHN_INFRA_TTL_SECONDS),
+  webcam: createServiceDescriptor("webcam", AUTOBAHN_LIVE_TTL_SECONDS),
+  parking: createServiceDescriptor("parking_lorry", AUTOBAHN_INFRA_TTL_SECONDS),
+  ev_charging: createServiceDescriptor("electric_charging_station", AUTOBAHN_INFRA_TTL_SECONDS),
 };
 
 export interface AutobahnServiceCount {
@@ -98,7 +81,9 @@ const autobahnInputShape = {
     .trim()
     .min(1, "query must not be empty.")
     .optional()
-    .describe("Optional case-insensitive substring filter on title, subtitle, or description"),
+    .describe(
+      "Optional case-insensitive substring filter on title, subtitle, description, or parking features",
+    ),
   limitPerService: z
     .number()
     .int()
@@ -145,9 +130,17 @@ function buildUnknownRoadErrorResult(
   if (first?.type === "text") {
     const parsed = JSON.parse(first.text) as { error: { hint?: string } };
     parsed.error.hint = `Unknown or unavailable roadId "${roadId}". Omit roadId to list all valid German Autobahn IDs (e.g. 'A1', 'A3', 'A9').`;
+    const pretty = JSON.stringify(parsed, null, 2);
+    const compact = JSON.stringify(parsed);
+    const bounded =
+      pretty.length <= ctx.config.maxResponseChars
+        ? pretty
+        : compact.length <= ctx.config.maxResponseChars
+          ? compact
+          : first.text;
     return {
       isError: true,
-      content: [{ type: "text", text: JSON.stringify(parsed, null, 2) }],
+      content: [{ type: "text", text: bounded }],
     };
   }
   return base;

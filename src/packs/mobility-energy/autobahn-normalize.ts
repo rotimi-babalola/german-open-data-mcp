@@ -67,8 +67,6 @@ const rawCoordinateSchema = z
 
 const rawParkingFeatureIconSchema = z.object({
   description: z.string().nullish(),
-  icon: z.string().nullish(),
-  style: z.string().nullish(),
 });
 
 export const rawAutobahnItemSchema = z.object({
@@ -325,6 +323,19 @@ function extractParkingFeatures(
   return unique.size > 0 ? [...unique] : undefined;
 }
 
+function extractWebcamFields(
+  raw: RawAutobahnItem,
+): Pick<NormalizedAutobahnItem, "operator" | "imageUrl" | "linkUrl"> {
+  const operator = cleanSingleLine(raw.operator);
+  const imageUrl = cleanSingleLine(raw.imageurl);
+  const linkUrl = cleanSingleLine(raw.linkurl);
+  return {
+    ...(operator !== undefined ? { operator } : {}),
+    ...(imageUrl !== undefined ? { imageUrl } : {}),
+    ...(linkUrl !== undefined ? { linkUrl } : {}),
+  };
+}
+
 export function normalizeAutobahnItem(
   raw: RawAutobahnItem,
   service: AutobahnService,
@@ -339,9 +350,7 @@ export function normalizeAutobahnItem(
   const isBlocked = normalizeIsBlocked(raw.isBlocked);
   const startTimestamp = cleanSingleLine(raw.startTimestamp);
   const displayType = cleanSingleLine(raw.display_type);
-  const operator = service === "webcam" ? cleanSingleLine(raw.operator) : undefined;
-  const imageUrl = service === "webcam" ? cleanSingleLine(raw.imageurl) : undefined;
-  const linkUrl = service === "webcam" ? cleanSingleLine(raw.linkurl) : undefined;
+  const webcamFields = service === "webcam" ? extractWebcamFields(raw) : {};
   const features =
     service === "parking" ? extractParkingFeatures(raw.lorryParkingFeatureIcons) : undefined;
 
@@ -356,9 +365,7 @@ export function normalizeAutobahnItem(
     ...(typeof raw.future === "boolean" ? { future: raw.future } : {}),
     ...(startTimestamp !== undefined ? { startTimestamp } : {}),
     ...(displayType !== undefined ? { displayType } : {}),
-    ...(operator !== undefined ? { operator } : {}),
-    ...(imageUrl !== undefined ? { imageUrl } : {}),
-    ...(linkUrl !== undefined ? { linkUrl } : {}),
+    ...webcamFields,
     ...(features !== undefined ? { features } : {}),
   };
 }

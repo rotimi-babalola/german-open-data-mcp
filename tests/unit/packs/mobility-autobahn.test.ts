@@ -562,7 +562,7 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
     }
   });
 
-  it("normalizes webcam metadata, deduplicated parking features (searchable via query), and EV charging items", async () => {
+  it("normalizes webcam metadata and omits blank operator or link fields", async () => {
     vi.stubGlobal("fetch", createA3FixturesMock());
     const harness = await createAutobahnHarness();
     try {
@@ -571,12 +571,12 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
       }>(
         await harness.client.callTool({
           name: "de_autobahn_status",
-          arguments: { roadId: "A3", services: ["webcam", "parking", "ev_charging"] },
+          arguments: { roadId: "A3", services: ["webcam"] },
         }),
       );
 
-      const cam1 = payload.data.items.find((item) => item.id === "cam-a3-frankfurt-01");
-      expect(cam1).toMatchObject({
+      expect(payload.data.items[0]).toMatchObject({
+        id: "cam-a3-frankfurt-01",
         service: "webcam",
         title: "A3 Frankfurter Kreuz",
         operator: "Hessen Mobil",
@@ -584,28 +584,34 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         linkUrl: "https://verkehr.autobahn.de/webcam/a3-frankfurt",
         coordinates: { lat: 50.0523, lon: 8.5701 },
       });
-      const cam2 = payload.data.items.find((item) => item.id === "cam-a3-koeln-02");
-      expect(cam2).not.toHaveProperty("operator");
-      expect(cam2).not.toHaveProperty("linkUrl");
+      expect(payload.data.items[1]).toMatchObject({ id: "cam-a3-koeln-02", service: "webcam" });
+      expect(payload.data.items[1]).not.toHaveProperty("operator");
+      expect(payload.data.items[1]).not.toHaveProperty("linkUrl");
+    } finally {
+      await harness.close();
+    }
+  });
 
-      const parking1 = payload.data.items.find((item) => item.id === "DE-NW-000090");
-      expect(parking1).toMatchObject({
+  it("extracts deduplicated parking features, strips raw icon objects, and matches features via query", async () => {
+    vi.stubGlobal("fetch", createA3FixturesMock());
+    const harness = await createAutobahnHarness();
+    try {
+      const allParking = parseToolPayload<{
+        data: { items: Array<Record<string, unknown>> };
+      }>(
+        await harness.client.callTool({
+          name: "de_autobahn_status",
+          arguments: { roadId: "A3", services: ["parking"] },
+        }),
+      );
+      expect(allParking.data.items[0]).toMatchObject({
+        id: "DE-NW-000090",
         service: "parking",
         features: ["Raststätte/Restaurant", "Mülleimer"],
         coordinates: { lat: 51.897773, lon: 6.165202 },
       });
-      expect(parking1).not.toHaveProperty("lorryParkingFeatureIcons");
+      expect(allParking.data.items[0]).not.toHaveProperty("lorryParkingFeatureIcons");
 
-      const evPointFallback = payload.data.items.find(
-        (item) => item.id === "ev-point-fallback-003",
-      );
-      expect(evPointFallback).toMatchObject({
-        service: "ev_charging",
-        coordinates: { lat: 50.055283, lon: 8.897487 },
-        description: "Ladepunkt 1: AC Steckdose Typ 2, 22 kW",
-      });
-
-      // Query matches parking features amenity labels case-insensitively
       const showerParking = parseToolPayload<{
         data: { totalCount: number; items: Array<{ id: string }> };
       }>(
@@ -616,6 +622,42 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
       );
       expect(showerParking.data.totalCount).toBe(1);
       expect(showerParking.data.items.map((item) => item.id)).toEqual(["DE-RP-000019"]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("normalizes EV charging mixed coordinates, lon,lat point fallback, and multi-line descriptions", async () => {
+    vi.stubGlobal("fetch", createA3FixturesMock());
+    const harness = await createAutobahnHarness();
+    try {
+      const payload = parseToolPayload<{
+        data: { items: Array<Record<string, unknown>> };
+      }>(
+        await harness.client.callTool({
+          name: "de_autobahn_status",
+          arguments: { roadId: "A3", services: ["ev_charging"] },
+        }),
+      );
+
+      expect(payload.data.items[0]).toMatchObject({
+        id: "30256",
+        service: "ev_charging",
+        coordinates: { lat: 50.675099, lon: 7.296315 },
+        description:
+          "A3 | Arnheim | Logebachtal (Ost)\n4 Ladepunkte\nDC Kupplung Combo (CCS)\n200+kW\nLadesäulenbetreiber: Autostrom plus GmbH",
+      });
+      expect(payload.data.items[1]).toMatchObject({
+        id: "RUxFQ1RSSUNfQ0hBUkdJTkdfU1RBVElPTl9fMTM5MjM=",
+        service: "ev_charging",
+        coordinates: { lat: 51.326157, lon: 6.891473 },
+      });
+      expect(payload.data.items[2]).toMatchObject({
+        id: "ev-point-fallback-003",
+        service: "ev_charging",
+        coordinates: { lat: 50.055283, lon: 8.897487 },
+        description: "Ladepunkt 1: AC Steckdose Typ 2, 22 kW",
+      });
     } finally {
       await harness.close();
     }
@@ -707,20 +749,11 @@ describe("de_autobahn_status via real McpServer + InMemoryTransport + createHttp
         coordinate: { lat: 50.1 + idx * 0.01, long: 8.5 + idx * 0.01 },
         description: [`Ausführliche Beschreibung ${idx + 1}: ${"Hinweis ".repeat(20)}`],
       }));
-    const envelopeMap: Record<string, string> = {
-      closure: "closure",
-      warning: "warning",
-      roadworks: "roadworks",
-      webcam: "webcam",
-      parking_lorry: "parking_lorry",
-      electric_charging_station: "electric_charging_station",
-    };
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((input: string | URL) => {
         const segment = new URL(String(input)).pathname.split("/").pop() ?? "";
-        const key = envelopeMap[segment] ?? segment;
-        return Promise.resolve(jsonResponse({ [key]: makeItems(segment) }));
+        return Promise.resolve(jsonResponse({ [segment]: makeItems(segment) }));
       }),
     );
 
