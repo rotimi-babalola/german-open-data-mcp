@@ -1,0 +1,55 @@
+{
+  "roadworks": [
+    {
+      "identifier": "rw-future-001",
+      "icon": "123",
+      "isBlocked": "false",
+      "future": true,
+      "display_type": "ROADWORKS",
+      "subtitle": " Würzburg -> Nürnberg ",
+      "title": "A3 Geplante Fahrbahnerneuerung",
+      "startTimestamp": "2027-01-10T07:00:00+01:00",
+      "coordinate": {
+        "lat": 49.7913,
+        "long": 9.9534
+      },
+      "description": ["Geplante Baustelle ab Januar 2027."]
+    },
+    {
+      "identifier": "rw-active-002",
+      "icon": "123",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "SHORT_TERM_ROADWORKS",
+      "subtitle": " Frankfurt -> Köln ",
+      "title": "A3 | Siebengebirge - Bonn/Siegburg",
+      "startTimestamp": "2026-11-09T05:00:00+01:00",
+      "coordinate": {
+        "lat": 50.68654,
+        "long": 7.27452
+      },
+      "description": [
+        "Zeitraum dieser Bauphase: 09.11.26 bis 31.05.27.",
+        "Dauerbaustelle zwischen AS Siebengebirge und AK Bonn/Siegburg mit verengter Fahrbahn und Geschwindigkeitsbegrenzung auf 80 km/h für den gesamten Schwerlastverkehr.",
+        "Umfangreiche Brückeninstandsetzung, Fahrbahndeckenerneuerung, neue Schutzplanken und Markierungsarbeiten im gesamten Baustellenbereich Richtung Frankfurt und Köln.",
+        "Bitte beachten Sie die ausgeschilderte Verkehrsführung sowie mögliche Verzögerungen im Berufsverkehr zwischen 06:30 Uhr und 09:30 Uhr sowie zwischen 15:30 Uhr und 19:00 Uhr an allen Werktagen.",
+        "Zusätzliche Hinweise zur Durchfahrtsbreite von maximal 3.25 m auf dem linken Fahrstreifen und regelmäßigen Nachtsperrungen einzelner Anschlussstellen."
+      ]
+    },
+    {
+      "identifier": "rw-active-003",
+      "icon": "123",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "ROADWORKS",
+      "subtitle": " Passau -> Nürnberg ",
+      "title": "A3 | Passau-Mitte - Donautal",
+      "startTimestamp": "2026-08-24T09:00:00+02:00",
+      "coordinate": {
+        "lat": "48.57047",
+        "long": "13.37520"
+      },
+      "description": ["Lärmschutzwall Passau, Länge 0.7 km."]
+    }
+  ]
+}
