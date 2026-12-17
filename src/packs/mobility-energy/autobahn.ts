@@ -3,11 +3,13 @@ import { z } from "zod";
 import { UpstreamHttpError } from "../../core/errors.js";
 import { classifyToolError, formatToolError, formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
+import { latestIsoTimestamp } from "../../core/text.js";
 import {
   AUTOBAHN_SERVICES,
   autobahnRoadsResponseSchema,
   createAutobahnServiceResponseSchema,
   filterAndRankAutobahnItems,
+  interleaveServiceBuckets,
   normalizeAutobahnItem,
   normalizeRoadId,
   normalizeRoadList,
@@ -22,7 +24,7 @@ export const AUTOBAHN_SOURCE = "verkehr.autobahn.de";
 export const AUTOBAHN_API_BASE_URL = "https://verkehr.autobahn.de/o/autobahn";
 export const AUTOBAHN_ROADS_TTL_SECONDS = 86_400;
 export const AUTOBAHN_LIVE_TTL_SECONDS = 120;
-export const AUTOBAHN_ROADWORKS_TTL_SECONDS = 300;
+export const AUTOBAHN_INFRA_TTL_SECONDS = 300;
 export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
   "closure",
   "warning",
@@ -30,23 +32,26 @@ export const DEFAULT_AUTOBAHN_SERVICES: readonly AutobahnService[] = [
 ];
 
 interface ServiceDescriptor {
+  readonly upstreamSegment: string;
   readonly ttlSeconds: number;
   readonly schema: z.ZodType<RawAutobahnItem[], z.ZodTypeDef, unknown>;
 }
 
+function createServiceDescriptor(upstreamSegment: string, ttlSeconds: number): ServiceDescriptor {
+  return {
+    upstreamSegment,
+    ttlSeconds,
+    schema: createAutobahnServiceResponseSchema(upstreamSegment),
+  };
+}
+
 const SERVICE_DESCRIPTORS: Readonly<Record<AutobahnService, ServiceDescriptor>> = {
-  closure: {
-    ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("closure"),
-  },
-  warning: {
-    ttlSeconds: AUTOBAHN_LIVE_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("warning"),
-  },
-  roadworks: {
-    ttlSeconds: AUTOBAHN_ROADWORKS_TTL_SECONDS,
-    schema: createAutobahnServiceResponseSchema("roadworks"),
-  },
+  closure: createServiceDescriptor("closure", AUTOBAHN_LIVE_TTL_SECONDS),
+  warning: createServiceDescriptor("warning", AUTOBAHN_LIVE_TTL_SECONDS),
+  roadworks: createServiceDescriptor("roadworks", AUTOBAHN_INFRA_TTL_SECONDS),
+  webcam: createServiceDescriptor("webcam", AUTOBAHN_LIVE_TTL_SECONDS),
+  parking: createServiceDescriptor("parking_lorry", AUTOBAHN_INFRA_TTL_SECONDS),
+  ev_charging: createServiceDescriptor("electric_charging_station", AUTOBAHN_INFRA_TTL_SECONDS),
 };
 
 export interface AutobahnServiceCount {
@@ -78,7 +83,9 @@ const autobahnInputShape = {
     .trim()
     .min(1, "query must not be empty.")
     .optional()
-    .describe("Optional case-insensitive substring filter on title, subtitle, or description"),
+    .describe(
+      "Optional case-insensitive substring filter on title, subtitle, description, or parking features",
+    ),
   limitPerService: z
     .number()
     .int()
@@ -108,29 +115,28 @@ const validatedAutobahnInputSchema = z.object({
 
 type ValidatedAutobahnInput = z.infer<typeof validatedAutobahnInputSchema>;
 
-function latestTimestamp(current: string, candidate: string): string {
-  return candidate > current ? candidate : current;
+interface StatusResponseData {
+  serviceCounts: AutobahnServiceCount[];
+  returnedCount: number;
+  items: NormalizedAutobahnItem[];
 }
 
-function buildUnknownRoadErrorResult(
-  error: UpstreamHttpError,
-  roadId: string,
-  ctx: ToolContext,
-): CallToolResult {
-  const base = formatToolError(error, {
-    source: AUTOBAHN_SOURCE,
-    maxResponseChars: ctx.config.maxResponseChars,
-  });
-  const first = base.content[0];
-  if (first?.type === "text") {
-    const parsed = JSON.parse(first.text) as { error: { hint?: string } };
-    parsed.error.hint = `Unknown or unavailable roadId "${roadId}". Omit roadId to list all valid German Autobahn IDs (e.g. 'A1', 'A3', 'A9').`;
-    return {
-      isError: true,
-      content: [{ type: "text", text: JSON.stringify(parsed, null, 2) }],
-    };
+function reconcileTruncatedStatusCounts(data: unknown): void {
+  if (data === null || typeof data !== "object") {
+    return;
   }
-  return base;
+  const status = data as Partial<StatusResponseData>;
+  if (!Array.isArray(status.items) || !Array.isArray(status.serviceCounts)) {
+    return;
+  }
+  const countsByService = new Map<AutobahnService, number>();
+  for (const item of status.items) {
+    countsByService.set(item.service, (countsByService.get(item.service) ?? 0) + 1);
+  }
+  status.returnedCount = status.items.length;
+  for (const entry of status.serviceCounts) {
+    entry.returnedCount = countsByService.get(entry.service) ?? 0;
+  }
 }
 
 async function executeRoadListMode(
@@ -174,7 +180,7 @@ async function executeStatusMode(
   const settled = await Promise.allSettled(
     requestedServices.map(async (service) => {
       const descriptor = SERVICE_DESCRIPTORS[service];
-      const url = `${AUTOBAHN_API_BASE_URL}/${encodeURIComponent(roadId)}/services/${service}`;
+      const url = `${AUTOBAHN_API_BASE_URL}/${encodeURIComponent(roadId)}/services/${descriptor.upstreamSegment}`;
       const response = await ctx.http.fetchJson(url, {
         schema: descriptor.schema,
         ttlSeconds: descriptor.ttlSeconds,
@@ -183,7 +189,7 @@ async function executeStatusMode(
     }),
   );
 
-  const items: NormalizedAutobahnItem[] = [];
+  const serviceBuckets: NormalizedAutobahnItem[][] = [];
   const serviceCounts: AutobahnServiceCount[] = [];
   const degradedServices: DegradedAutobahnService[] = [];
   const rejectedErrors: unknown[] = [];
@@ -207,7 +213,7 @@ async function executeStatusMode(
     if (!response.cached) {
       allCached = false;
     }
-    latestRetrievedAt = latestTimestamp(latestRetrievedAt, response.retrievedAt);
+    latestRetrievedAt = latestIsoTimestamp(latestRetrievedAt, response.retrievedAt);
 
     const normalized = response.data.map((raw, itemIndex) =>
       normalizeAutobahnItem(raw, service, itemIndex),
@@ -219,7 +225,7 @@ async function executeStatusMode(
       totalCount: ranked.totalCount,
       returnedCount: ranked.returnedCount,
     });
-    items.push(...ranked.items);
+    serviceBuckets.push(ranked.items);
   }
 
   if (successCount === 0) {
@@ -228,16 +234,23 @@ async function executeStatusMode(
         err instanceof UpstreamHttpError && (err.status === 400 || err.status === 404),
     );
     if (clientError !== undefined) {
-      return buildUnknownRoadErrorResult(clientError, roadId, ctx);
+      return formatToolError(clientError, {
+        source: AUTOBAHN_SOURCE,
+        maxResponseChars: ctx.config.maxResponseChars,
+        hint: `Unknown or unavailable roadId "${roadId}". Omit roadId to list all valid German Autobahn IDs (e.g. 'A1', 'A3', 'A9').`,
+      });
     }
     throw rejectedErrors[0];
   }
+
+  const items = interleaveServiceBuckets(serviceBuckets);
 
   return formatToolResult({
     source: AUTOBAHN_SOURCE,
     retrievedAt: latestRetrievedAt || new Date().toISOString(),
     cached: allCached,
     maxResponseChars: ctx.config.maxResponseChars,
+    onTruncate: reconcileTruncatedStatusCounts,
     data: {
       mode: "status",
       roadId,
@@ -258,7 +271,7 @@ export const autobahnStatusTool = defineTool({
   pack: "mobility",
   title: "German Autobahn Motorway Status",
   description:
-    "List valid German Autobahn IDs or query live motorway closures, traffic warnings, and roadworks from Die Autobahn GmbH (verkehr.autobahn.de).",
+    "List valid German Autobahn IDs or query live motorway closures, traffic warnings, roadworks, webcams, truck parking, and EV charging stations from Die Autobahn GmbH (verkehr.autobahn.de).",
   source: AUTOBAHN_SOURCE,
   inputSchema: autobahnInputShape,
   validateInput: validatedAutobahnInputSchema,

@@ -1,0 +1,38 @@
+{
+  "webcam": [
+    {
+      "identifier": "cam-a3-frankfurt-01",
+      "icon": "webcam",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "WEBCAM",
+      "subtitle": " Fahrtrichtung Köln ",
+      "title": " A3 Frankfurter Kreuz ",
+      "operator": " Hessen Mobil ",
+      "imageurl": "https://verkehr.autobahn.de/webcam/a3-frankfurt.jpg",
+      "linkurl": "https://verkehr.autobahn.de/webcam/a3-frankfurt",
+      "coordinate": {
+        "lat": "50.0523",
+        "long": "8.5701"
+      },
+      "description": ["Blick auf das Frankfurter Kreuz Richtung Köln."]
+    },
+    {
+      "identifier": "cam-a3-koeln-02",
+      "icon": "webcam",
+      "isBlocked": "false",
+      "future": false,
+      "display_type": "WEBCAM",
+      "subtitle": " Fahrtrichtung Oberhausen ",
+      "title": "A3 AK Köln-Ost",
+      "operator": "",
+      "imageurl": "https://verkehr.autobahn.de/webcam/a3-koeln-ost.jpg",
+      "linkurl": "",
+      "coordinate": {
+        "lat": 50.9462,
+        "long": 7.0391
+      },
+      "description": []
+    }
+  ]
+}

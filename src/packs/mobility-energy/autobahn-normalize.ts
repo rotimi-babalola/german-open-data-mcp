@@ -1,6 +1,14 @@
 import { z } from "zod";
+import { compareCodeUnits, stripHtmlToText, truncatePlainText } from "../../core/text.js";
 
-export const AUTOBAHN_SERVICES = ["roadworks", "closure", "warning"] as const;
+export const AUTOBAHN_SERVICES = [
+  "roadworks",
+  "closure",
+  "warning",
+  "webcam",
+  "parking",
+  "ev_charging",
+] as const;
 export type AutobahnService = (typeof AUTOBAHN_SERVICES)[number];
 
 export interface AutobahnCoordinates {
@@ -19,33 +27,17 @@ export interface NormalizedAutobahnItem {
   future?: boolean;
   startTimestamp?: string;
   displayType?: string;
+  operator?: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  features?: string[];
 }
 
 const MAX_DESCRIPTION_CHARS = 450;
-const ROAD_ID_INPUT_REGEX = /^[aA][\s_-]*([1-9]\d{0,2})([aA])?$/;
+const ROAD_ID_INPUT_REGEX = /^[aA][\s_-]*([1-9]\d{0,2})([a-zA-Z])?$/;
 const ROAD_ID_SORT_REGEX = /^A(\d+)([a-zA-Z]*)$/;
 const NUMBER_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 const DIVIDER_LINE_REGEX = /^[-\s_=*~•]+$/;
-const HTML_ENTITY_REGEX = /&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]+);/g;
-
-const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
-  ["amp", "&"],
-  ["lt", "<"],
-  ["gt", ">"],
-  ["quot", '"'],
-  ["apos", "'"],
-  ["nbsp", " "],
-  ["ndash", "–"],
-  ["mdash", "—"],
-  ["auml", "ä"],
-  ["ouml", "ö"],
-  ["uuml", "ü"],
-  ["Auml", "Ä"],
-  ["Ouml", "Ö"],
-  ["Uuml", "Ü"],
-  ["szlig", "ß"],
-  ["shy", ""],
-]);
 
 const rawCoordinateSchema = z
   .object({
@@ -53,6 +45,10 @@ const rawCoordinateSchema = z
     long: z.union([z.number(), z.string()]).nullish(),
   })
   .nullish();
+
+const rawParkingFeatureIconSchema = z.object({
+  description: z.string().nullish(),
+});
 
 export const rawAutobahnItemSchema = z.object({
   identifier: z.string().nullish(),
@@ -65,6 +61,10 @@ export const rawAutobahnItemSchema = z.object({
   future: z.boolean().nullish(),
   startTimestamp: z.string().nullish(),
   display_type: z.string().nullish(),
+  operator: z.string().nullish(),
+  imageurl: z.string().nullish(),
+  linkurl: z.string().nullish(),
+  lorryParkingFeatureIcons: z.array(rawParkingFeatureIconSchema).nullish(),
 });
 
 export type RawAutobahnItem = z.infer<typeof rawAutobahnItemSchema>;
@@ -76,33 +76,15 @@ export const autobahnRoadsResponseSchema = z.object({
 export function createAutobahnServiceResponseSchema(
   envelopeKey: string,
 ): z.ZodType<RawAutobahnItem[], z.ZodTypeDef, unknown> {
-  const itemsArraySchema = z.array(rawAutobahnItemSchema);
-  return z.record(z.string(), z.unknown()).transform((record, ctx) => {
+  const envelopeSchema = z.object({
+    [envelopeKey]: z.array(rawAutobahnItemSchema).nullable(),
+  });
+  const emptySchema = z.object({}).strict();
+  return z.union([envelopeSchema, emptySchema]).transform((record) => {
     if (envelopeKey in record) {
-      const value = record[envelopeKey];
-      if (value === null || value === undefined) {
-        return [];
-      }
-      const parsed = itemsArraySchema.safeParse(value);
-      if (!parsed.success) {
-        for (const issue of parsed.error.issues) {
-          ctx.addIssue({ ...issue, path: [envelopeKey, ...issue.path] });
-        }
-        return z.NEVER;
-      }
-      return parsed.data;
+      return (record as Record<string, RawAutobahnItem[] | null>)[envelopeKey] ?? [];
     }
-    if (Object.keys(record).length === 0) {
-      return [];
-    }
-    ctx.addIssue({
-      code: z.ZodIssueCode.invalid_type,
-      expected: "array",
-      received: "undefined",
-      path: [envelopeKey],
-      message: `Expected service array under key '${envelopeKey}'.`,
-    });
-    return z.NEVER;
+    return [];
   });
 }
 
@@ -114,10 +96,6 @@ export function normalizeRoadId(raw: string): string | undefined {
   }
   const suffix = match?.[2];
   return `A${digits}${suffix ? suffix.toLowerCase() : ""}`;
-}
-
-function compareCodeUnits(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 export function compareRoadIds(a: string, b: string): number {
@@ -139,11 +117,10 @@ export function compareRoadIds(a: string, b: string): number {
 export function normalizeRoadList(rawRoads: readonly string[]): string[] {
   const unique = new Set<string>();
   for (const raw of rawRoads) {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) {
-      continue;
+    const normalized = normalizeRoadId(raw);
+    if (normalized !== undefined) {
+      unique.add(normalized);
     }
-    unique.add(normalizeRoadId(trimmed) ?? trimmed.replace(/\s+/g, "").toUpperCase());
   }
   return [...unique].sort(compareRoadIds);
 }
@@ -176,6 +153,10 @@ function toValidCoordinates(
   return { lat, lon };
 }
 
+function isGermanCorridor(lat: number, lon: number): boolean {
+  return lat >= 45 && lat <= 57 && lon >= 4 && lon <= 17;
+}
+
 export function normalizeCoordinates(
   coordinate: RawAutobahnItem["coordinate"],
   point: string | null | undefined,
@@ -200,10 +181,13 @@ export function normalizeCoordinates(
     return null;
   }
   // Live verkehr.autobahn.de uses "lat,long" on traffic events and "lon,lat" on EV chargers.
-  if (first >= 45 && first <= 57 && second >= 4 && second <= 17) {
-    return toValidCoordinates(first, second);
+  if (isGermanCorridor(first, second)) {
+    return { lat: first, lon: second };
   }
-  return toValidCoordinates(second, first);
+  if (isGermanCorridor(second, first)) {
+    return { lat: second, lon: first };
+  }
+  return null;
 }
 
 function normalizeIsBlocked(raw: boolean | string | null | undefined): boolean | undefined {
@@ -222,48 +206,21 @@ function normalizeIsBlocked(raw: boolean | string | null | undefined): boolean |
   return undefined;
 }
 
-function stripInlineMarkup(raw: string): string {
-  const plain = raw
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?(?:p|div|li)\b[^>]*>/gi, "\n")
-    .replace(/<\/?[a-zA-Z!?][^>]*>/g, "");
-  return plain
-    .replace(HTML_ENTITY_REGEX, (match, token: string) => {
-      if (token.startsWith("#")) {
-        const isHex = token[1] === "x" || token[1] === "X";
-        const cp = Number.parseInt(token.slice(isHex ? 2 : 1), isHex ? 16 : 10);
-        return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)
-          ? String.fromCodePoint(cp)
-          : match;
-      }
-      return NAMED_ENTITIES.get(token) ?? match;
-    })
-    .replace(/\u00a0/g, " ")
-    .replace(/\r\n?/g, "\n");
+function cleanSingleLine(raw: string | null | undefined): string | undefined {
+  return stripHtmlToText(raw, { singleLine: true });
 }
 
-function cleanSingleLine(raw: string | null | undefined): string | undefined {
-  if (raw === null || raw === undefined) {
+function normalizeHttpUrl(raw: string | null | undefined): string | undefined {
+  const clean = cleanSingleLine(raw);
+  if (clean === undefined) {
     return undefined;
   }
-  const clean = stripInlineMarkup(raw).replace(/\s+/g, " ").trim();
-  return clean.length > 0 ? clean : undefined;
-}
-
-function boundPlainText(text: string): string {
-  if (text.length <= MAX_DESCRIPTION_CHARS) {
-    return text;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? clean : undefined;
+  } catch {
+    return undefined;
   }
-  let end = MAX_DESCRIPTION_CHARS - 1;
-  if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) {
-    end -= 1;
-  }
-  const slice = text.slice(0, end);
-  const lastSpace = slice.lastIndexOf(" ");
-  const cut = lastSpace >= Math.floor(end * 0.6) ? slice.slice(0, lastSpace) : slice;
-  return `${cut.trimEnd()}…`;
 }
 
 function normalizeDescription(
@@ -275,17 +232,49 @@ function normalizeDescription(
   const entries = typeof raw === "string" ? [raw] : raw;
   const lines: string[] = [];
   for (const entry of entries) {
-    if (entry === null || entry === undefined) {
+    const plain = stripHtmlToText(entry);
+    if (plain === undefined) {
       continue;
     }
-    for (const part of stripInlineMarkup(entry).split("\n")) {
-      const clean = part.replace(/[ \t\f\v]+/g, " ").trim();
+    for (const part of plain.split("\n")) {
+      const clean = part.trim();
       if (clean.length > 0 && !DIVIDER_LINE_REGEX.test(clean)) {
         lines.push(clean);
       }
     }
   }
-  return lines.length > 0 ? boundPlainText(lines.join("\n")) : undefined;
+  return lines.length > 0
+    ? truncatePlainText(lines.join("\n"), MAX_DESCRIPTION_CHARS).text
+    : undefined;
+}
+
+function extractParkingFeatures(
+  icons: RawAutobahnItem["lorryParkingFeatureIcons"],
+): string[] | undefined {
+  if (!icons || icons.length === 0) {
+    return undefined;
+  }
+  const unique = new Set<string>();
+  for (const icon of icons) {
+    const label = cleanSingleLine(icon.description);
+    if (label !== undefined) {
+      unique.add(label);
+    }
+  }
+  return unique.size > 0 ? [...unique] : undefined;
+}
+
+function extractWebcamFields(
+  raw: RawAutobahnItem,
+): Pick<NormalizedAutobahnItem, "operator" | "imageUrl" | "linkUrl"> {
+  const operator = cleanSingleLine(raw.operator);
+  const imageUrl = normalizeHttpUrl(raw.imageurl);
+  const linkUrl = normalizeHttpUrl(raw.linkurl);
+  return {
+    ...(operator !== undefined ? { operator } : {}),
+    ...(imageUrl !== undefined ? { imageUrl } : {}),
+    ...(linkUrl !== undefined ? { linkUrl } : {}),
+  };
 }
 
 export function normalizeAutobahnItem(
@@ -302,6 +291,9 @@ export function normalizeAutobahnItem(
   const isBlocked = normalizeIsBlocked(raw.isBlocked);
   const startTimestamp = cleanSingleLine(raw.startTimestamp);
   const displayType = cleanSingleLine(raw.display_type);
+  const webcamFields = service === "webcam" ? extractWebcamFields(raw) : {};
+  const features =
+    service === "parking" ? extractParkingFeatures(raw.lorryParkingFeatureIcons) : undefined;
 
   return {
     id,
@@ -314,6 +306,8 @@ export function normalizeAutobahnItem(
     ...(typeof raw.future === "boolean" ? { future: raw.future } : {}),
     ...(startTimestamp !== undefined ? { startTimestamp } : {}),
     ...(displayType !== undefined ? { displayType } : {}),
+    ...webcamFields,
+    ...(features !== undefined ? { features } : {}),
   };
 }
 
@@ -336,8 +330,9 @@ export function filterAndRankAutobahnItems(
       if (needle === undefined) {
         return true;
       }
+      const featureText = item.features ? item.features.join("\n") : "";
       const haystack =
-        `${item.title}\n${item.subtitle ?? ""}\n${item.description ?? ""}`.toLowerCase();
+        `${item.title}\n${item.subtitle ?? ""}\n${item.description ?? ""}\n${featureText}`.toLowerCase();
       return haystack.includes(needle);
     })
     .sort(
@@ -350,4 +345,20 @@ export function filterAndRankAutobahnItems(
     returnedCount: sliced.length,
     items: sliced,
   };
+}
+
+export function interleaveServiceBuckets(
+  buckets: ReadonlyArray<readonly NormalizedAutobahnItem[]>,
+): NormalizedAutobahnItem[] {
+  const maxLength = buckets.reduce((max, bucket) => Math.max(max, bucket.length), 0);
+  const interleaved: NormalizedAutobahnItem[] = [];
+  for (let rank = 0; rank < maxLength; rank += 1) {
+    for (const bucket of buckets) {
+      const item = bucket[rank];
+      if (item !== undefined) {
+        interleaved.push(item);
+      }
+    }
+  }
+  return interleaved;
 }
