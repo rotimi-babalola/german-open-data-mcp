@@ -72,8 +72,12 @@ export const SMARD_FILTERS: readonly SmardFilterDescriptor[] = [
   ...SMARD_GENERATION_FILTERS,
 ];
 
+const MAX_ECMA_DATE_MS = 8_640_000_000_000_000;
+
+const smardTimestampMsSchema = z.number().int().min(-MAX_ECMA_DATE_MS).max(MAX_ECMA_DATE_MS);
+
 export const smardIndexResponseSchema = z.object({
-  timestamps: z.array(z.number().int().finite()),
+  timestamps: z.array(smardTimestampMsSchema),
 });
 
 const smardMetaDataSchema = z
@@ -83,7 +87,7 @@ const smardMetaDataSchema = z
   })
   .nullish();
 
-const smardSeriesPointSchema = z.tuple([z.number().int().finite(), z.number().nullable()]);
+const smardSeriesPointSchema = z.tuple([smardTimestampMsSchema, z.number().finite().nullable()]);
 
 export const smardChunkResponseSchema = z.object({
   meta_data: smardMetaDataSchema,
@@ -160,7 +164,7 @@ export interface ActiveGenerationSeries {
   readonly points: ReadonlyMap<number, number>;
 }
 
-export function round1(value: number): number {
+function round1(value: number): number {
   const rounded = Math.round(value * 10) / 10;
   return Object.is(rounded, -0) ? 0 : rounded;
 }
@@ -196,16 +200,21 @@ export function alignSmardTimestamps(
   activeGeneration: readonly ActiveGenerationSeries[],
   lookbackPoints: number,
 ): number[] {
-  if (activeGeneration.length === 0) {
+  const [firstGeneration, ...restGeneration] = activeGeneration;
+  const limit = Math.trunc(lookbackPoints);
+  if (firstGeneration === undefined || !Number.isFinite(limit) || limit <= 0) {
     return [];
   }
 
-  const requiredMaps: Array<ReadonlyMap<number, number>> = activeGeneration.map((s) => s.points);
+  const requiredMaps: Array<ReadonlyMap<number, number>> = [
+    firstGeneration.points,
+    ...restGeneration.map((s) => s.points),
+  ];
   if (activeDemand !== undefined) {
     requiredMaps.push(activeDemand);
   }
 
-  let smallest = requiredMaps[0]!;
+  let smallest = firstGeneration.points;
   for (const map of requiredMaps) {
     if (map.size < smallest.size) {
       smallest = map;
@@ -231,7 +240,7 @@ export function alignSmardTimestamps(
   }
 
   aligned.sort((a, b) => a - b);
-  return aligned.slice(-lookbackPoints);
+  return aligned.slice(-limit);
 }
 
 interface IntervalTotals {
@@ -240,7 +249,7 @@ interface IntervalTotals {
   renewableRaw: number;
   conventionalRaw: number;
   totalGenRaw: number;
-  renewableSharePctRaw: number | null;
+  renewableSharePct: number | null;
 }
 
 function summarizeInterval(
@@ -265,7 +274,6 @@ function summarizeInterval(
   }
 
   const totalGenRaw = renewableRaw + conventionalRaw;
-  const renewableSharePctRaw = totalGenRaw > 0 ? (renewableRaw / totalGenRaw) * 100 : null;
 
   return {
     timestampMs,
@@ -273,7 +281,7 @@ function summarizeInterval(
     renewableRaw,
     conventionalRaw,
     totalGenRaw,
-    renewableSharePctRaw,
+    renewableSharePct: computeSharePct(renewableRaw, totalGenRaw),
   };
 }
 
@@ -298,7 +306,7 @@ function buildLatestSnapshot(
     totalGenerationMw: round1(newest.totalGenRaw),
     renewableGenerationMw: round1(newest.renewableRaw),
     conventionalGenerationMw: round1(newest.conventionalRaw),
-    renewableSharePct: computeSharePct(newest.renewableRaw, newest.totalGenRaw),
+    renewableSharePct: newest.renewableSharePct,
     breakdown,
   };
 }
@@ -338,12 +346,12 @@ function buildPeriodBreakdown(
 }
 
 function buildPeriodSummary(
-  windowTimestamps: readonly number[],
-  intervals: readonly IntervalTotals[],
+  windowTimestamps: readonly [number, ...number[]],
+  intervals: readonly [IntervalTotals, ...IntervalTotals[]],
   activeGeneration: readonly ActiveGenerationSeries[],
 ): SmardPeriodSummary {
-  const oldest = intervals[0]!;
-  const newest = intervals[intervals.length - 1]!;
+  const oldest = intervals[0];
+  const newest = intervals.at(-1) ?? oldest;
 
   let demandSum = 0;
   let demandCount = 0;
@@ -365,15 +373,15 @@ function buildPeriodSummary(
     totalGenSum += interval.totalGenRaw;
     renewableSum += interval.renewableRaw;
     conventionalSum += interval.conventionalRaw;
-    if (interval.renewableSharePctRaw !== null) {
+    if (interval.renewableSharePct !== null) {
       minShare =
         minShare === null
-          ? interval.renewableSharePctRaw
-          : Math.min(minShare, interval.renewableSharePctRaw);
+          ? interval.renewableSharePct
+          : Math.min(minShare, interval.renewableSharePct);
       maxShare =
         maxShare === null
-          ? interval.renewableSharePctRaw
-          : Math.max(maxShare, interval.renewableSharePctRaw);
+          ? interval.renewableSharePct
+          : Math.max(maxShare, interval.renewableSharePct);
     }
   }
 
@@ -389,30 +397,25 @@ function buildPeriodSummary(
     avgRenewableMw: round1(renewableSum / pointCount),
     avgConventionalMw: round1(conventionalSum / pointCount),
     renewableSharePct: computeSharePct(renewableSum, totalGenSum),
-    minRenewableSharePct: minShare === null ? null : round1(minShare),
-    maxRenewableSharePct: maxShare === null ? null : round1(maxShare),
+    minRenewableSharePct: minShare,
+    maxRenewableSharePct: maxShare,
     breakdown: buildPeriodBreakdown(windowTimestamps, activeGeneration, totalGenSum),
   };
 }
 
 function buildTrend(intervals: readonly IntervalTotals[]): SmardTrendPoint[] {
   // Newest-first ordering keeps recent intervals intact if formatToolResult truncates the tail.
-  const trend: SmardTrendPoint[] = [];
-  for (let i = intervals.length - 1; i >= 0; i -= 1) {
-    const interval = intervals[i]!;
-    trend.push({
-      timestamp: new Date(interval.timestampMs).toISOString(),
-      demandMw: interval.demandRaw === null ? null : round1(interval.demandRaw),
-      generationMw: round1(interval.totalGenRaw),
-      renewableMw: round1(interval.renewableRaw),
-      renewableSharePct: computeSharePct(interval.renewableRaw, interval.totalGenRaw),
-    });
-  }
-  return trend;
+  return [...intervals].reverse().map((interval) => ({
+    timestamp: new Date(interval.timestampMs).toISOString(),
+    demandMw: interval.demandRaw === null ? null : round1(interval.demandRaw),
+    generationMw: round1(interval.totalGenRaw),
+    renewableMw: round1(interval.renewableRaw),
+    renewableSharePct: interval.renewableSharePct,
+  }));
 }
 
 export function computeSmardAnalytics(
-  windowTimestamps: readonly number[],
+  windowTimestamps: readonly [number, ...number[]],
   activeDemand: ReadonlyMap<number, number> | undefined,
   activeGeneration: readonly ActiveGenerationSeries[],
 ): {
@@ -420,10 +423,14 @@ export function computeSmardAnalytics(
   periodSummary: SmardPeriodSummary;
   trend: SmardTrendPoint[];
 } {
-  const intervals = windowTimestamps.map((ts) =>
-    summarizeInterval(ts, activeDemand, activeGeneration),
-  );
-  const newest = intervals[intervals.length - 1]!;
+  const [firstTs, ...restTs] = windowTimestamps;
+  const firstInterval = summarizeInterval(firstTs, activeDemand, activeGeneration);
+  const restIntervals = restTs.map((ts) => summarizeInterval(ts, activeDemand, activeGeneration));
+  const intervals: readonly [IntervalTotals, ...IntervalTotals[]] = [
+    firstInterval,
+    ...restIntervals,
+  ];
+  const newest = restIntervals.at(-1) ?? firstInterval;
 
   return {
     latestSnapshot: buildLatestSnapshot(newest, activeGeneration),

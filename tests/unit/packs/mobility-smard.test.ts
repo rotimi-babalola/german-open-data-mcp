@@ -1,11 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RateLimitError } from "../../../src/core/errors.js";
 import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
 import {
   SMARD_API_BASE_URL,
   SMARD_REGIONS,
   SMARD_SOURCE,
   electricityGridTool,
+  type SmardGridResponseData,
 } from "../../../src/packs/mobility-energy/smard.js";
+import {
+  SMARD_GENERATION_FILTERS,
+  alignSmardTimestamps,
+  smardChunkResponseSchema,
+} from "../../../src/packs/mobility-energy/smard-normalize.js";
 import {
   createToolTestHarness,
   getToolText,
@@ -27,59 +34,7 @@ interface SmardPayload {
   cached: boolean;
   truncated?: boolean;
   hint?: string;
-  data: {
-    region: string;
-    resolution: string;
-    unit: string;
-    requestedLookbackPoints: number;
-    returnedTrendPoints: number;
-    activeSources: string[];
-    unavailableSources: string[];
-    degradedFilters: Array<{ filterId: number; key: string; code: string; message: string }>;
-    latestSnapshot: {
-      timestamp: string;
-      demandMw: number | null;
-      totalGenerationMw: number;
-      renewableGenerationMw: number;
-      conventionalGenerationMw: number;
-      renewableSharePct: number | null;
-      breakdown: Array<{
-        key: string;
-        label: string;
-        category: string;
-        mw: number | null;
-        sharePct: number | null;
-      }>;
-    };
-    periodSummary: {
-      startTimestamp: string;
-      endTimestamp: string;
-      pointCount: number;
-      avgDemandMw: number | null;
-      minDemandMw: number | null;
-      maxDemandMw: number | null;
-      avgGenerationMw: number;
-      avgRenewableMw: number;
-      avgConventionalMw: number;
-      renewableSharePct: number | null;
-      minRenewableSharePct: number | null;
-      maxRenewableSharePct: number | null;
-      breakdown: Array<{
-        key: string;
-        label: string;
-        category: string;
-        mw: number | null;
-        sharePct: number | null;
-      }>;
-    };
-    trend: Array<{
-      timestamp: string;
-      demandMw: number | null;
-      generationMw: number;
-      renewableMw: number;
-      renewableSharePct: number | null;
-    }>;
-  };
+  data: SmardGridResponseData;
 }
 
 function createDeFixtureFetchMock(options?: {
@@ -168,12 +123,27 @@ function createSyntheticSeriesMock(
   });
 }
 
+type SmardHarness = Awaited<ReturnType<typeof createSmardHarness>>;
+
 function createSmardHarness() {
   return createToolTestHarness({
     packId: "mobility",
     tools: [electricityGridTool],
     serverName: "test-smard",
   });
+}
+
+async function withSmardHarness<T>(fn: (harness: SmardHarness) => Promise<T>): Promise<T> {
+  const harness = await createSmardHarness();
+  try {
+    return await fn(harness);
+  } finally {
+    await harness.close();
+  }
+}
+
+function callSmard(harness: SmardHarness, args: Record<string, unknown> = {}) {
+  return harness.client.callTool({ name: "de_electricity_grid", arguments: args });
 }
 
 afterEach(() => {
@@ -183,8 +153,7 @@ afterEach(() => {
 
 describe("de_electricity_grid via real McpServer + InMemoryTransport + createHttpClient", () => {
   it("registers de_electricity_grid with read-only annotations and expected input schema", async () => {
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const { tools } = await harness.client.listTools();
       expect(tools).toHaveLength(1);
       expect(tools[0]?.name).toBe("de_electricity_grid");
@@ -197,17 +166,14 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(props?.resolution?.enum).toContain("hour");
       expect(SMARD_API_BASE_URL).toBe("https://www.smard.de/app/chart_data");
       expect(SMARD_SOURCE).toBe("smard.de");
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("rejects invalid region, unsupported resolution, and invalid lookbackPoints pre-network with zero fetches", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const invalidCases: Array<Record<string, unknown>> = [
         { region: "FR" },
         { region: "de" },
@@ -233,21 +199,15 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       }
 
       expect(fetchMock).not.toHaveBeenCalled();
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("executes SMARD two-step index-to-chunk fetch across all 9 filters and computes default DE hourly analytics", async () => {
     const { fetchMock, requestedUrls } = createDeFixtureFetchMock();
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "de_electricity_grid",
-        arguments: {},
-      });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness);
       expect(result.isError).not.toBe(true);
       const payload = parseToolPayload<SmardPayload>(result);
 
@@ -330,9 +290,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
         renewableSharePct: 60,
       });
       expect(payload.data.trend[23]?.timestamp).toBe("2026-12-14T00:00:00.000Z");
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("constructs matching regional index and chunk URLs for DE-LU and all four German TSOs", async () => {
@@ -340,12 +298,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       const { fetchMock, requestedUrls } = createDeFixtureFetchMock({ region });
       vi.stubGlobal("fetch", fetchMock);
 
-      const harness = await createSmardHarness();
-      try {
-        const result = await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { region, resolution: "hour", lookbackPoints: 4 },
-        });
+      await withSmardHarness(async (harness) => {
+        const result = await callSmard(harness, { region, resolution: "hour", lookbackPoints: 4 });
         expect(result.isError).not.toBe(true);
         const payload = parseToolPayload<SmardPayload>(result);
 
@@ -356,9 +310,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
         expect(requestedUrls).toContain(
           `${SMARD_API_BASE_URL}/4068/${region}/4068_${region}_hour_1797202800000.json`,
         );
-      } finally {
-        await harness.close();
-      }
+      });
     }
   });
 
@@ -388,13 +340,9 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const payload = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { lookbackPoints: 10 },
-        }),
+        await callSmard(harness, { lookbackPoints: 10 }),
       );
 
       expect(payload.data.periodSummary).toEqual({
@@ -422,9 +370,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
           { key: "gas", label: "Natural Gas", category: "conventional", mw: 100, sharePct: 28.6 },
         ],
       });
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("deduplicates and sorts unsorted index timestamps defensively before fetching the latest chunk", async () => {
@@ -433,12 +379,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "de_electricity_grid",
-        arguments: { lookbackPoints: 2 },
-      });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness, { lookbackPoints: 2 });
       expect(result.isError).not.toBe(true);
       expect(requestedUrls).toContain(
         `${SMARD_API_BASE_URL}/410/DE/410_DE_hour_1797202800000.json`,
@@ -446,9 +388,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(requestedUrls).not.toContain(
         `${SMARD_API_BASE_URL}/410/DE/410_DE_hour_1796598000000.json`,
       );
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("clamps small negative generation telemetry to 0 and returns null percentages when total generation is zero", async () => {
@@ -474,13 +414,9 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const payload = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { lookbackPoints: 2 },
-        }),
+        await callSmard(harness, { lookbackPoints: 2 }),
       );
 
       // Newest point (t2) has clamped solar=0, wind=0, gas=0 -> totalGenerationMw=0 and null percentages
@@ -512,9 +448,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
         renewableMw: 600,
         renewableSharePct: 60,
       });
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("records regionally empty or all-null filters in unavailableSources without blocking alignment", async () => {
@@ -528,13 +462,9 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const payload = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { region: "TransnetBW", lookbackPoints: 3 },
-        }),
+        await callSmard(harness, { region: "TransnetBW", lookbackPoints: 3 }),
       );
 
       expect(payload.data.degradedFilters).toEqual([]);
@@ -554,9 +484,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.data.latestSnapshot.timestamp).toBe("2026-12-14T23:00:00.000Z");
       expect(payload.data.latestSnapshot.totalGenerationMw).toBe(38500);
       expect(payload.data.latestSnapshot.renewableGenerationMw).toBe(25500);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("falls back to timestamps with at least one active generation filter when strict intersection is empty", async () => {
@@ -574,13 +502,9 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const payload = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { lookbackPoints: 5 },
-        }),
+        await callSmard(harness, { lookbackPoints: 5 }),
       );
 
       expect(payload.data.latestSnapshot).toEqual({
@@ -605,9 +529,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.data.periodSummary.minDemandMw).toBeNull();
       expect(payload.data.periodSummary.maxDemandMw).toBeNull();
       expect(payload.data.periodSummary.pointCount).toBe(2);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("caches SMARD index and chunk fetches for 900s, reuses cache for smaller lookbackPoints, and re-fetches after expiry", async () => {
@@ -616,43 +538,31 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     const { fetchMock } = createDeFixtureFetchMock();
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const first = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({ name: "de_electricity_grid", arguments: {} }),
-      );
+    await withSmardHarness(async (harness) => {
+      const first = parseToolPayload<SmardPayload>(await callSmard(harness));
       expect(first.cached).toBe(false);
       expect(first.retrievedAt).toBe("2026-12-18T10:00:00.000Z");
       expect(fetchMock).toHaveBeenCalledTimes(18);
 
       vi.advanceTimersByTime(899_000);
-      const second = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({ name: "de_electricity_grid", arguments: {} }),
-      );
+      const second = parseToolPayload<SmardPayload>(await callSmard(harness));
       expect(second.cached).toBe(true);
       expect(second.retrievedAt).toBe("2026-12-18T10:00:00.000Z");
       expect(fetchMock).toHaveBeenCalledTimes(18);
 
       const smallerLookback = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { lookbackPoints: 6 },
-        }),
+        await callSmard(harness, { lookbackPoints: 6 }),
       );
       expect(smallerLookback.cached).toBe(true);
       expect(smallerLookback.data.returnedTrendPoints).toBe(6);
       expect(fetchMock).toHaveBeenCalledTimes(18);
 
       vi.advanceTimersByTime(2_000);
-      const refreshed = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({ name: "de_electricity_grid", arguments: {} }),
-      );
+      const refreshed = parseToolPayload<SmardPayload>(await callSmard(harness));
       expect(refreshed.cached).toBe(false);
       expect(refreshed.retrievedAt).toBe("2026-12-18T10:15:01.000Z");
       expect(fetchMock).toHaveBeenCalledTimes(36);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("degrades gracefully on HTTP 404, HTTP 503, timeout, and malformed schema while keeping cached false", async () => {
@@ -679,12 +589,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const first = await harness.client.callTool({
-        name: "de_electricity_grid",
-        arguments: { lookbackPoints: 3 },
-      });
+    await withSmardHarness(async (harness) => {
+      const first = await callSmard(harness, { lookbackPoints: 3 });
       expect(first.isError).not.toBe(true);
       const payload = parseToolPayload<SmardPayload>(first);
 
@@ -717,16 +623,11 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
 
       // Repeat call while degraded filters still fail must stay cached: false even though healthy filters hit cache.
       const second = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { lookbackPoints: 3 },
-        }),
+        await callSmard(harness, { lookbackPoints: 3 }),
       );
       expect(second.cached).toBe(false);
       expect(second.data.degradedFilters).toHaveLength(4);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("returns surviving generation analytics with null demand fields when consumption (410) fails", async () => {
@@ -740,12 +641,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "de_electricity_grid",
-        arguments: { lookbackPoints: 3 },
-      });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness, { lookbackPoints: 3 });
       expect(result.isError).not.toBe(true);
       const payload = parseToolPayload<SmardPayload>(result);
 
@@ -762,9 +659,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.data.periodSummary.minDemandMw).toBeNull();
       expect(payload.data.periodSummary.maxDemandMw).toBeNull();
       expect(payload.data.activeSources).toHaveLength(8);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("returns structured isError result with actionable hint when all 9 filters fail", async () => {
@@ -773,9 +668,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({ error: "down" }, 503))),
     );
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({ name: "de_electricity_grid", arguments: {} });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness);
       expect(result.isError).toBe(true);
       const payload = parseToolPayload<{
         source: string;
@@ -785,9 +679,163 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
       expect(payload.error.status).toBe(503);
       expect(payload.error.hint.length).toBeGreaterThan(0);
-    } finally {
-      await harness.close();
-    }
+      expect(payload.error.hint).not.toContain('query region "DE"');
+    });
+  });
+
+  it("preserves upstream error code and status when an inland TSO has an all-null filter (1225) and all other generation filters fail", async () => {
+    const emptyOffshoreFixture = loadJsonFixture(
+      "mobility-energy/smard-transnetbw-1225-hour-empty.json",
+    ) as SmardChunkFixture;
+    const { fetchMock: baseMock } = createDeFixtureFetchMock({
+      region: "TransnetBW",
+      chunkOverrides: { 1225: emptyOffshoreFixture },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: string | URL) => {
+        const urlStr = String(input);
+        if (urlStr.includes("/410/") || urlStr.includes("/1225/")) {
+          return baseMock(input) as Promise<Response>;
+        }
+        return Promise.resolve(
+          new Response("Service Unavailable", { status: 503, statusText: "Service Unavailable" }),
+        );
+      }),
+    );
+
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness, { region: "TransnetBW" });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{
+        source: string;
+        error: { code: string; status?: number; hint: string };
+      }>(result);
+      expect(payload.source).toBe(SMARD_SOURCE);
+      expect(payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
+      expect(payload.error.status).toBe(503);
+      expect(payload.error.hint).toContain('query region "DE"');
+    });
+  });
+
+  it("preserves dynamic retry-wait hints on upstream HTTP 429 and local RateLimitError failures", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response("Too Many Requests", {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: { "Retry-After": "45" },
+          }),
+        ),
+      ),
+    );
+
+    await withSmardHarness(async (harness) => {
+      const http429 = await callSmard(harness, { region: "TransnetBW" });
+      expect(http429.isError).toBe(true);
+      const http429Payload = parseToolPayload<{
+        error: { code: string; status?: number; retryAfterSeconds?: number; hint: string };
+      }>(http429);
+      expect(http429Payload.error.code).toBe("UPSTREAM_RATE_LIMITED");
+      expect(http429Payload.error.status).toBe(429);
+      expect(http429Payload.error.retryAfterSeconds).toBe(45);
+      expect(http429Payload.error.hint).toContain("Wait 45s before retrying");
+
+      const rateLimitedCtx = {
+        ...harness.ctx,
+        http: {
+          ...harness.ctx.http,
+          fetchJson: vi.fn().mockRejectedValue(new RateLimitError("www.smard.de", 12)),
+        },
+      };
+      const localRateLimit = await electricityGridTool.execute({ region: "DE" }, rateLimitedCtx);
+      expect(localRateLimit.isError).toBe(true);
+      const localPayload = parseToolPayload<{
+        error: { code: string; retryAfterSeconds?: number; hint: string };
+      }>(localRateLimit);
+      expect(localPayload.error.code).toBe("RATE_LIMITED");
+      expect(localPayload.error.retryAfterSeconds).toBe(12);
+      expect(localPayload.error.hint).toContain("Wait 12s before retrying");
+    });
+  });
+
+  it("degrades out-of-Date-range timestamps as UPSTREAM_SCHEMA_ERROR instead of throwing RangeError", async () => {
+    const { fetchMock } = createDeFixtureFetchMock({
+      indexOverrides: { 4066: { timestamps: [-9_000_000_000_000_000] } },
+      chunkOverrides: {
+        4071: {
+          meta_data: { version: 1, created: 1797626021853 },
+          series: [[9_000_000_000_000_000, 1000]],
+        },
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(
+      smardChunkResponseSchema.safeParse({
+        meta_data: { version: 1 },
+        series: [[1797202800000, Number.POSITIVE_INFINITY]],
+      }).success,
+    ).toBe(false);
+
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness, { lookbackPoints: 3 });
+      expect(result.isError).not.toBe(true);
+      const payload = parseToolPayload<SmardPayload>(result);
+
+      expect(payload.data.degradedFilters).toEqual([
+        expect.objectContaining({
+          filterId: 4066,
+          key: "biomass",
+          code: "UPSTREAM_SCHEMA_ERROR",
+        }),
+        expect.objectContaining({
+          filterId: 4071,
+          key: "gas",
+          code: "UPSTREAM_SCHEMA_ERROR",
+        }),
+      ]);
+      expect(payload.data.activeSources).toHaveLength(6);
+      expect(payload.data.latestSnapshot.timestamp).toBe("2026-12-14T23:00:00.000Z");
+    });
+  });
+
+  it("returns null period breakdown metrics when an active source only has observations before the lookback window", async () => {
+    const t1 = 1797202800000;
+    const t2 = 1797206400000;
+    const { fetchMock } = createSyntheticSeriesMock({
+      4068: [[t1, 500]],
+      4067: [[t2, 1000]],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await withSmardHarness(async (harness) => {
+      const payload = parseToolPayload<SmardPayload>(
+        await callSmard(harness, { lookbackPoints: 1 }),
+      );
+
+      expect(payload.data.periodSummary.pointCount).toBe(1);
+      expect(payload.data.periodSummary.breakdown).toEqual([
+        { key: "solar", label: "Solar", category: "renewable", mw: null, sharePct: null },
+        {
+          key: "wind_onshore",
+          label: "Wind Onshore",
+          category: "renewable",
+          mw: 1000,
+          sharePct: 100,
+        },
+      ]);
+    });
+  });
+
+  it("guards alignSmardTimestamps against non-positive or non-finite lookbackPoints", () => {
+    const solar = SMARD_GENERATION_FILTERS[0]!;
+    const active = [{ filter: solar, points: new Map([[1797202800000, 100]]) }];
+    expect(alignSmardTimestamps(undefined, active, 0)).toEqual([]);
+    expect(alignSmardTimestamps(undefined, active, -3)).toEqual([]);
+    expect(alignSmardTimestamps(undefined, active, Number.NaN)).toEqual([]);
   });
 
   it("returns structured isError result when all 8 generation filters fail even if consumption succeeds", async () => {
@@ -803,9 +851,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       }),
     );
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({ name: "de_electricity_grid", arguments: {} });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness);
       expect(result.isError).toBe(true);
       const payload = parseToolPayload<{
         source: string;
@@ -815,18 +862,15 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
       expect(payload.error.status).toBe(502);
       expect(payload.error.hint).toMatch(/generation/i);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("returns structured isError result with actionable hint when all fetched chunks contain only null or empty data", async () => {
     const { fetchMock } = createSyntheticSeriesMock({});
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({ name: "de_electricity_grid", arguments: {} });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness);
       expect(result.isError).toBe(true);
       const payload = parseToolPayload<{
         source: string;
@@ -835,9 +879,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.source).toBe(SMARD_SOURCE);
       expect(payload.error.code).toBe("TOOL_EXECUTION_ERROR");
       expect(payload.error.hint.length).toBeGreaterThan(0);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("rejects malformed index payloads as UPSTREAM_SCHEMA_ERROR", async () => {
@@ -853,13 +895,9 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       }),
     );
 
-    const harness = await createSmardHarness();
-    try {
+    await withSmardHarness(async (harness) => {
       const payload = parseToolPayload<SmardPayload>(
-        await harness.client.callTool({
-          name: "de_electricity_grid",
-          arguments: { lookbackPoints: 2 },
-        }),
+        await callSmard(harness, { lookbackPoints: 2 }),
       );
       expect(payload.data.degradedFilters).toEqual([
         expect.objectContaining({
@@ -869,9 +907,7 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
         }),
       ]);
       expect(payload.cached).toBe(false);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 
   it("bounds oversized lookbackPoints: 168 responses within maxResponseChars while preserving snapshot, summary, and newest trend points", async () => {
@@ -891,12 +927,8 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     const { fetchMock } = createSyntheticSeriesMock(seriesByFilter, startTs);
     vi.stubGlobal("fetch", fetchMock);
 
-    const harness = await createSmardHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "de_electricity_grid",
-        arguments: { lookbackPoints: 168 },
-      });
+    await withSmardHarness(async (harness) => {
+      const result = await callSmard(harness, { lookbackPoints: 168 });
       expect(result.isError).not.toBe(true);
 
       const rawText = getToolText(result);
@@ -916,8 +948,6 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.data.periodSummary.pointCount).toBe(168);
       expect(payload.data.periodSummary.breakdown).toHaveLength(8);
       expect(payload.data.trend[0]?.timestamp).toBe(expectedLatestIso);
-    } finally {
-      await harness.close();
-    }
+    });
   });
 });
