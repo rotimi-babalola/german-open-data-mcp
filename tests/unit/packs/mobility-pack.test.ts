@@ -49,8 +49,7 @@ describe("mobilityEnergyPack assembly & registration", () => {
 
       const gridTool = tools.find((tool) => tool.name === "de_electricity_grid");
       const props = gridTool?.inputSchema.properties as
-        | Record<string, { enum?: string[]; type?: string }>
-        | undefined;
+        Record<string, { enum?: string[]; type?: string }> | undefined;
       expect(Object.keys(props ?? {}).sort()).toEqual(["lookbackPoints", "region", "resolution"]);
       expect(props?.region?.enum).toEqual([...SMARD_REGIONS]);
       expect(props?.resolution?.enum).toEqual(["hour", "day", "week"]);

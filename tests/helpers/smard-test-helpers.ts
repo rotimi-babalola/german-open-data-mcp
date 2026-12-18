@@ -79,13 +79,12 @@ export function createDeFixtureFetchMock(options?: {
       if (override !== undefined) {
         return Promise.resolve(jsonResponse(override));
       }
-      return Promise.resolve(
-        jsonResponse(
-          options?.indexTimestamps !== undefined
-            ? { timestamps: options.indexTimestamps }
-            : getDefaultIndex(),
-        ),
-      );
+      if (options?.indexTimestamps !== undefined) {
+        return Promise.resolve(jsonResponse({ timestamps: options.indexTimestamps }));
+      }
+      if (resolution === "hour") {
+        return Promise.resolve(jsonResponse(getDefaultIndex()));
+      }
     }
 
     const chunkMatch =
@@ -107,20 +106,29 @@ export function createDeFixtureFetchMock(options?: {
       ) {
         return Promise.resolve(jsonResponse({ error: "wrong region or resolution" }, 404));
       }
-      const byTimestamp =
-        reqTimestamp !== undefined
-          ? options?.chunksByTimestamp?.[reqTimestamp]?.[filterId]
-          : undefined;
-      if (byTimestamp !== undefined) {
-        return Promise.resolve(jsonResponse(byTimestamp));
-      }
       const override = options?.chunkOverrides?.[filterId];
       if (override !== undefined) {
         return Promise.resolve(jsonResponse(override));
       }
-      const fixture = getDefaultChunks()[String(filterId)];
-      if (fixture !== undefined) {
-        return Promise.resolve(jsonResponse(fixture));
+      if (options?.chunksByTimestamp !== undefined) {
+        const byTimestamp =
+          reqTimestamp !== undefined
+            ? options.chunksByTimestamp[reqTimestamp]?.[filterId]
+            : undefined;
+        if (byTimestamp !== undefined) {
+          return Promise.resolve(jsonResponse(byTimestamp));
+        }
+        return Promise.reject(
+          new Error(
+            `Unexpected SMARD chunk timestamp ${reqTimestamp ?? "(missing)"} for filter ${filterId}: ${urlStr}`,
+          ),
+        );
+      }
+      if (resolution === "hour") {
+        const fixture = getDefaultChunks()[String(filterId)];
+        if (fixture !== undefined) {
+          return Promise.resolve(jsonResponse(fixture));
+        }
       }
     }
 
