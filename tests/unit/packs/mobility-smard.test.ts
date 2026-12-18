@@ -1,174 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RateLimitError } from "../../../src/core/errors.js";
-import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
 import {
   SMARD_API_BASE_URL,
-  SMARD_REGIONS,
   SMARD_SOURCE,
   electricityGridTool,
-  type SmardGridResponseData,
-} from "../../../src/packs/mobility-energy/smard.js";
+} from "../../../src/packs/mobility-energy/index.js";
 import {
-  SMARD_GENERATION_FILTERS,
-  alignSmardTimestamps,
-  smardChunkResponseSchema,
-} from "../../../src/packs/mobility-energy/smard-normalize.js";
-import {
-  createToolTestHarness,
   getToolText,
   jsonResponse,
   loadJsonFixture,
   parseToolPayload,
 } from "../../helpers/mcp-tool-harness.js";
-
-const ALL_FILTER_IDS = [410, 4068, 4067, 1225, 1226, 4066, 4071, 1223, 4069] as const;
-
-interface SmardChunkFixture {
-  meta_data?: { version?: number; created?: number };
-  series: Array<[number, number | null]>;
-}
-
-interface SmardPayload {
-  source: string;
-  retrievedAt: string;
-  cached: boolean;
-  truncated?: boolean;
-  hint?: string;
-  data: SmardGridResponseData;
-}
-
-function createDeFixtureFetchMock(options?: {
-  region?: string;
-  indexTimestamps?: number[];
-  chunkOverrides?: Partial<Record<number, SmardChunkFixture>>;
-  indexOverrides?: Partial<Record<number, { timestamps: number[] }>>;
-}) {
-  const region = options?.region ?? "DE";
-  const defaultIndex = loadJsonFixture("mobility-energy/smard-de-hour-index.json") as {
-    timestamps: number[];
-  };
-  const defaultChunks = loadJsonFixture("mobility-energy/smard-de-hour-chunks.json") as Record<
-    string,
-    SmardChunkFixture
-  >;
-  const requestedUrls: string[] = [];
-
-  const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
-    const urlStr = String(input);
-    requestedUrls.push(urlStr);
-    const url = new URL(urlStr);
-    if (url.origin !== "https://www.smard.de") {
-      return Promise.reject(new Error(`Unexpected origin: ${url.origin}`));
-    }
-
-    const indexMatch = /^\/app\/chart_data\/(\d+)\/([^/]+)\/index_hour\.json$/.exec(url.pathname);
-    if (indexMatch) {
-      const filterId = Number(indexMatch[1]);
-      const reqRegion = indexMatch[2];
-      if (reqRegion !== region) {
-        return Promise.resolve(jsonResponse({ error: "wrong region" }, 404));
-      }
-      const override = options?.indexOverrides?.[filterId];
-      if (override !== undefined) {
-        return Promise.resolve(jsonResponse(override));
-      }
-      return Promise.resolve(
-        jsonResponse(
-          options?.indexTimestamps !== undefined
-            ? { timestamps: options.indexTimestamps }
-            : defaultIndex,
-        ),
-      );
-    }
-
-    const chunkMatch = /^\/app\/chart_data\/(\d+)\/([^/]+)\/(\d+)_([^_]+)_hour_(\d+)\.json$/.exec(
-      url.pathname,
-    );
-    if (chunkMatch) {
-      const filterId = Number(chunkMatch[1]);
-      const reqRegion = chunkMatch[2];
-      if (reqRegion !== region) {
-        return Promise.resolve(jsonResponse({ error: "wrong region" }, 404));
-      }
-      const override = options?.chunkOverrides?.[filterId];
-      if (override !== undefined) {
-        return Promise.resolve(jsonResponse(override));
-      }
-      const fixture = defaultChunks[String(filterId)];
-      if (fixture !== undefined) {
-        return Promise.resolve(jsonResponse(fixture));
-      }
-    }
-
-    return Promise.reject(new Error(`Unexpected SMARD URL: ${urlStr}`));
-  });
-
-  return { fetchMock, requestedUrls };
-}
-
-function createSyntheticSeriesMock(
-  seriesByFilter: Partial<Record<number, Array<[number, number | null]>>>,
-  chunkTimestamp = 1797202800000,
-) {
-  const chunkOverrides: Partial<Record<number, SmardChunkFixture>> = {};
-  for (const filterId of ALL_FILTER_IDS) {
-    chunkOverrides[filterId] = {
-      meta_data: { version: 1, created: 1797626021853 },
-      series: seriesByFilter[filterId] ?? [[chunkTimestamp, null]],
-    };
-  }
-  return createDeFixtureFetchMock({
-    indexTimestamps: [chunkTimestamp],
-    chunkOverrides,
-  });
-}
-
-type SmardHarness = Awaited<ReturnType<typeof createSmardHarness>>;
-
-function createSmardHarness() {
-  return createToolTestHarness({
-    packId: "mobility",
-    tools: [electricityGridTool],
-    serverName: "test-smard",
-  });
-}
-
-async function withSmardHarness<T>(fn: (harness: SmardHarness) => Promise<T>): Promise<T> {
-  const harness = await createSmardHarness();
-  try {
-    return await fn(harness);
-  } finally {
-    await harness.close();
-  }
-}
-
-function callSmard(harness: SmardHarness, args: Record<string, unknown> = {}) {
-  return harness.client.callTool({ name: "de_electricity_grid", arguments: args });
-}
+import {
+  ALL_FILTER_IDS,
+  callSmard,
+  createDeFixtureFetchMock,
+  createSyntheticSeriesMock,
+  loadMultiChunkFixture,
+  withSmardHarness,
+  type SmardChunkFixture,
+  type SmardPayload,
+} from "../../helpers/smard-test-helpers.js";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-describe("de_electricity_grid via real McpServer + InMemoryTransport + createHttpClient", () => {
-  it("registers de_electricity_grid with read-only annotations and expected input schema", async () => {
-    await withSmardHarness(async (harness) => {
-      const { tools } = await harness.client.listTools();
-      expect(tools).toHaveLength(1);
-      expect(tools[0]?.name).toBe("de_electricity_grid");
-      expect(tools[0]?.annotations).toEqual(READ_ONLY_TOOL_ANNOTATIONS);
-
-      const props = tools[0]?.inputSchema.properties as
-        Record<string, { enum?: string[]; type?: string }> | undefined;
-      expect(Object.keys(props ?? {}).sort()).toEqual(["lookbackPoints", "region", "resolution"]);
-      expect(props?.region?.enum).toEqual([...SMARD_REGIONS]);
-      expect(props?.resolution?.enum).toContain("hour");
-      expect(SMARD_API_BASE_URL).toBe("https://www.smard.de/app/chart_data");
-      expect(SMARD_SOURCE).toBe("smard.de");
-    });
-  });
-
+describe("de_electricity_grid core analytics, caching, and degradation via McpServer + InMemoryTransport", () => {
   it("rejects invalid region, unsupported resolution, and invalid lookbackPoints pre-network with zero fetches", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -293,84 +152,43 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
   });
 
-  it("constructs matching regional index and chunk URLs for DE-LU and all four German TSOs", async () => {
+  it("constructs matching regional index and chunk URLs across hour, day, and week for DE-LU and all four TSOs", async () => {
+    const dayFixture = loadMultiChunkFixture("smard-de-day-chunks.json");
+    const weekFixture = loadMultiChunkFixture("smard-de-week-chunks.json");
+
     for (const region of ["DE-LU", "50Hertz", "Amprion", "TenneT", "TransnetBW"] as const) {
-      const { fetchMock, requestedUrls } = createDeFixtureFetchMock({ region });
-      vi.stubGlobal("fetch", fetchMock);
+      for (const [resolution, fixture, latestTs] of [
+        ["hour", undefined, 1797202800000],
+        ["day", dayFixture, 1767222000000],
+        ["week", weekFixture, 1766962800000],
+      ] as const) {
+        const { fetchMock, requestedUrls } = createDeFixtureFetchMock({
+          region,
+          resolution,
+          ...(fixture !== undefined
+            ? { indexTimestamps: fixture.indexTimestamps, chunksByTimestamp: fixture.chunks }
+            : {}),
+        });
+        vi.stubGlobal("fetch", fetchMock);
 
-      await withSmardHarness(async (harness) => {
-        const result = await callSmard(harness, { region, resolution: "hour", lookbackPoints: 4 });
-        expect(result.isError).not.toBe(true);
-        const payload = parseToolPayload<SmardPayload>(result);
+        await withSmardHarness(async (harness) => {
+          const result = await callSmard(harness, { region, resolution, lookbackPoints: 2 });
+          expect(result.isError).not.toBe(true);
+          const payload = parseToolPayload<SmardPayload>(result);
 
-        expect(payload.data.region).toBe(region);
-        expect(payload.data.returnedTrendPoints).toBe(4);
-        expect(payload.data.trend).toHaveLength(4);
-        expect(requestedUrls).toContain(`${SMARD_API_BASE_URL}/410/${region}/index_hour.json`);
-        expect(requestedUrls).toContain(
-          `${SMARD_API_BASE_URL}/4068/${region}/4068_${region}_hour_1797202800000.json`,
-        );
-      });
+          expect(payload.data.region).toBe(region);
+          expect(payload.data.resolution).toBe(resolution);
+          expect(payload.data.unit).toBe("MW");
+          expect(payload.data.returnedTrendPoints).toBe(2);
+          expect(requestedUrls).toContain(
+            `${SMARD_API_BASE_URL}/410/${region}/index_${resolution}.json`,
+          );
+          expect(requestedUrls).toContain(
+            `${SMARD_API_BASE_URL}/4068/${region}/4068_${region}_${resolution}_${latestTs}.json`,
+          );
+        });
+      }
     }
-  });
-
-  it("computes energy-weighted periodSummary renewableSharePct, demand stats, and source breakdown accurately", async () => {
-    const t1 = 1797202800000;
-    const t2 = 1797206400000;
-    // Hour 1: demand=300, solar=0, wind_onshore=100, gas=100 -> gen=200, ren=100 (50.0%)
-    // Hour 2: demand=700, solar=200, wind_onshore=200, gas=100 -> gen=500, ren=400 (80.0%)
-    // Energy-weighted period renewableSharePct = (100 + 400) / (200 + 500) * 100 = 71.4% (NOT 65.0%)
-    const { fetchMock } = createSyntheticSeriesMock({
-      410: [
-        [t1, 300],
-        [t2, 700],
-      ],
-      4068: [
-        [t1, 0],
-        [t2, 200],
-      ],
-      4067: [
-        [t1, 100],
-        [t2, 200],
-      ],
-      4071: [
-        [t1, 100],
-        [t2, 100],
-      ],
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await withSmardHarness(async (harness) => {
-      const payload = parseToolPayload<SmardPayload>(
-        await callSmard(harness, { lookbackPoints: 10 }),
-      );
-
-      expect(payload.data.periodSummary).toEqual({
-        startTimestamp: new Date(t1).toISOString(),
-        endTimestamp: new Date(t2).toISOString(),
-        pointCount: 2,
-        avgDemandMw: 500,
-        minDemandMw: 300,
-        maxDemandMw: 700,
-        avgGenerationMw: 350,
-        avgRenewableMw: 250,
-        avgConventionalMw: 100,
-        renewableSharePct: 71.4,
-        minRenewableSharePct: 50,
-        maxRenewableSharePct: 80,
-        breakdown: [
-          { key: "solar", label: "Solar", category: "renewable", mw: 100, sharePct: 28.6 },
-          {
-            key: "wind_onshore",
-            label: "Wind Onshore",
-            category: "renewable",
-            mw: 150,
-            sharePct: 42.9,
-          },
-          { key: "gas", label: "Natural Gas", category: "conventional", mw: 100, sharePct: 28.6 },
-        ],
-      });
-    });
   });
 
   it("deduplicates and sorts unsorted index timestamps defensively before fetching the latest chunk", async () => {
@@ -388,66 +206,6 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(requestedUrls).not.toContain(
         `${SMARD_API_BASE_URL}/410/DE/410_DE_hour_1796598000000.json`,
       );
-    });
-  });
-
-  it("clamps small negative generation telemetry to 0 and returns null percentages when total generation is zero", async () => {
-    const t1 = 1797202800000;
-    const t2 = 1797206400000;
-    const { fetchMock } = createSyntheticSeriesMock({
-      410: [
-        [t1, 1200],
-        [t2, 1000],
-      ],
-      4068: [
-        [t1, -5.2],
-        [t2, -12.4],
-      ],
-      4067: [
-        [t1, 600],
-        [t2, 0],
-      ],
-      4071: [
-        [t1, 400],
-        [t2, 0],
-      ],
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await withSmardHarness(async (harness) => {
-      const payload = parseToolPayload<SmardPayload>(
-        await callSmard(harness, { lookbackPoints: 2 }),
-      );
-
-      // Newest point (t2) has clamped solar=0, wind=0, gas=0 -> totalGenerationMw=0 and null percentages
-      expect(payload.data.latestSnapshot).toEqual({
-        timestamp: new Date(t2).toISOString(),
-        demandMw: 1000,
-        totalGenerationMw: 0,
-        renewableGenerationMw: 0,
-        conventionalGenerationMw: 0,
-        renewableSharePct: null,
-        breakdown: [
-          { key: "solar", label: "Solar", category: "renewable", mw: 0, sharePct: null },
-          {
-            key: "wind_onshore",
-            label: "Wind Onshore",
-            category: "renewable",
-            mw: 0,
-            sharePct: null,
-          },
-          { key: "gas", label: "Natural Gas", category: "conventional", mw: 0, sharePct: null },
-        ],
-      });
-
-      // Earlier point (t1) has solar clamped to 0 so renewable share stays strictly in [0, 100]
-      expect(payload.data.trend[1]).toEqual({
-        timestamp: new Date(t1).toISOString(),
-        demandMw: 1200,
-        generationMw: 1000,
-        renewableMw: 600,
-        renewableSharePct: 60,
-      });
     });
   });
 
@@ -484,51 +242,6 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.data.latestSnapshot.timestamp).toBe("2026-12-14T23:00:00.000Z");
       expect(payload.data.latestSnapshot.totalGenerationMw).toBe(38500);
       expect(payload.data.latestSnapshot.renewableGenerationMw).toBe(25500);
-    });
-  });
-
-  it("falls back to timestamps with at least one active generation filter when strict intersection is empty", async () => {
-    const t1 = 1797202800000;
-    const t2 = 1797206400000;
-    const { fetchMock } = createSyntheticSeriesMock({
-      4068: [
-        [t1, 500],
-        [t2, null],
-      ],
-      4067: [
-        [t1, null],
-        [t2, 1000],
-      ],
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await withSmardHarness(async (harness) => {
-      const payload = parseToolPayload<SmardPayload>(
-        await callSmard(harness, { lookbackPoints: 5 }),
-      );
-
-      expect(payload.data.latestSnapshot).toEqual({
-        timestamp: new Date(t2).toISOString(),
-        demandMw: null,
-        totalGenerationMw: 1000,
-        renewableGenerationMw: 1000,
-        conventionalGenerationMw: 0,
-        renewableSharePct: 100,
-        breakdown: [
-          { key: "solar", label: "Solar", category: "renewable", mw: null, sharePct: null },
-          {
-            key: "wind_onshore",
-            label: "Wind Onshore",
-            category: "renewable",
-            mw: 1000,
-            sharePct: 100,
-          },
-        ],
-      });
-      expect(payload.data.periodSummary.avgDemandMw).toBeNull();
-      expect(payload.data.periodSummary.minDemandMw).toBeNull();
-      expect(payload.data.periodSummary.maxDemandMw).toBeNull();
-      expect(payload.data.periodSummary.pointCount).toBe(2);
     });
   });
 
@@ -773,13 +486,6 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(
-      smardChunkResponseSchema.safeParse({
-        meta_data: { version: 1 },
-        series: [[1797202800000, Number.POSITIVE_INFINITY]],
-      }).success,
-    ).toBe(false);
-
     await withSmardHarness(async (harness) => {
       const result = await callSmard(harness, { lookbackPoints: 3 });
       expect(result.isError).not.toBe(true);
@@ -800,42 +506,6 @@ describe("de_electricity_grid via real McpServer + InMemoryTransport + createHtt
       expect(payload.data.activeSources).toHaveLength(6);
       expect(payload.data.latestSnapshot.timestamp).toBe("2026-12-14T23:00:00.000Z");
     });
-  });
-
-  it("returns null period breakdown metrics when an active source only has observations before the lookback window", async () => {
-    const t1 = 1797202800000;
-    const t2 = 1797206400000;
-    const { fetchMock } = createSyntheticSeriesMock({
-      4068: [[t1, 500]],
-      4067: [[t2, 1000]],
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await withSmardHarness(async (harness) => {
-      const payload = parseToolPayload<SmardPayload>(
-        await callSmard(harness, { lookbackPoints: 1 }),
-      );
-
-      expect(payload.data.periodSummary.pointCount).toBe(1);
-      expect(payload.data.periodSummary.breakdown).toEqual([
-        { key: "solar", label: "Solar", category: "renewable", mw: null, sharePct: null },
-        {
-          key: "wind_onshore",
-          label: "Wind Onshore",
-          category: "renewable",
-          mw: 1000,
-          sharePct: 100,
-        },
-      ]);
-    });
-  });
-
-  it("guards alignSmardTimestamps against non-positive or non-finite lookbackPoints", () => {
-    const solar = SMARD_GENERATION_FILTERS[0]!;
-    const active = [{ filter: solar, points: new Map([[1797202800000, 100]]) }];
-    expect(alignSmardTimestamps(undefined, active, 0)).toEqual([]);
-    expect(alignSmardTimestamps(undefined, active, -3)).toEqual([]);
-    expect(alignSmardTimestamps(undefined, active, Number.NaN)).toEqual([]);
   });
 
   it("returns structured isError result when all 8 generation filters fail even if consumption succeeds", async () => {

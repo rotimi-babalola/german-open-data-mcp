@@ -3,7 +3,7 @@ import { z } from "zod";
 export const SMARD_REGIONS = ["DE", "DE-LU", "50Hertz", "Amprion", "TenneT", "TransnetBW"] as const;
 export type SmardRegion = (typeof SMARD_REGIONS)[number];
 
-export const SMARD_RESOLUTIONS = ["hour"] as const;
+export const SMARD_RESOLUTIONS = ["hour", "day", "week"] as const;
 export type SmardResolution = (typeof SMARD_RESOLUTIONS)[number];
 
 export type SmardGenerationCategory = "renewable" | "conventional";
@@ -180,16 +180,65 @@ export function normalizeIndexTimestamps(timestamps: readonly number[]): number[
   return [...new Set(timestamps)].sort((a, b) => a - b);
 }
 
-export function extractHourlySeriesPoints(
-  series: readonly SmardSeriesPoint[],
+const HOUR_MS = 3_600_000;
+
+const RESOLUTION_DURATION_HOURS: Readonly<
+  Record<SmardResolution, { readonly nominal: number; readonly min: number; readonly max: number }>
+> = {
+  hour: { nominal: 1, min: 1, max: 1 },
+  day: { nominal: 24, min: 23, max: 25 },
+  week: { nominal: 168, min: 167, max: 169 },
+};
+
+function resolveIntervalDurationHours(
+  timestampMs: number,
+  nextTimestampMs: number | undefined,
+  resolution: SmardResolution,
+): number {
+  const bounds = RESOLUTION_DURATION_HOURS[resolution];
+  if (resolution === "hour" || nextTimestampMs === undefined) {
+    return bounds.nominal;
+  }
+  const gapHours = (nextTimestampMs - timestampMs) / HOUR_MS;
+  if (gapHours >= bounds.min && gapHours <= bounds.max) {
+    return gapHours;
+  }
+  return bounds.nominal;
+}
+
+export function normalizeSmardSeries(
+  chunksNewestFirst: readonly (readonly SmardSeriesPoint[])[],
+  resolution: SmardResolution,
   clampNegative: boolean,
 ): Map<number, number> {
+  // Walk oldest-to-newest so newer chunks override older chunks, later intra-chunk
+  // entries override earlier ones, finite values always beat null, and null timestamps
+  // stay in the key set for DST interval duration resolution.
+  const merged = new Map<number, number | null>();
+  for (const series of [...chunksNewestFirst].reverse()) {
+    for (const [timestampMs, rawValue] of series) {
+      if (rawValue !== null && Number.isFinite(rawValue)) {
+        merged.set(timestampMs, rawValue);
+      } else if (!merged.has(timestampMs)) {
+        merged.set(timestampMs, null);
+      }
+    }
+  }
+
+  const sortedTimestamps = [...merged.keys()].sort((a, b) => a - b);
   const points = new Map<number, number>();
-  for (const [timestampMs, rawValue] of series) {
-    if (rawValue === null || !Number.isFinite(rawValue)) {
+  for (const [index, timestampMs] of sortedTimestamps.entries()) {
+    const rawValue = merged.get(timestampMs);
+    if (rawValue === null || rawValue === undefined) {
       continue;
     }
-    const value = clampNegative ? Math.max(0, rawValue) : rawValue;
+    const durationHours = resolveIntervalDurationHours(
+      timestampMs,
+      sortedTimestamps[index + 1],
+      resolution,
+    );
+    const mw = rawValue / durationHours;
+    const value = clampNegative ? Math.max(0, mw) : mw;
     points.set(timestampMs, Object.is(value, -0) ? 0 : value);
   }
   return points;
