@@ -180,38 +180,6 @@ export function normalizeIndexTimestamps(timestamps: readonly number[]): number[
   return [...new Set(timestamps)].sort((a, b) => a - b);
 }
 
-export interface SmardSeriesAccumulator {
-  readonly allTimestamps: Set<number>;
-  readonly rawFiniteValues: Map<number, number>;
-}
-
-export function createSmardSeriesAccumulator(): SmardSeriesAccumulator {
-  return {
-    allTimestamps: new Set<number>(),
-    rawFiniteValues: new Map<number, number>(),
-  };
-}
-
-export function mergeChunkIntoAccumulator(
-  acc: SmardSeriesAccumulator,
-  series: readonly SmardSeriesPoint[],
-): void {
-  // Chunks arrive newest-to-oldest: keep the newer chunk's finite value on overlap,
-  // while any finite value always beats null.
-  const chunkFinite = new Map<number, number>();
-  for (const [timestampMs, rawValue] of series) {
-    acc.allTimestamps.add(timestampMs);
-    if (rawValue !== null && Number.isFinite(rawValue)) {
-      chunkFinite.set(timestampMs, rawValue);
-    }
-  }
-  for (const [timestampMs, rawValue] of chunkFinite) {
-    if (!acc.rawFiniteValues.has(timestampMs)) {
-      acc.rawFiniteValues.set(timestampMs, rawValue);
-    }
-  }
-}
-
 const HOUR_MS = 3_600_000;
 
 const RESOLUTION_DURATION_HOURS: Readonly<
@@ -238,16 +206,30 @@ function resolveIntervalDurationHours(
   return bounds.nominal;
 }
 
-export function finalizeSmardSeriesPoints(
-  acc: SmardSeriesAccumulator,
+export function normalizeSmardSeries(
+  chunksNewestFirst: readonly (readonly SmardSeriesPoint[])[],
   resolution: SmardResolution,
   clampNegative: boolean,
 ): Map<number, number> {
-  const sortedTimestamps = [...acc.allTimestamps].sort((a, b) => a - b);
+  // Walk oldest-to-newest so newer chunks override older chunks, later intra-chunk
+  // entries override earlier ones, finite values always beat null, and null timestamps
+  // stay in the key set for DST interval duration resolution.
+  const merged = new Map<number, number | null>();
+  for (const series of [...chunksNewestFirst].reverse()) {
+    for (const [timestampMs, rawValue] of series) {
+      if (rawValue !== null && Number.isFinite(rawValue)) {
+        merged.set(timestampMs, rawValue);
+      } else if (!merged.has(timestampMs)) {
+        merged.set(timestampMs, null);
+      }
+    }
+  }
+
+  const sortedTimestamps = [...merged.keys()].sort((a, b) => a - b);
   const points = new Map<number, number>();
   for (const [index, timestampMs] of sortedTimestamps.entries()) {
-    const rawValue = acc.rawFiniteValues.get(timestampMs);
-    if (rawValue === undefined) {
+    const rawValue = merged.get(timestampMs);
+    if (rawValue === null || rawValue === undefined) {
       continue;
     }
     const durationHours = resolveIntervalDurationHours(

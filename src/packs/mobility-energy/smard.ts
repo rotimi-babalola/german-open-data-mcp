@@ -15,10 +15,8 @@ import {
   SMARD_RESOLUTIONS,
   alignSmardTimestamps,
   computeSmardAnalytics,
-  createSmardSeriesAccumulator,
-  finalizeSmardSeriesPoints,
-  mergeChunkIntoAccumulator,
   normalizeIndexTimestamps,
+  normalizeSmardSeries,
   smardChunkResponseSchema,
   smardIndexResponseSchema,
   type ActiveGenerationSeries,
@@ -31,6 +29,7 @@ import {
   type SmardPeriodSummary,
   type SmardRegion,
   type SmardResolution,
+  type SmardSeriesPoint,
   type SmardSourceBreakdownItem,
   type SmardTrendPoint,
 } from "./smard-normalize.js";
@@ -144,7 +143,8 @@ async function fetchFilterWithBackfill(
     };
   }
 
-  const accumulator = createSmardSeriesAccumulator();
+  const chunksNewestFirst: SmardSeriesPoint[][] = [];
+  const seenFiniteTimestamps = new Set<number>();
   const candidateTimestamps = timestamps.slice(-MAX_SMARD_CHUNKS_PER_FILTER).reverse();
   let allCached = indexResponse.cached;
   let retrievedAt = indexResponse.retrievedAt;
@@ -157,14 +157,20 @@ async function fetchFilterWithBackfill(
     });
     allCached = allCached && chunkResponse.cached;
     retrievedAt = latestIsoTimestamp(retrievedAt, chunkResponse.retrievedAt);
-    mergeChunkIntoAccumulator(accumulator, chunkResponse.data.series);
+    chunksNewestFirst.push(chunkResponse.data.series);
 
-    if (accumulator.rawFiniteValues.size >= lookbackPoints) {
+    for (const [timestampMs, rawValue] of chunkResponse.data.series) {
+      if (rawValue !== null) {
+        seenFiniteTimestamps.add(timestampMs);
+      }
+    }
+
+    if (seenFiniteTimestamps.size >= lookbackPoints) {
       break;
     }
   }
 
-  const points = finalizeSmardSeriesPoints(accumulator, resolution, filter.role === "generation");
+  const points = normalizeSmardSeries(chunksNewestFirst, resolution, filter.role === "generation");
   return {
     points,
     allCached,
