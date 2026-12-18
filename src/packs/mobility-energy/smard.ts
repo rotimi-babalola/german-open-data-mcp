@@ -15,7 +15,9 @@ import {
   SMARD_RESOLUTIONS,
   alignSmardTimestamps,
   computeSmardAnalytics,
-  extractHourlySeriesPoints,
+  createSmardSeriesAccumulator,
+  finalizeSmardSeriesPoints,
+  mergeChunkIntoAccumulator,
   normalizeIndexTimestamps,
   smardChunkResponseSchema,
   smardIndexResponseSchema,
@@ -58,6 +60,7 @@ export const DEFAULT_SMARD_REGION: SmardRegion = "DE";
 export const DEFAULT_SMARD_RESOLUTION: SmardResolution = "hour";
 export const DEFAULT_LOOKBACK_POINTS = 24;
 export const MAX_LOOKBACK_POINTS = 168;
+export const MAX_SMARD_CHUNKS_PER_FILTER = 4;
 
 const electricityGridInputShape = {
   region: z
@@ -69,7 +72,7 @@ const electricityGridInputShape = {
   resolution: z
     .enum(SMARD_RESOLUTIONS)
     .default(DEFAULT_SMARD_RESOLUTION)
-    .describe("Time-series resolution ('hour'). Default 'hour'."),
+    .describe("Time-series resolution ('hour', 'day', or 'week'). Default 'hour'."),
   lookbackPoints: z
     .number()
     .int()
@@ -119,10 +122,11 @@ function buildSmardChunkUrl(
   return `${SMARD_API_BASE_URL}/${filterId}/${encodedRegion}/${filterId}_${encodedRegion}_${resolution}_${timestampMs}.json`;
 }
 
-async function fetchFilterLatestChunk(
+async function fetchFilterWithBackfill(
   filter: SmardFilterDescriptor,
   region: SmardRegion,
   resolution: SmardResolution,
+  lookbackPoints: number,
   ctx: ToolContext,
 ): Promise<FetchedFilterResult> {
   const indexUrl = buildSmardIndexUrl(filter.id, region, resolution);
@@ -132,8 +136,7 @@ async function fetchFilterLatestChunk(
   });
 
   const timestamps = normalizeIndexTimestamps(indexResponse.data.timestamps);
-  const latestTimestamp = timestamps.at(-1);
-  if (latestTimestamp === undefined) {
+  if (timestamps.length === 0) {
     return {
       points: new Map(),
       allCached: indexResponse.cached,
@@ -141,17 +144,31 @@ async function fetchFilterLatestChunk(
     };
   }
 
-  const chunkUrl = buildSmardChunkUrl(filter.id, region, resolution, latestTimestamp);
-  const chunkResponse = await ctx.http.fetchJson(chunkUrl, {
-    schema: smardChunkResponseSchema,
-    ttlSeconds: SMARD_CACHE_TTL_SECONDS,
-  });
+  const accumulator = createSmardSeriesAccumulator();
+  const candidateTimestamps = timestamps.slice(-MAX_SMARD_CHUNKS_PER_FILTER).reverse();
+  let allCached = indexResponse.cached;
+  let retrievedAt = indexResponse.retrievedAt;
 
-  const points = extractHourlySeriesPoints(chunkResponse.data.series, filter.role === "generation");
+  for (const chunkTimestamp of candidateTimestamps) {
+    const chunkUrl = buildSmardChunkUrl(filter.id, region, resolution, chunkTimestamp);
+    const chunkResponse = await ctx.http.fetchJson(chunkUrl, {
+      schema: smardChunkResponseSchema,
+      ttlSeconds: SMARD_CACHE_TTL_SECONDS,
+    });
+    allCached = allCached && chunkResponse.cached;
+    retrievedAt = latestIsoTimestamp(retrievedAt, chunkResponse.retrievedAt);
+    mergeChunkIntoAccumulator(accumulator, chunkResponse.data.series);
+
+    if (accumulator.rawFiniteValues.size >= lookbackPoints) {
+      break;
+    }
+  }
+
+  const points = finalizeSmardSeriesPoints(accumulator, resolution, filter.role === "generation");
   return {
     points,
-    allCached: indexResponse.cached && chunkResponse.cached,
-    retrievedAt: latestIsoTimestamp(indexResponse.retrievedAt, chunkResponse.retrievedAt),
+    allCached,
+    retrievedAt,
   };
 }
 
@@ -260,7 +277,7 @@ async function executeElectricityGrid(
 
   const outcomes: FilterOutcome[] = await Promise.all(
     SMARD_FILTERS.map((filter): Promise<FilterOutcome> =>
-      fetchFilterLatestChunk(filter, region, resolution, ctx).then(
+      fetchFilterWithBackfill(filter, region, resolution, lookbackPoints, ctx).then(
         (value) => ({ status: "fulfilled", filter, value }),
         (reason: unknown) => ({ status: "rejected", filter, reason }),
       ),
@@ -345,7 +362,7 @@ export const electricityGridTool = defineTool({
   pack: "mobility",
   title: "German Electricity Grid Analytics (SMARD)",
   description:
-    "Query live German electricity grid load, generation mix by source, renewable energy share, and recent hourly trends from Bundesnetzagentur SMARD (smard.de).",
+    "Query live German electricity grid load, generation mix by source, renewable energy share, and recent hourly, daily, or weekly trends from Bundesnetzagentur SMARD (smard.de).",
   source: SMARD_SOURCE,
   inputSchema: electricityGridInputShape,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,

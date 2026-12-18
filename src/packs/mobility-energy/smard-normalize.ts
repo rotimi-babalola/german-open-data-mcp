@@ -3,7 +3,7 @@ import { z } from "zod";
 export const SMARD_REGIONS = ["DE", "DE-LU", "50Hertz", "Amprion", "TenneT", "TransnetBW"] as const;
 export type SmardRegion = (typeof SMARD_REGIONS)[number];
 
-export const SMARD_RESOLUTIONS = ["hour"] as const;
+export const SMARD_RESOLUTIONS = ["hour", "day", "week"] as const;
 export type SmardResolution = (typeof SMARD_RESOLUTIONS)[number];
 
 export type SmardGenerationCategory = "renewable" | "conventional";
@@ -180,16 +180,83 @@ export function normalizeIndexTimestamps(timestamps: readonly number[]): number[
   return [...new Set(timestamps)].sort((a, b) => a - b);
 }
 
-export function extractHourlySeriesPoints(
+export interface SmardSeriesAccumulator {
+  readonly allTimestamps: Set<number>;
+  readonly rawFiniteValues: Map<number, number>;
+}
+
+export function createSmardSeriesAccumulator(): SmardSeriesAccumulator {
+  return {
+    allTimestamps: new Set<number>(),
+    rawFiniteValues: new Map<number, number>(),
+  };
+}
+
+export function mergeChunkIntoAccumulator(
+  acc: SmardSeriesAccumulator,
   series: readonly SmardSeriesPoint[],
+): void {
+  // Chunks arrive newest-to-oldest: keep the newer chunk's finite value on overlap,
+  // while any finite value always beats null.
+  const chunkFinite = new Map<number, number>();
+  for (const [timestampMs, rawValue] of series) {
+    acc.allTimestamps.add(timestampMs);
+    if (rawValue !== null && Number.isFinite(rawValue)) {
+      chunkFinite.set(timestampMs, rawValue);
+    }
+  }
+  for (const [timestampMs, rawValue] of chunkFinite) {
+    if (!acc.rawFiniteValues.has(timestampMs)) {
+      acc.rawFiniteValues.set(timestampMs, rawValue);
+    }
+  }
+}
+
+const HOUR_MS = 3_600_000;
+
+const RESOLUTION_DURATION_HOURS: Readonly<
+  Record<SmardResolution, { readonly nominal: number; readonly min: number; readonly max: number }>
+> = {
+  hour: { nominal: 1, min: 1, max: 1 },
+  day: { nominal: 24, min: 23, max: 25 },
+  week: { nominal: 168, min: 167, max: 169 },
+};
+
+function resolveIntervalDurationHours(
+  timestampMs: number,
+  nextTimestampMs: number | undefined,
+  resolution: SmardResolution,
+): number {
+  const bounds = RESOLUTION_DURATION_HOURS[resolution];
+  if (resolution === "hour" || nextTimestampMs === undefined) {
+    return bounds.nominal;
+  }
+  const gapHours = (nextTimestampMs - timestampMs) / HOUR_MS;
+  if (gapHours >= bounds.min && gapHours <= bounds.max) {
+    return gapHours;
+  }
+  return bounds.nominal;
+}
+
+export function finalizeSmardSeriesPoints(
+  acc: SmardSeriesAccumulator,
+  resolution: SmardResolution,
   clampNegative: boolean,
 ): Map<number, number> {
+  const sortedTimestamps = [...acc.allTimestamps].sort((a, b) => a - b);
   const points = new Map<number, number>();
-  for (const [timestampMs, rawValue] of series) {
-    if (rawValue === null || !Number.isFinite(rawValue)) {
+  for (const [index, timestampMs] of sortedTimestamps.entries()) {
+    const rawValue = acc.rawFiniteValues.get(timestampMs);
+    if (rawValue === undefined) {
       continue;
     }
-    const value = clampNegative ? Math.max(0, rawValue) : rawValue;
+    const durationHours = resolveIntervalDurationHours(
+      timestampMs,
+      sortedTimestamps[index + 1],
+      resolution,
+    );
+    const mw = rawValue / durationHours;
+    const value = clampNegative ? Math.max(0, mw) : mw;
     points.set(timestampMs, Object.is(value, -0) ? 0 : value);
   }
   return points;
