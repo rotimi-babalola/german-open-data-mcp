@@ -9,6 +9,7 @@ import {
 } from "../../../src/core/errors.js";
 import { createStderrLogger } from "../../../src/core/logger.js";
 import {
+  isSensitiveHeader,
   redactHeaders,
   redactSecrets,
   scrubZodError,
@@ -77,6 +78,76 @@ describe("redactSecrets", () => {
       ok: boolean;
     };
     expect(parsedJsonLine).toEqual({ Authorization: "[REDACTED]", ok: true });
+  });
+
+  it("scrubs x-api-key case-insensitively in error strings, header maps, JSON serialization, and Zod error scrubbing", () => {
+    expect(isSensitiveHeader("x-api-key")).toBe(true);
+    expect(isSensitiveHeader("X-API-KEY")).toBe(true);
+    expect(isSensitiveHeader("X-Api-Key")).toBe(true);
+
+    const errorText = [
+      "x-api-key: generic-lower-secret",
+      "X-API-KEY: generic-upper-secret",
+      "X-Api-Key=generic-eq-secret",
+      JSON.stringify({ "X-Api-Key": "generic-json-secret", ok: true }),
+    ].join("\n");
+    const cleanedErrorText = redactSecrets(errorText);
+    for (const secret of [
+      "generic-lower-secret",
+      "generic-upper-secret",
+      "generic-eq-secret",
+      "generic-json-secret",
+    ]) {
+      expect(cleanedErrorText).not.toContain(secret);
+    }
+
+    expect(
+      redactHeaders({
+        "x-api-key": "hdr-lower-secret",
+        "X-API-KEY": "hdr-upper-secret",
+        "X-Api-Key": "hdr-mixed-secret",
+        Accept: "application/json",
+      }),
+    ).toEqual({
+      "x-api-key": "[REDACTED]",
+      "X-API-KEY": "[REDACTED]",
+      "X-Api-Key": "[REDACTED]",
+      Accept: "application/json",
+    });
+
+    const serialized = serializeRedactedJson({
+      headers: { "X-Api-Key": "json-hdr-secret", "x-api-key": "json-lower-secret" },
+      detail: "Rejected X-API-KEY: inline-json-secret",
+    });
+    for (const secret of ["json-hdr-secret", "json-lower-secret", "inline-json-secret"]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(JSON.parse(serialized)).toEqual({
+      headers: { "X-Api-Key": "[REDACTED]", "x-api-key": "[REDACTED]" },
+      detail: "Rejected X-API-KEY: [REDACTED]",
+    });
+
+    const zodSchema = z.string().refine((value) => value === "ok", {
+      message: "Rejected X-Api-Key: zod-msg-secret",
+    });
+    const parsed = zodSchema.safeParse("bad");
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      const errorWithHeaderIssue = new z.ZodError([
+        ...parsed.error.issues,
+        {
+          code: z.ZodIssueCode.custom,
+          path: ["headers"],
+          message: "Unexpected header",
+          params: { "X-API-KEY": "zod-param-secret" },
+        },
+      ]);
+      const scrubbed = scrubZodError(errorWithHeaderIssue);
+      const serializedIssues = JSON.stringify(scrubbed.issues);
+      expect(serializedIssues).not.toContain("zod-msg-secret");
+      expect(serializedIssues).not.toContain("zod-param-secret");
+      expect(serializedIssues).toContain("[REDACTED]");
+    }
   });
 });
 

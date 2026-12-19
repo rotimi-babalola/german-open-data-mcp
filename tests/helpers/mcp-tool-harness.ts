@@ -4,9 +4,16 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
-import { resolveRequestConfig, type PackName } from "../../src/core/config.js";
+import type { CachedJsonEnvelope, EdgeCache, TtlLruCache } from "../../src/core/cache.js";
+import {
+  PACKS_HEADER,
+  resolveRequestConfig,
+  type EnvRecord,
+  type HeadersInput,
+  type PackName,
+} from "../../src/core/config.js";
 import { createHttpClient, type HttpClient } from "../../src/core/http.js";
-import { createStderrLogger } from "../../src/core/logger.js";
+import { createStderrLogger, type Logger } from "../../src/core/logger.js";
 import {
   registerToolPacks,
   type AnyToolDefinition,
@@ -70,22 +77,64 @@ export type CreateToolHarnessOptions = (
   serverName?: string;
   omitHttp?: boolean;
   enabledPacks?: string;
+  headers?: HeadersInput;
+  baseEnv?: EnvRecord;
+  cache?: TtlLruCache<CachedJsonEnvelope>;
+  edgeCache?: EdgeCache | null;
+  logger?: Logger;
 };
 
+function mergeHarnessHeaders(
+  headers: HeadersInput | undefined,
+  enabledPacks: string | undefined,
+): HeadersInput | undefined {
+  if (enabledPacks === undefined) {
+    return headers;
+  }
+  if (headers === undefined) {
+    return { [PACKS_HEADER]: enabledPacks };
+  }
+  if (typeof (headers as { get?: unknown }).get === "function") {
+    const original = headers as { get(name: string): string | null };
+    return {
+      get(name: string): string | null {
+        if (name.toLowerCase() === PACKS_HEADER.toLowerCase()) {
+          return enabledPacks;
+        }
+        return original.get(name);
+      },
+    };
+  }
+  const merged: Record<string, string | readonly string[] | undefined> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== PACKS_HEADER.toLowerCase()) {
+      merged[key] = value;
+    }
+  }
+  merged[PACKS_HEADER] = enabledPacks;
+  return merged;
+}
+
 export async function createToolTestHarness(options: CreateToolHarnessOptions) {
+  const mergedHeaders = mergeHarnessHeaders(options.headers, options.enabledPacks);
   const config = resolveRequestConfig({
-    ...(options.enabledPacks !== undefined
-      ? { headers: { "X-Mcp-Packs": options.enabledPacks } }
-      : {}),
+    ...(options.baseEnv !== undefined ? { baseEnv: options.baseEnv } : {}),
+    ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
   });
-  const logger = createStderrLogger();
-  const injectedHttp: HttpClient | undefined = options.omitHttp
-    ? undefined
-    : createHttpClient({
-        requestTimeoutMs: config.requestTimeoutMs,
-        edgeCache: null,
-        logger,
-      });
+  const activeSecrets = Object.values(config.keys).filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+  const logger = options.logger ?? createStderrLogger({ secrets: activeSecrets });
+  const edgeCache = options.edgeCache === undefined ? null : options.edgeCache;
+  const buildHttpClient = (): HttpClient =>
+    createHttpClient({
+      requestTimeoutMs: config.requestTimeoutMs,
+      edgeCache,
+      logger,
+      secrets: activeSecrets,
+      ...(options.cache !== undefined ? { cache: options.cache } : {}),
+    });
+  const injectedHttp: HttpClient | undefined = options.omitHttp ? undefined : buildHttpClient();
 
   const packsToRegister: readonly ToolPack[] = options.packs ?? [
     {
@@ -113,13 +162,7 @@ export async function createToolTestHarness(options: CreateToolHarnessOptions) {
   const ctx: ToolContext = {
     config,
     logger,
-    http:
-      injectedHttp ??
-      createHttpClient({
-        requestTimeoutMs: config.requestTimeoutMs,
-        edgeCache: null,
-        logger,
-      }),
+    http: injectedHttp ?? buildHttpClient(),
   };
 
   return {

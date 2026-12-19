@@ -1,0 +1,56 @@
+{
+  "ok": true,
+  "license": "CC BY 4.0 -  https://creativecommons.tankerkoenig.de",
+  "data": "MTS-K",
+  "status": "ok",
+  "stations": [
+    {
+      "id": "aa110000-0000-4000-8000-000000000001",
+      "name": "TOTAL Energies Zentrum",
+      "brand": "TotalEnergies",
+      "street": "Wilsdruffer Str.",
+      "place": "Dresden",
+      "lat": 51.0504,
+      "lng": 13.7373,
+      "dist": 2.3,
+      "diesel": 1.629,
+      "e5": 1.779,
+      "e10": 1.719,
+      "isOpen": true,
+      "houseNumber": "14",
+      "postCode": 1067
+    },
+    {
+      "id": "bb220000-0000-4000-8000-000000000002",
+      "name": "Diesel Express Hof",
+      "brand": "STAR",
+      "street": "Friedrichstr.",
+      "place": "Dresden",
+      "lat": 51.0561,
+      "lng": 13.7224,
+      "dist": 0.8,
+      "diesel": 1.619,
+      "e5": null,
+      "e10": false,
+      "isOpen": true,
+      "houseNumber": "5",
+      "postCode": "01067"
+    },
+    {
+      "id": "cc330000-0000-4000-8000-000000000003",
+      "name": "Esso Geschlossen",
+      "brand": "ESSO",
+      "street": "Prager Str.",
+      "place": "Dresden",
+      "lat": 51.0442,
+      "lng": 13.7365,
+      "dist": 0.5,
+      "diesel": 1.599,
+      "e5": 1.759,
+      "e10": 1.699,
+      "isOpen": false,
+      "houseNumber": "22",
+      "postCode": 1069
+    }
+  ]
+}
