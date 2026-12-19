@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
+import type { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatHelpText, isMainModule, runCli, type CliIo } from "../../src/cli.js";
 import { DEFAULT_VERSION } from "../../src/core/http.js";
@@ -237,7 +238,7 @@ describe("CLI runner (runCli)", () => {
         argv: [],
         env: {},
         io: harness.io,
-        createServer: () => ({ connect: connectSpy, close: closeSpy }) as never,
+        createServer: () => ({ connect: connectSpy, close: closeSpy }),
       });
 
       await vi.waitFor(() => {
@@ -261,23 +262,194 @@ describe("CLI runner (runCli)", () => {
   it("redacts active secrets on runtime startup failure, writes strictly to stderr, and cleans up listeners", async () => {
     const secret = "dip-startup-secret-777";
     const harness = createTestIo();
+    const closeSpy = vi.fn(async () => {});
 
     const exitCode = await runCli({
       argv: [],
       env: { BUNDESTAG_DIP_API_KEY: secret },
       io: harness.io,
-      createServer: () =>
-        ({
-          connect: vi.fn(async () => {
-            throw new Error(`Startup failed with ${secret}`);
-          }),
-          close: vi.fn(async () => {}),
-        }) as never,
+      createServer: () => ({
+        connect: vi.fn(async () => {
+          throw new Error(`Startup failed with ${secret}`);
+        }),
+        close: closeSpy,
+      }),
     });
 
     expect(exitCode).toBe(1);
+    expect(closeSpy).not.toHaveBeenCalled();
     expect(harness.getStdout()).toBe("");
     expect(harness.getStderr()).toContain("Error:");
+    expect(harness.getStderr()).toContain("[REDACTED]");
+    expect(harness.getStderr()).not.toContain(secret);
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+    expect(harness.stdin.listenerCount("end")).toBe(0);
+    expect(harness.stdin.listenerCount("close")).toBe(0);
+  });
+
+  it("cleans up listeners and skips close when server.connect throws synchronously", async () => {
+    const secret = "tk-sync-throw-secret-321";
+    const harness = createTestIo();
+    const closeSpy = vi.fn(async () => {});
+
+    const exitCode = await runCli({
+      argv: [],
+      env: { TANKERKOENIG_API_KEY: secret },
+      io: harness.io,
+      createServer: () => ({
+        connect: () => {
+          throw new Error(`Sync failure with ${secret}`);
+        },
+        close: closeSpy,
+      }),
+    });
+
+    expect(exitCode).toBe(1);
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toContain("Error:");
+    expect(harness.getStderr()).toContain("[REDACTED]");
+    expect(harness.getStderr()).not.toContain(secret);
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+    expect(harness.stdin.listenerCount("end")).toBe(0);
+    expect(harness.stdin.listenerCount("close")).toBe(0);
+  });
+
+  it("exits cleanly without hanging when transport closes itself while stdin remains open", async () => {
+    const harness = createTestIo();
+    const closeSpy = vi.fn(async () => {});
+    let capturedTransport: StdioServerTransport | undefined;
+
+    const runPromise = runCli({
+      argv: [],
+      env: {},
+      io: harness.io,
+      createServer: () => ({
+        connect: async (transport) => {
+          capturedTransport = transport;
+          await transport.start();
+        },
+        close: closeSpy,
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedTransport).toBeDefined();
+    });
+
+    await capturedTransport?.close();
+
+    expect(await runPromise).toBe(0);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toBe("");
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+    expect(harness.stdin.listenerCount("end")).toBe(0);
+    expect(harness.stdin.listenerCount("close")).toBe(0);
+  });
+
+  it("writes redacted transport errors to stderr when transport.onerror fires", async () => {
+    const secret = "lobby-transport-secret-555";
+    const harness = createTestIo();
+    let capturedTransport: StdioServerTransport | undefined;
+
+    const runPromise = runCli({
+      argv: [],
+      env: { LOBBYREGISTER_API_KEY: secret },
+      io: harness.io,
+      createServer: () => ({
+        connect: async (transport) => {
+          capturedTransport = transport;
+          await transport.start();
+        },
+        close: async () => {
+          await capturedTransport?.close();
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedTransport).toBeDefined();
+    });
+
+    capturedTransport?.onerror?.(new Error(`Malformed frame containing ${secret}`));
+    harness.stdin.end();
+
+    expect(await runPromise).toBe(0);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toContain("Transport error:");
+    expect(harness.getStderr()).toContain("[REDACTED]");
+    expect(harness.getStderr()).not.toContain(secret);
+  });
+
+  it("shuts down cleanly once connect resolves if a signal fires while connect is pending", async () => {
+    const harness = createTestIo();
+    const closeSpy = vi.fn(async () => {});
+    let resolveConnect!: () => void;
+    const connectStarted = new Promise<void>((resolve) => {
+      resolveConnect = resolve;
+    });
+    let connectInvoked = false;
+
+    const runPromise = runCli({
+      argv: [],
+      env: {},
+      io: harness.io,
+      createServer: () => ({
+        connect: async () => {
+          connectInvoked = true;
+          await connectStarted;
+        },
+        close: closeSpy,
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(connectInvoked).toBe(true);
+    });
+
+    harness.signalTarget.emit("SIGINT");
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    resolveConnect();
+
+    expect(await runPromise).toBe(0);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toBe("");
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+  });
+
+  it("redacts active secrets on stderr if server.close rejects during shutdown", async () => {
+    const secret = "dip-shutdown-secret-888";
+    const harness = createTestIo();
+    const connectSpy = vi.fn(async () => {});
+
+    const runPromise = runCli({
+      argv: [],
+      env: { BUNDESTAG_DIP_API_KEY: secret },
+      io: harness.io,
+      createServer: () => ({
+        connect: connectSpy,
+        close: async () => {
+          throw new Error(`Close failed with ${secret}`);
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+    });
+
+    harness.signalTarget.emit("SIGTERM");
+
+    expect(await runPromise).toBe(0);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toContain("Error during shutdown:");
     expect(harness.getStderr()).toContain("[REDACTED]");
     expect(harness.getStderr()).not.toContain(secret);
     expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);

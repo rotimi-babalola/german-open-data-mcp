@@ -23,7 +23,6 @@ import {
   assembleMcpServer,
   createMcpServer,
   type CreateMcpServerOptions,
-  type ServerStatusPayload,
 } from "../../src/server.js";
 import {
   createMockEdgeCache,
@@ -31,6 +30,7 @@ import {
   jsonResponse,
   loadJsonFixture,
   parseToolPayload,
+  readStatusResource,
 } from "../helpers/mcp-tool-harness.js";
 
 const EXPECTED_DEFAULT_TOOLS = [
@@ -77,26 +77,6 @@ async function connectClient(config: ServerConfig, options?: CreateMcpServerOpti
     async close() {
       await Promise.all([client.close(), server.close()]);
     },
-  };
-}
-
-async function readStatusResource(client: Client): Promise<{
-  uri: string;
-  mimeType: string | undefined;
-  rawText: string;
-  payload: ServerStatusPayload;
-}> {
-  const result = await client.readResource({ uri: STATUS_RESOURCE_URI });
-  expect(result.contents).toHaveLength(1);
-  const first = result.contents[0];
-  if (!first || !("text" in first) || typeof first.text !== "string") {
-    throw new Error("Expected de://status resource to return a text content block.");
-  }
-  return {
-    uri: first.uri,
-    mimeType: first.mimeType,
-    rawText: first.text,
-    payload: JSON.parse(first.text) as ServerStatusPayload,
   };
 }
 

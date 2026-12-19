@@ -19,7 +19,7 @@ import { DEFAULT_VERSION } from "./core/http.js";
 import { redactSecrets } from "./core/redact.js";
 import { SERVER_NAME, createMcpServer } from "./server.js";
 
-const EXTENSION_CANDIDATES = [".js", ".mjs", ".cjs", ".ts"] as const;
+const EXTENSION_CANDIDATES = ["", ".js", ".mjs", ".cjs", ".ts"] as const;
 
 export interface SignalTarget {
   on(event: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -33,12 +33,22 @@ export interface CliIo {
   signalTarget?: SignalTarget;
 }
 
+export interface ConnectableMcpServer {
+  connect(transport: StdioServerTransport): Promise<void>;
+  close(): Promise<void>;
+}
+
+export type CliServerFactory = (
+  config: ServerConfig,
+  options: { edgeCache: null; version: string },
+) => ConnectableMcpServer;
+
 export interface RunCliOptions {
   argv?: readonly string[];
   env?: EnvRecord;
   io?: CliIo;
   version?: string;
-  createServer?: typeof createMcpServer;
+  createServer?: CliServerFactory;
 }
 
 function tryRealpath(filePath: string): string | null {
@@ -61,14 +71,8 @@ export function isMainModule(
   const realModulePath = tryRealpath(modulePath) ?? resolve(modulePath);
   const resolvedArgv = resolve(argv1);
 
-  const directRealPath = tryRealpath(resolvedArgv);
-  if (directRealPath !== null && directRealPath === realModulePath) {
-    return true;
-  }
-
   for (const ext of EXTENSION_CANDIDATES) {
-    const candidateRealPath = tryRealpath(`${resolvedArgv}${ext}`);
-    if (candidateRealPath !== null && candidateRealPath === realModulePath) {
+    if (tryRealpath(`${resolvedArgv}${ext}`) === realModulePath) {
       return true;
     }
   }
@@ -146,79 +150,55 @@ async function runStdioServer(
     signalTarget: SignalTarget;
     version: string;
     activeSecrets: readonly string[];
-    createServer: typeof createMcpServer;
+    createServer: CliServerFactory;
   },
 ): Promise<void> {
   const { stdin, stdout, stderr, signalTarget, version, activeSecrets, createServer } = options;
   const server = createServer(config, { edgeCache: null, version });
   const transport = new StdioServerTransport(stdin, stdout);
 
-  let connected = false;
-  let shutdownPromise: Promise<void> | null = null;
-  let resolveDone!: () => void;
-  const done = new Promise<void>((resolve) => {
-    resolveDone = resolve;
+  let triggerShutdown!: () => void;
+  const shutdownTriggered = new Promise<void>((resolve) => {
+    triggerShutdown = resolve;
   });
 
   const cleanupListeners = (): void => {
-    signalTarget.off("SIGINT", onShutdownTrigger);
-    signalTarget.off("SIGTERM", onShutdownTrigger);
-    stdin.off("end", onShutdownTrigger);
-    stdin.off("close", onShutdownTrigger);
+    signalTarget.off("SIGINT", triggerShutdown);
+    signalTarget.off("SIGTERM", triggerShutdown);
+    stdin.off("end", triggerShutdown);
+    stdin.off("close", triggerShutdown);
   };
 
-  let connectPromise: Promise<void> = Promise.resolve();
+  signalTarget.on("SIGINT", triggerShutdown);
+  signalTarget.on("SIGTERM", triggerShutdown);
+  stdin.on("end", triggerShutdown);
+  stdin.on("close", triggerShutdown);
+  transport.onclose = triggerShutdown;
+  transport.onerror = (error) => {
+    writeRedactedError(stderr, error, activeSecrets, { prefix: "Transport error" });
+  };
 
-  const shutdown = (): Promise<void> => {
-    if (shutdownPromise !== null) {
-      return shutdownPromise;
+  let connected = false;
+  try {
+    await server.connect(transport);
+    connected = true;
+    if (!stdin.readableEnded && !stdin.destroyed) {
+      await shutdownTriggered;
     }
+  } finally {
     cleanupListeners();
-    shutdownPromise = (async () => {
-      await connectPromise.catch(() => {});
+    if (connected) {
       try {
-        if (connected) {
-          await server.close();
-        }
+        await server.close();
       } catch (error: unknown) {
         writeRedactedError(stderr, error, activeSecrets, { prefix: "Error during shutdown" });
-      } finally {
-        const unrefable = stdin as Readable & { unref?: () => void };
-        if (typeof unrefable.unref === "function") {
-          unrefable.unref();
-        }
-        resolveDone();
       }
-    })();
-    return shutdownPromise;
-  };
-
-  const onShutdownTrigger = (): void => {
-    void shutdown();
-  };
-
-  signalTarget.on("SIGINT", onShutdownTrigger);
-  signalTarget.on("SIGTERM", onShutdownTrigger);
-  stdin.on("end", onShutdownTrigger);
-  stdin.on("close", onShutdownTrigger);
-
-  connectPromise = server.connect(transport).then(() => {
-    connected = true;
-  });
-
-  try {
-    await connectPromise;
-  } catch (error: unknown) {
-    cleanupListeners();
-    throw error;
+      const unrefable = stdin as Readable & { unref?: () => void };
+      if (typeof unrefable.unref === "function") {
+        unrefable.unref();
+      }
+    }
   }
-
-  if (stdin.readableEnded || stdin.destroyed) {
-    await shutdown();
-    return;
-  }
-
-  await done;
 }
 
 export async function runCli(options: RunCliOptions = {}): Promise<number> {
@@ -254,7 +234,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<number> {
 
   if (parsed.config.transport === "http") {
     stderr.write(
-      'Error: Local Streamable HTTP transport ("--transport http") is not yet available in this build.\n',
+      'Error: Local Streamable HTTP transport ("http") is not yet available in this build.\n',
     );
     return 1;
   }

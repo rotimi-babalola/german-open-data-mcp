@@ -7,7 +7,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_VERSION } from "../../src/core/http.js";
-import { SERVER_NAME, STATUS_RESOURCE_URI, type ServerStatusPayload } from "../../src/server.js";
+import { SERVER_NAME } from "../../src/server.js";
+import { readStatusResource } from "../helpers/mcp-tool-harness.js";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, "../..");
@@ -55,22 +56,6 @@ async function connectStdioClient(
     async close() {
       await client.close();
     },
-  };
-}
-
-async function readStatusResource(client: Client): Promise<{
-  rawText: string;
-  payload: ServerStatusPayload;
-}> {
-  const result = await client.readResource({ uri: STATUS_RESOURCE_URI });
-  expect(result.contents).toHaveLength(1);
-  const first = result.contents[0];
-  if (!first || !("text" in first) || typeof first.text !== "string") {
-    throw new Error("Expected de://status resource to return a text block.");
-  }
-  return {
-    rawText: first.text,
-    payload: JSON.parse(first.text) as ServerStatusPayload,
   };
 }
 
@@ -145,16 +130,23 @@ describe("built CLI & package script boundary", () => {
     child.stdout.on("data", (chunk: string) => stdoutChunks.push(chunk));
     child.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
 
-    const exitResult = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-      (resolveExit, rejectExit) => {
+    try {
+      const exitResult = await new Promise<{
+        code: number | null;
+        signal: NodeJS.Signals | null;
+      }>((resolveExit, rejectExit) => {
         child.once("error", rejectExit);
         child.once("exit", (code, signal) => resolveExit({ code, signal }));
-      },
-    );
+      });
 
-    expect(exitResult).toEqual({ code: 0, signal: null });
-    expect(stdoutChunks.join("")).toBe("");
-    expect(stderrChunks.join("")).toBe("");
+      expect(exitResult).toEqual({ code: 0, signal: null });
+      expect(stdoutChunks.join("")).toBe("");
+      expect(stderrChunks.join("")).toBe("");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+    }
   });
 
   it.each(["--help", "-h"])(
@@ -249,6 +241,7 @@ describe("built CLI & package script boundary", () => {
       const versionRun = spawnSync(process.execPath, [targetPath, "--version"], {
         cwd: repoRoot,
         encoding: "utf8",
+        timeout: 5_000,
       });
       expect(versionRun.error).toBeUndefined();
       expect(versionRun.status).toBe(0);
@@ -258,6 +251,7 @@ describe("built CLI & package script boundary", () => {
       const eofRun = spawnSync(process.execPath, [targetPath], {
         cwd: repoRoot,
         encoding: "utf8",
+        timeout: 5_000,
       });
       expect(eofRun.error).toBeUndefined();
       expect(eofRun.status).toBe(0);
@@ -280,39 +274,54 @@ describe("built CLI & package script boundary", () => {
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
 
-      const ready = new Promise<void>((resolveReady, rejectReady) => {
-        let buffer = "";
-        child.once("error", rejectReady);
-        child.stdout.on("data", (chunk: string) => {
-          stdoutChunks.push(chunk);
-          buffer += chunk;
-          if (buffer.includes("\n")) {
-            resolveReady();
-          }
+      try {
+        const ready = new Promise<void>((resolveReady, rejectReady) => {
+          let buffer = "";
+          const onEarlyExit = (code: number | null, exitSignal: NodeJS.Signals | null) => {
+            rejectReady(
+              new Error(
+                `CLI exited before responding to initialize (code=${String(code)}, signal=${String(exitSignal)}): ${stderrChunks.join("")}`,
+              ),
+            );
+          };
+          child.once("error", rejectReady);
+          child.once("exit", onEarlyExit);
+          child.stdout.on("data", (chunk: string) => {
+            stdoutChunks.push(chunk);
+            buffer += chunk;
+            if (buffer.includes("\n")) {
+              child.off("exit", onEarlyExit);
+              resolveReady();
+            }
+          });
         });
-      });
 
-      child.stdin.write(MCP_INITIALIZE_REQUEST);
-      await ready;
+        child.stdin.write(MCP_INITIALIZE_REQUEST);
+        await ready;
 
-      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-        (resolveExit) => {
-          child.once("exit", (code, exitSignal) => resolveExit({ code, signal: exitSignal }));
-        },
-      );
+        const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+          (resolveExit) => {
+            child.once("exit", (code, exitSignal) => resolveExit({ code, signal: exitSignal }));
+          },
+        );
 
-      child.kill(signal);
-      const exitResult = await exitPromise;
+        child.kill(signal);
+        const exitResult = await exitPromise;
 
-      expect(exitResult).toEqual({ code: 0, signal: null });
-      expect(stderrChunks.join("")).toBe("");
-      const lines = stdoutChunks.join("").trim().split("\n");
-      expect(lines).toHaveLength(1);
-      expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
-        jsonrpc: "2.0",
-        id: 1,
-        result: { serverInfo: { name: SERVER_NAME, version: DEFAULT_VERSION } },
-      });
+        expect(exitResult).toEqual({ code: 0, signal: null });
+        expect(stderrChunks.join("")).toBe("");
+        const lines = stdoutChunks.join("").trim().split("\n");
+        expect(lines).toHaveLength(1);
+        expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { serverInfo: { name: SERVER_NAME, version: DEFAULT_VERSION } },
+        });
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      }
     },
   );
 

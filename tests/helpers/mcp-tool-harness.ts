@@ -20,6 +20,7 @@ import {
   type ToolContext,
   type ToolPack,
 } from "../../src/core/registry.js";
+import { STATUS_RESOURCE_URI, type ServerStatusPayload } from "../../src/server.js";
 
 export function loadJsonFixture(relativePath: string): unknown {
   const url = new URL(`../fixtures/${relativePath}`, import.meta.url);
@@ -69,6 +70,26 @@ export function getToolText(result: ToolCallOutput): string {
 
 export function parseToolPayload<T = Record<string, unknown>>(result: ToolCallOutput): T {
   return JSON.parse(getToolText(result)) as T;
+}
+
+export async function readStatusResource(client: Client): Promise<{
+  uri: string;
+  mimeType: string | undefined;
+  rawText: string;
+  payload: ServerStatusPayload;
+}> {
+  const result = await client.readResource({ uri: STATUS_RESOURCE_URI });
+  expect(result.contents).toHaveLength(1);
+  const first = result.contents[0];
+  if (!first || !("text" in first) || typeof first.text !== "string") {
+    throw new Error("Expected de://status resource to return a text content block.");
+  }
+  return {
+    uri: first.uri,
+    mimeType: first.mimeType,
+    rawText: first.text,
+    payload: JSON.parse(first.text) as ServerStatusPayload,
+  };
 }
 
 export type CreateToolHarnessOptions = (
