@@ -1,0 +1,155 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/poll"
+    },
+    "status": "ok",
+    "status_message": "",
+    "result": {
+      "entity_id": "6844",
+      "entity_type": "node"
+    }
+  },
+  "data": {
+    "id": 6844,
+    "entity_type": "node",
+    "label": "Ablehnung eines Antrags der Linken zur Altersteilzeit (Beschlussempfehlung)",
+    "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6844",
+    "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/bundestag/21/abstimmungen/ablehnung-eines-antrags-der-linken-zur-altersteilzeit-beschlussempfehlung",
+    "field_accepted": true,
+    "field_committees": [
+      {
+        "id": 6081,
+        "entity_type": "node",
+        "label": "Ausschuss für Arbeit und Soziales",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/committees/6081"
+      }
+    ],
+    "field_intro": "<p>Der Bundestag hat über <a href=\"https://www.bundestag.de\">mehrere Anträge</a> zur Altersteilzeit abgestimmt.&nbsp;</p><p>Die Beschlussempfehlung wurde mit Mehrheit <strong>angenommen</strong>.</p>",
+    "field_legislature": {
+      "id": 161,
+      "entity_type": "parliament_period",
+      "label": "Bundestag 2025 - 2029",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/161"
+    },
+    "field_poll_date": "2026-12-18",
+    "field_related_links": [
+      {
+        "uri": "entity:node/4907",
+        "title": "Namentliche Abstimmungen: ABC der wichtigsten Begriffe"
+      }
+    ],
+    "field_topics": [
+      {
+        "id": 2,
+        "entity_type": "taxonomy_term",
+        "label": "Arbeit und Beschäftigung"
+      },
+      {
+        "id": 16,
+        "entity_type": "taxonomy_term",
+        "label": "Gesellschaftspolitik, soziale Gruppen"
+      }
+    ],
+    "related_data": {
+      "votes": [
+        {
+          "id": 698597,
+          "entity_type": "vote",
+          "label": "Sanae Abdi - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "mandate": {
+            "id": 68376,
+            "label": "Sanae Abdi (Bundestag 2025 - 2029)"
+          },
+          "poll": {
+            "id": 6844,
+            "label": "Ablehnung eines Antrags der Linken zur Altersteilzeit (Beschlussempfehlung)"
+          },
+          "vote": "yes",
+          "reason_no_show": null,
+          "reason_no_show_other": null,
+          "fraction": {
+            "id": 425,
+            "label": "SPD (Bundestag 2025 - 2029)"
+          }
+        },
+        {
+          "id": 698598,
+          "entity_type": "vote",
+          "label": "Knut Abraham - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "mandate": {
+            "id": 68377,
+            "label": "Knut Abraham (Bundestag 2025 - 2029)"
+          },
+          "poll": {
+            "id": 6844,
+            "label": "Ablehnung eines Antrags der Linken zur Altersteilzeit (Beschlussempfehlung)"
+          },
+          "vote": "yes",
+          "reason_no_show": null,
+          "reason_no_show_other": null,
+          "fraction": {
+            "id": 421,
+            "label": "CDU/CSU (Bundestag 2025 - 2029)"
+          }
+        },
+        {
+          "id": 698599,
+          "entity_type": "vote",
+          "label": "Doris Achelwilm - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "mandate": {
+            "id": 68378,
+            "label": "Doris Achelwilm (Bundestag 2025 - 2029)"
+          },
+          "poll": {
+            "id": 6844,
+            "label": "Ablehnung eines Antrags der Linken zur Altersteilzeit (Beschlussempfehlung)"
+          },
+          "vote": "no",
+          "reason_no_show": null,
+          "reason_no_show_other": null,
+          "fraction": {
+            "id": 422,
+            "label": "Die Linke (Bundestag 2025 - 2029)"
+          }
+        },
+        {
+          "id": 698600,
+          "entity_type": "vote",
+          "label": "Hannes Gnauck - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "vote": "yes",
+          "reason_no_show": null,
+          "reason_no_show_other": null
+        },
+        {
+          "id": 698601,
+          "entity_type": "vote",
+          "label": "Jan van Aken - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "vote": "no",
+          "reason_no_show": null,
+          "reason_no_show_other": null
+        },
+        {
+          "id": 698602,
+          "entity_type": "vote",
+          "label": "Britta Haßelmann - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "vote": "abstain",
+          "reason_no_show": null,
+          "reason_no_show_other": null
+        },
+        {
+          "id": 698603,
+          "entity_type": "vote",
+          "label": "Katharina Dröge - Ablehnung eines Antrags der Linken zur Altersteilzeit",
+          "vote": "no_show",
+          "reason_no_show": "maternity_protection",
+          "reason_no_show_other": null
+        }
+      ]
+    }
+  }
+}

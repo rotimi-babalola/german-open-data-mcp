@@ -7,124 +7,16 @@ import {
   type CommitteesListResponseData,
   type PoliticianDetailResponseData,
   type PoliticiansListResponseData,
-  type PoliticiansVotesResponseData,
 } from "../../../src/packs/business-civic/abgeordnetenwatch.js";
 import {
-  createToolTestHarness,
-  getToolText,
-  jsonResponse,
-  loadJsonFixture,
-  parseToolPayload,
-} from "../../helpers/mcp-tool-harness.js";
-
-interface PoliticiansVotesEnvelope<T = PoliticiansVotesResponseData> {
-  source: string;
-  cached: boolean;
-  retrievedAt: string;
-  truncated?: boolean;
-  data: T;
-}
-
-interface ErrorEnvelope {
-  source?: string;
-  retrievedAt: string;
-  error: {
-    code: string;
-    message: string;
-    hint: string;
-    status?: number;
-    host?: string;
-    retryAfterSeconds?: number;
-    issues?: Array<{ path: string; message: string }>;
-  };
-}
-
-const FIXTURES = {
-  politicians: loadJsonFixture("business-civic/abgeordnetenwatch-politicians.json"),
-  politicianDetail: loadJsonFixture("business-civic/abgeordnetenwatch-politician-detail.json"),
-  committees: loadJsonFixture("business-civic/abgeordnetenwatch-committees.json"),
-  apiError: loadJsonFixture("business-civic/abgeordnetenwatch-error.json"),
-};
-
-function createAbgeordnetenwatchHarness() {
-  return createToolTestHarness({
-    packId: "civic",
-    tools: [politiciansVotesTool],
-    serverName: "test-civic-abgeordnetenwatch",
-  });
-}
-
-type AbgeordnetenwatchHarness = Awaited<ReturnType<typeof createAbgeordnetenwatchHarness>>;
-
-function createAbgeordnetenwatchFetchMock(responder?: (url: URL) => Promise<Response>) {
-  const requestedUrls: string[] = [];
-
-  const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
-    const url = new URL(String(input));
-    requestedUrls.push(url.toString());
-
-    if (url.origin !== "https://www.abgeordnetenwatch.de") {
-      return Promise.reject(new Error(`Unexpected origin: ${url.origin}`));
-    }
-    if (responder !== undefined) {
-      return responder(url);
-    }
-    if (url.pathname === "/api/v2/politicians") {
-      return Promise.resolve(jsonResponse(FIXTURES.politicians));
-    }
-    if (/^\/api\/v2\/politicians\/\d+$/.test(url.pathname)) {
-      return Promise.resolve(jsonResponse(FIXTURES.politicianDetail));
-    }
-    if (url.pathname === "/api/v2/committees") {
-      return Promise.resolve(jsonResponse(FIXTURES.committees));
-    }
-    return Promise.resolve(jsonResponse({ message: "not found" }, 404));
-  });
-
-  return { fetchMock, requestedUrls };
-}
-
-type AbgeordnetenwatchFetchMock = ReturnType<typeof createAbgeordnetenwatchFetchMock>;
-
-async function withAbgeordnetenwatchHarness(
-  fn: (harness: AbgeordnetenwatchHarness, net: AbgeordnetenwatchFetchMock) => Promise<void>,
-  responder?: (url: URL) => Promise<Response>,
-): Promise<void> {
-  const net = createAbgeordnetenwatchFetchMock(responder);
-  vi.stubGlobal("fetch", net.fetchMock);
-  const harness = await createAbgeordnetenwatchHarness();
-  try {
-    await fn(harness, net);
-  } finally {
-    await harness.close();
-  }
-}
-
-function callPoliticiansVotes(harness: AbgeordnetenwatchHarness, args: Record<string, unknown>) {
-  return harness.client.callTool({ name: "de_politicians_votes", arguments: args });
-}
-
-async function callPoliticiansVotesOk<T = PoliticiansVotesResponseData>(
-  harness: AbgeordnetenwatchHarness,
-  args: Record<string, unknown>,
-): Promise<PoliticiansVotesEnvelope<T>> {
-  const result = await callPoliticiansVotes(harness, args);
-  expect(result.isError).toBeUndefined();
-  return parseToolPayload<PoliticiansVotesEnvelope<T>>(result);
-}
-
-function expectAbgeordnetenwatchError(
-  result:
-    | Awaited<ReturnType<typeof callPoliticiansVotes>>
-    | Awaited<ReturnType<typeof politiciansVotesTool.execute>>,
-  expectedCode: string,
-): ErrorEnvelope["error"] {
-  expect(result.isError).toBe(true);
-  const payload = parseToolPayload<ErrorEnvelope>(result);
-  expect(payload.source).toBe(ABGEORDNETENWATCH_SOURCE);
-  expect(payload.error.code).toBe(expectedCode);
-  return payload.error;
-}
+  ABGEORDNETENWATCH_FIXTURES,
+  callPoliticiansVotes,
+  callPoliticiansVotesOk,
+  expectAbgeordnetenwatchError,
+  withAbgeordnetenwatchHarness,
+  type PoliticiansVotesEnvelope,
+} from "../../helpers/abgeordnetenwatch-test-helpers.js";
+import { getToolText, jsonResponse, parseToolPayload } from "../../helpers/mcp-tool-harness.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -146,6 +38,7 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
       expect(Object.keys(props ?? {}).sort()).toEqual([
         "limit",
         "politicianId",
+        "pollId",
         "query",
         "resource",
       ]);
@@ -572,8 +465,8 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
       () => {
         attempts += 1;
         return attempts === 1
-          ? Promise.resolve(jsonResponse(FIXTURES.apiError))
-          : Promise.resolve(jsonResponse(FIXTURES.politicians));
+          ? Promise.resolve(jsonResponse(ABGEORDNETENWATCH_FIXTURES.apiError))
+          : Promise.resolve(jsonResponse(ABGEORDNETENWATCH_FIXTURES.politicians));
       },
     );
   });
@@ -642,7 +535,7 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
   });
 
   it.each<[string, Record<string, unknown>, string]>([
-    ["unknown resource", { resource: "polls" }, "resource"],
+    ["unknown resource", { resource: "parties" }, "resource"],
     ["empty resource string", { resource: "" }, "resource"],
     ["blank whitespace query", { resource: "politicians", query: "   " }, "query"],
     ["query over 200 characters", { resource: "politicians", query: "a".repeat(201) }, "200"],
@@ -657,9 +550,25 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
       { resource: "committees", politicianId: 139064 },
       "committees",
     ],
+    ["pollId 0", { resource: "polls", pollId: 0 }, "pollId"],
+    ["negative pollId", { resource: "polls", pollId: -1 }, "pollId"],
+    ["non-integer pollId", { resource: "polls", pollId: 1.5 }, "pollId"],
+    ["pollId passed with committees", { resource: "committees", pollId: 6844 }, "committees"],
+    [
+      "politicianId and pollId passed with committees",
+      { resource: "committees", politicianId: 139064, pollId: 6844 },
+      "committees",
+    ],
+    ["pollId passed alone with politicians", { resource: "politicians", pollId: 6844 }, "polls"],
     [
       "query combined with politicianId",
       { resource: "politicians", query: "Habeck", politicianId: 139064 },
+      "query",
+    ],
+    ["query combined with pollId", { resource: "polls", query: "Rente", pollId: 6844 }, "query"],
+    [
+      "query combined with politicianId and pollId",
+      { resource: "polls", query: "Rente", politicianId: 139064, pollId: 6844 },
       "query",
     ],
   ])("rejects invalid input (%s) pre-network with INVALID_INPUT", async (_label, args, token) => {
@@ -678,6 +587,8 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
   it.each<[string, Record<string, unknown>]>([
     ["missing resource", {}],
     ["NaN politicianId", { resource: "politicians", politicianId: Number.NaN }],
+    ["NaN pollId", { resource: "polls", pollId: Number.NaN }],
+    ["Infinity pollId", { resource: "polls", pollId: Number.POSITIVE_INFINITY }],
     ["Infinity limit", { resource: "politicians", limit: Number.POSITIVE_INFINITY }],
   ])("rejects %s pre-network via defineTool with INVALID_INPUT", async (_label, args) => {
     await withAbgeordnetenwatchHarness(async (harness, { fetchMock }) => {
@@ -812,6 +723,24 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
       {
         meta: { status: "ok", status_message: "" },
         data: [{ id: "bad", label: "Umweltausschuss" }],
+      },
+    ],
+    [
+      "polls list with non-array data",
+      { resource: "polls" },
+      { meta: { status: "ok", status_message: "" }, data: { id: 6844 } },
+    ],
+    [
+      "poll detail missing usable title",
+      { resource: "polls", pollId: 6844 },
+      { meta: { status: "ok", status_message: "" }, data: { id: 6844, label: "   " } },
+    ],
+    [
+      "votes list with unrecognized vote enum value",
+      { resource: "polls", politicianId: 139064, pollId: 6170 },
+      {
+        meta: { status: "ok", status_message: "" },
+        data: [{ id: 1, vote: "maybe", poll: { id: 6170 } }],
       },
     ],
   ])("maps malformed %s to UPSTREAM_SCHEMA_ERROR", async (_label, args, badPayload) => {
