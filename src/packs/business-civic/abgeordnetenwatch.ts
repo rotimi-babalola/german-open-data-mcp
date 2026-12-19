@@ -1,17 +1,17 @@
 import { z } from "zod";
 import { UpstreamHttpError } from "../../core/errors.js";
 import { formatToolError, formatToolResult } from "../../core/format.js";
-import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
+import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 import {
   ABGEORDNETENWATCH_RESOURCES,
-  createAbgeordnetenwatchEnvelopeSchema,
+  committeesListEnvelopeSchema,
   extractTotalAvailable,
   normalizeCommitteeList,
   normalizePoliticianDetail,
   normalizePoliticianList,
-  rawCommitteeSchema,
-  rawPoliticianDetailSchema,
-  rawPoliticianSchema,
+  politicianDetailEnvelopeSchema,
+  politiciansListEnvelopeSchema,
+  type AbgeordnetenwatchMeta,
   type AbgeordnetenwatchResource,
   type CommitteesListResponseData,
   type NormalizedCommitteeSummary,
@@ -21,6 +21,8 @@ import {
   type PoliticianDetailResponseData,
   type PoliticiansListResponseData,
   type PoliticiansVotesResponseData,
+  type RawCommittee,
+  type RawPolitician,
 } from "./abgeordnetenwatch-normalize.js";
 
 export {
@@ -49,6 +51,10 @@ export const ABGEORDNETENWATCH_RANGE_END = 25;
 // rejected by upstream with meta.status: "error").
 const POLITICIAN_DETAIL_RELATED_DATA = "all_candidacies_mandates";
 
+const POLITICIAN_ID_ERROR = "politicianId must be a positive integer (>= 1).";
+const LIMIT_TYPE_ERROR = `limit must be an integer between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`;
+const LIMIT_RANGE_ERROR = `limit must be between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`;
+
 const politiciansVotesInputShape = {
   resource: z
     .string()
@@ -73,10 +79,21 @@ const politiciansVotesInputShape = {
     ),
 };
 
-type ValidatedPoliticiansVotesInput =
-  | { resource: "politicians"; mode: "detail"; politicianId: number; limit: number }
-  | { resource: "politicians"; mode: "list"; query?: string; limit: number }
-  | { resource: "committees"; mode: "list"; query?: string; limit: number };
+interface PoliticianDetailInput {
+  resource: "politicians";
+  mode: "detail";
+  politicianId: number;
+  limit: number;
+}
+
+interface ListResourceInput {
+  resource: AbgeordnetenwatchResource;
+  mode: "list";
+  query?: string;
+  limit: number;
+}
+
+type ValidatedPoliticiansVotesInput = PoliticianDetailInput | ListResourceInput;
 
 const validatedPoliticiansVotesInputSchema = z
   .object({
@@ -95,22 +112,17 @@ const validatedPoliticiansVotesInputSchema = z
       )
       .optional(),
     politicianId: z
-      .number({ invalid_type_error: "politicianId must be a positive integer (>= 1)." })
-      .finite("politicianId must be a positive integer (>= 1).")
-      .int("politicianId must be a positive integer (>= 1).")
-      .min(1, "politicianId must be a positive integer (>= 1).")
+      .number({ invalid_type_error: POLITICIAN_ID_ERROR })
+      .finite(POLITICIAN_ID_ERROR)
+      .int(POLITICIAN_ID_ERROR)
+      .min(1, POLITICIAN_ID_ERROR)
       .optional(),
     limit: z
-      .number({
-        invalid_type_error: `limit must be an integer between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`,
-      })
-      .finite(`limit must be an integer between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`)
-      .int(`limit must be an integer between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`)
-      .min(1, `limit must be between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`)
-      .max(
-        MAX_ABGEORDNETENWATCH_LIMIT,
-        `limit must be between 1 and ${MAX_ABGEORDNETENWATCH_LIMIT}.`,
-      )
+      .number({ invalid_type_error: LIMIT_TYPE_ERROR })
+      .finite(LIMIT_TYPE_ERROR)
+      .int(LIMIT_TYPE_ERROR)
+      .min(1, LIMIT_RANGE_ERROR)
+      .max(MAX_ABGEORDNETENWATCH_LIMIT, LIMIT_RANGE_ERROR)
       .optional()
       .default(DEFAULT_ABGEORDNETENWATCH_LIMIT),
   })
@@ -150,24 +162,15 @@ const validatedPoliticiansVotesInputSchema = z
       };
     }
 
-    if (data.resource === "committees") {
-      return {
-        resource: "committees",
-        mode: "list",
-        ...(data.query !== undefined ? { query: data.query } : {}),
-        limit: data.limit,
-      };
-    }
-
     return {
-      resource: "politicians",
+      resource: data.resource,
       mode: "list",
       ...(data.query !== undefined ? { query: data.query } : {}),
       limit: data.limit,
     };
   });
 
-function buildCollectionUrl(endpoint: "politicians" | "committees", query?: string): string {
+function buildCollectionUrl(endpoint: AbgeordnetenwatchResource, query?: string): string {
   const url = new URL(`${ABGEORDNETENWATCH_API_BASE_URL}/${endpoint}`);
   url.searchParams.set("range_start", "0");
   url.searchParams.set("range_end", String(ABGEORDNETENWATCH_RANGE_END));
@@ -175,6 +178,89 @@ function buildCollectionUrl(endpoint: "politicians" | "committees", query?: stri
     url.searchParams.set("label[cn]", query);
   }
   return url.toString();
+}
+
+interface ListResourceSpec<TRaw, TNormalized, TResource extends AbgeordnetenwatchResource> {
+  readonly resource: TResource;
+  readonly schema: z.ZodType<{ meta: AbgeordnetenwatchMeta; data: TRaw[] }, z.ZodTypeDef, unknown>;
+  readonly normalize: (items: readonly TRaw[]) => TNormalized[];
+}
+
+const LIST_RESOURCE_SPECS = {
+  politicians: {
+    resource: "politicians",
+    schema: politiciansListEnvelopeSchema,
+    normalize: normalizePoliticianList,
+  } satisfies ListResourceSpec<RawPolitician, NormalizedPoliticianSummary, "politicians">,
+  committees: {
+    resource: "committees",
+    schema: committeesListEnvelopeSchema,
+    normalize: normalizeCommitteeList,
+  } satisfies ListResourceSpec<RawCommittee, NormalizedCommitteeSummary, "committees">,
+} as const;
+
+async function executePoliticianDetail(input: PoliticianDetailInput, ctx: ToolContext) {
+  const url = `${ABGEORDNETENWATCH_API_BASE_URL}/politicians/${input.politicianId}?related_data=${POLITICIAN_DETAIL_RELATED_DATA}`;
+  try {
+    const response = await ctx.http.fetchJson(url, {
+      schema: politicianDetailEnvelopeSchema,
+      ttlSeconds: ABGEORDNETENWATCH_CACHE_TTL_SECONDS,
+    });
+    const { politician, mandates: allMandates } = normalizePoliticianDetail(response.data.data);
+    const mandates = allMandates.slice(0, input.limit);
+
+    return formatToolResult({
+      source: ABGEORDNETENWATCH_SOURCE,
+      retrievedAt: response.retrievedAt,
+      cached: response.cached,
+      maxResponseChars: ctx.config.maxResponseChars,
+      data: {
+        resource: "politicians",
+        mode: "detail",
+        politician,
+        mandateCount: allMandates.length,
+        mandates,
+      } satisfies PoliticianDetailResponseData,
+    });
+  } catch (error: unknown) {
+    if (error instanceof UpstreamHttpError && error.status === 404) {
+      return formatToolError(error, {
+        source: ABGEORDNETENWATCH_SOURCE,
+        hint: `No politician found with politicianId ${input.politicianId}. Search by name first using resource: "politicians" with query.`,
+        maxResponseChars: ctx.config.maxResponseChars,
+      });
+    }
+    throw error;
+  }
+}
+
+async function executeListResource<TRaw, TNormalized, TResource extends AbgeordnetenwatchResource>(
+  spec: ListResourceSpec<TRaw, TNormalized, TResource>,
+  input: ListResourceInput,
+  ctx: ToolContext,
+) {
+  const url = buildCollectionUrl(spec.resource, input.query);
+  const response = await ctx.http.fetchJson(url, {
+    schema: spec.schema,
+    ttlSeconds: ABGEORDNETENWATCH_CACHE_TTL_SECONDS,
+  });
+  const items = spec.normalize(response.data.data).slice(0, input.limit);
+  const totalAvailable = extractTotalAvailable(response.data.meta);
+
+  return formatToolResult({
+    source: ABGEORDNETENWATCH_SOURCE,
+    retrievedAt: response.retrievedAt,
+    cached: response.cached,
+    maxResponseChars: ctx.config.maxResponseChars,
+    data: {
+      resource: spec.resource,
+      mode: "list" as const,
+      ...(input.query !== undefined ? { query: input.query } : {}),
+      ...(totalAvailable !== undefined ? { totalAvailable } : {}),
+      count: items.length,
+      items,
+    },
+  });
 }
 
 export const politiciansVotesTool = defineTool({
@@ -188,89 +274,12 @@ export const politiciansVotesTool = defineTool({
   validateInput: validatedPoliticiansVotesInputSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    if (input.resource === "politicians" && input.mode === "detail") {
-      const url = `${ABGEORDNETENWATCH_API_BASE_URL}/politicians/${input.politicianId}?related_data=${POLITICIAN_DETAIL_RELATED_DATA}`;
-      try {
-        const response = await ctx.http.fetchJson(url, {
-          schema: createAbgeordnetenwatchEnvelopeSchema(rawPoliticianDetailSchema, url),
-          ttlSeconds: ABGEORDNETENWATCH_CACHE_TTL_SECONDS,
-        });
-        const { politician, mandates: allMandates } = normalizePoliticianDetail(response.data.data);
-        const mandates = allMandates.slice(0, input.limit);
-
-        return formatToolResult({
-          source: ABGEORDNETENWATCH_SOURCE,
-          retrievedAt: response.retrievedAt,
-          cached: response.cached,
-          maxResponseChars: ctx.config.maxResponseChars,
-          data: {
-            resource: "politicians",
-            mode: "detail",
-            politician,
-            mandateCount: allMandates.length,
-            mandates,
-          } satisfies PoliticianDetailResponseData,
-        });
-      } catch (error: unknown) {
-        if (error instanceof UpstreamHttpError && error.status === 404) {
-          return formatToolError(error, {
-            source: ABGEORDNETENWATCH_SOURCE,
-            hint: `No politician found with politicianId ${input.politicianId}. Search by name first using resource: "politicians" with query.`,
-            maxResponseChars: ctx.config.maxResponseChars,
-          });
-        }
-        throw error;
-      }
+    if (input.mode === "detail") {
+      return executePoliticianDetail(input, ctx);
     }
-
     if (input.resource === "committees") {
-      const url = buildCollectionUrl("committees", input.query);
-      const response = await ctx.http.fetchJson(url, {
-        schema: createAbgeordnetenwatchEnvelopeSchema(z.array(rawCommitteeSchema), url),
-        ttlSeconds: ABGEORDNETENWATCH_CACHE_TTL_SECONDS,
-      });
-      const normalized = normalizeCommitteeList(response.data.data);
-      const items = normalized.slice(0, input.limit);
-      const totalAvailable = extractTotalAvailable(response.data.meta);
-
-      return formatToolResult({
-        source: ABGEORDNETENWATCH_SOURCE,
-        retrievedAt: response.retrievedAt,
-        cached: response.cached,
-        maxResponseChars: ctx.config.maxResponseChars,
-        data: {
-          resource: "committees",
-          mode: "list",
-          ...(input.query !== undefined ? { query: input.query } : {}),
-          ...(totalAvailable !== undefined ? { totalAvailable } : {}),
-          count: items.length,
-          items,
-        } satisfies CommitteesListResponseData,
-      });
+      return executeListResource(LIST_RESOURCE_SPECS.committees, input, ctx);
     }
-
-    const url = buildCollectionUrl("politicians", input.query);
-    const response = await ctx.http.fetchJson(url, {
-      schema: createAbgeordnetenwatchEnvelopeSchema(z.array(rawPoliticianSchema), url),
-      ttlSeconds: ABGEORDNETENWATCH_CACHE_TTL_SECONDS,
-    });
-    const normalized = normalizePoliticianList(response.data.data);
-    const items = normalized.slice(0, input.limit);
-    const totalAvailable = extractTotalAvailable(response.data.meta);
-
-    return formatToolResult({
-      source: ABGEORDNETENWATCH_SOURCE,
-      retrievedAt: response.retrievedAt,
-      cached: response.cached,
-      maxResponseChars: ctx.config.maxResponseChars,
-      data: {
-        resource: "politicians",
-        mode: "list",
-        ...(input.query !== undefined ? { query: input.query } : {}),
-        ...(totalAvailable !== undefined ? { totalAvailable } : {}),
-        count: items.length,
-        items,
-      } satisfies PoliticiansListResponseData,
-    });
+    return executeListResource(LIST_RESOURCE_SPECS.politicians, input, ctx);
   },
 });

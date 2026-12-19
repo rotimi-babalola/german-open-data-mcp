@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { UpstreamHttpError } from "../../core/errors.js";
-import { compareCodeUnits } from "../../core/text.js";
+import { compareCodeUnits, normalizeHttpUrl } from "../../core/text.js";
 
 export const ABGEORDNETENWATCH_RESOURCES = ["politicians", "committees"] as const;
 export type AbgeordnetenwatchResource = (typeof ABGEORDNETENWATCH_RESOURCES)[number];
@@ -67,10 +67,10 @@ export type PoliticiansVotesResponseData =
   PoliticiansListResponseData | PoliticianDetailResponseData | CommitteesListResponseData;
 
 const SOFT_HYPHEN_REGEX = /\u00ad/g;
+const BAD_PARAM_MESSAGE_REGEX =
+  /\bnot\s+valid\b|\binvalid\b|\bunknown\s+param|\bno\s+related\s+data\b|\brelated\s+data\b|\bbad\s+request\b|\bparameter/i;
 const NOT_FOUND_MESSAGE_REGEX =
   /\bnot\s+found\b|\bno\s+[a-z_ -]*entity(?:\s+with\s+id)?\b|\bdoes\s+not\s+exist\b|\bexistiert\s+nicht\b/i;
-const BAD_PARAM_MESSAGE_REGEX =
-  /\bnot\s+valid\b|\binvalid\b|\bunknown\s+param|\bno\s+related\s+data\b|\bbad\s+request\b|\bparameter/i;
 const FOUR_DIGIT_YEAR_REGEX = /\b(?:19|20|21)\d{2}\b/g;
 
 export function cleanAbgeordnetenwatchText(raw: string | null | undefined): string | undefined {
@@ -79,21 +79,6 @@ export function cleanAbgeordnetenwatchText(raw: string | null | undefined): stri
   }
   const cleaned = raw.replace(SOFT_HYPHEN_REGEX, "").replace(/\s+/g, " ").trim();
   return cleaned.length > 0 ? cleaned : undefined;
-}
-
-function normalizeHttpUrl(raw: string | null | undefined): string | undefined {
-  const cleaned = cleanAbgeordnetenwatchText(raw);
-  if (cleaned === undefined) {
-    return undefined;
-  }
-  try {
-    const parsed = new URL(cleaned);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.toString()
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function normalizeNonNegativeCount(raw: number | string | null | undefined): number {
@@ -112,11 +97,11 @@ function normalizeNonNegativeCount(raw: number | string | null | undefined): num
 
 function mapAbgeordnetenwatchErrorStatus(statusMessage: string | undefined): number {
   if (statusMessage !== undefined) {
-    if (NOT_FOUND_MESSAGE_REGEX.test(statusMessage)) {
-      return 404;
-    }
     if (BAD_PARAM_MESSAGE_REGEX.test(statusMessage)) {
       return 400;
+    }
+    if (NOT_FOUND_MESSAGE_REGEX.test(statusMessage)) {
+      return 404;
     }
   }
   return 502;
@@ -125,7 +110,6 @@ function mapAbgeordnetenwatchErrorStatus(statusMessage: string | undefined): num
 function buildAbgeordnetenwatchApiError(
   status: string,
   rawStatusMessage: string | null | undefined,
-  url: string,
 ): UpstreamHttpError {
   const statusMessage = cleanAbgeordnetenwatchText(rawStatusMessage);
   const httpStatus = mapAbgeordnetenwatchErrorStatus(statusMessage);
@@ -133,7 +117,7 @@ function buildAbgeordnetenwatchApiError(
     statusMessage !== undefined
       ? `Abgeordnetenwatch API error (${status}): ${statusMessage}`
       : `Abgeordnetenwatch API returned non-ok status '${status}'.`;
-  return new UpstreamHttpError(httpStatus, message, { url });
+  return new UpstreamHttpError(httpStatus, message);
 }
 
 const metaResultSchema = z.object({
@@ -158,7 +142,6 @@ export type AbgeordnetenwatchMeta = z.infer<typeof abgeordnetenwatchMetaSchema>;
 
 export function createAbgeordnetenwatchEnvelopeSchema<T>(
   dataSchema: z.ZodType<T, z.ZodTypeDef, unknown>,
-  url: string,
 ) {
   return z
     .object({
@@ -167,11 +150,7 @@ export function createAbgeordnetenwatchEnvelopeSchema<T>(
     })
     .transform((envelope, ctx): { meta: AbgeordnetenwatchMeta; data: T } => {
       if (envelope.meta.status.toLowerCase() !== "ok") {
-        throw buildAbgeordnetenwatchApiError(
-          envelope.meta.status,
-          envelope.meta.status_message,
-          url,
-        );
+        throw buildAbgeordnetenwatchApiError(envelope.meta.status, envelope.meta.status_message);
       }
 
       const parsedData = dataSchema.safeParse(envelope.data);
@@ -235,30 +214,7 @@ type RawMandate = z.infer<typeof rawMandateSchema>;
 
 const rawPoliticianRelatedDataSchema = z.object({
   all_candidacies_mandates: z.array(rawMandateSchema.nullish()).nullish(),
-  candidacies_mandates: z.array(rawMandateSchema.nullish()).nullish(),
-  mandates: z.array(rawMandateSchema.nullish()).nullish(),
 });
-
-export const rawPoliticianDetailSchema = rawPoliticianSchema
-  .extend({
-    related_data: z.preprocess(preprocessEmptyPhpArray, rawPoliticianRelatedDataSchema.nullish()),
-  })
-  .refine(
-    (raw) => resolvePoliticianName(raw) !== undefined,
-    "Politician detail payload must include a non-empty label or first_name/last_name.",
-  );
-
-export type RawPoliticianDetail = z.infer<typeof rawPoliticianDetailSchema>;
-
-export const rawCommitteeSchema = z.object({
-  id: z.number().int().positive(),
-  label: z.string().nullish(),
-  abgeordnetenwatch_url: z.string().nullish(),
-  field_legislature: labeledRefSchema.nullish(),
-  field_topics: z.array(labeledRefSchema.nullish()).nullish(),
-});
-
-export type RawCommittee = z.infer<typeof rawCommitteeSchema>;
 
 function resolvePoliticianName(raw: RawPolitician): string | undefined {
   const fromLabel = cleanAbgeordnetenwatchText(raw.label);
@@ -272,14 +228,53 @@ function resolvePoliticianName(raw: RawPolitician): string | undefined {
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-function normalizePoliticianBase(
+export const rawPoliticianDetailSchema = rawPoliticianSchema
+  .extend({
+    related_data: z.preprocess(preprocessEmptyPhpArray, rawPoliticianRelatedDataSchema.nullish()),
+  })
+  .transform((raw, ctx) => {
+    const resolvedName = resolvePoliticianName(raw);
+    if (resolvedName === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["label"],
+        message:
+          "Politician detail payload must include a non-empty label or first_name/last_name.",
+      });
+      return z.NEVER;
+    }
+    return {
+      ...raw,
+      resolvedName,
+    };
+  });
+
+export type RawPoliticianDetail = z.output<typeof rawPoliticianDetailSchema>;
+
+export const rawCommitteeSchema = z.object({
+  id: z.number().int().positive(),
+  label: z.string().nullish(),
+  abgeordnetenwatch_url: z.string().nullish(),
+  field_legislature: labeledRefSchema.nullish(),
+  field_topics: z.array(labeledRefSchema.nullish()).nullish(),
+});
+
+export type RawCommittee = z.infer<typeof rawCommitteeSchema>;
+
+export const politiciansListEnvelopeSchema = createAbgeordnetenwatchEnvelopeSchema(
+  z.array(rawPoliticianSchema),
+);
+export const politicianDetailEnvelopeSchema =
+  createAbgeordnetenwatchEnvelopeSchema(rawPoliticianDetailSchema);
+export const committeesListEnvelopeSchema = createAbgeordnetenwatchEnvelopeSchema(
+  z.array(rawCommitteeSchema),
+);
+
+function buildPoliticianFields(
   raw: RawPolitician,
+  name: string,
   includeEducation: boolean,
-): NormalizedPoliticianDetail | undefined {
-  const name = resolvePoliticianName(raw);
-  if (name === undefined) {
-    return undefined;
-  }
+): NormalizedPoliticianDetail {
   const party = cleanAbgeordnetenwatchText(raw.party?.label);
   const yearOfBirth =
     typeof raw.year_of_birth === "number" &&
@@ -289,7 +284,7 @@ function normalizePoliticianBase(
       : undefined;
   const education = includeEducation ? cleanAbgeordnetenwatchText(raw.education) : undefined;
   const occupation = cleanAbgeordnetenwatchText(raw.occupation);
-  const url = normalizeHttpUrl(raw.abgeordnetenwatch_url);
+  const url = normalizeHttpUrl(cleanAbgeordnetenwatchText(raw.abgeordnetenwatch_url));
 
   return {
     id: raw.id,
@@ -309,59 +304,57 @@ export function normalizePoliticianList(
 ): NormalizedPoliticianSummary[] {
   const items: NormalizedPoliticianSummary[] = [];
   for (const raw of rawItems) {
-    const normalized = normalizePoliticianBase(raw, false);
-    if (normalized !== undefined) {
-      items.push(normalized);
+    const name = resolvePoliticianName(raw);
+    if (name !== undefined) {
+      items.push(buildPoliticianFields(raw, name, false));
     }
   }
   return items;
 }
 
+interface FractionCandidate {
+  label: string;
+  validFrom: string;
+  validUntil: string | undefined;
+}
+
+function isPreferredFraction(candidate: FractionCandidate, current: FractionCandidate): boolean {
+  const candidateActive = candidate.validUntil === undefined;
+  const currentActive = current.validUntil === undefined;
+  if (candidateActive !== currentActive) {
+    return candidateActive;
+  }
+  if (
+    candidate.validUntil !== undefined &&
+    current.validUntil !== undefined &&
+    candidate.validUntil !== current.validUntil
+  ) {
+    return compareCodeUnits(candidate.validUntil, current.validUntil) > 0;
+  }
+  return compareCodeUnits(candidate.validFrom, current.validFrom) > 0;
+}
+
 function selectFractionLabel(memberships: RawMandate["fraction_membership"]): string | undefined {
-  if (!Array.isArray(memberships) || memberships.length === 0) {
-    return undefined;
-  }
-  const candidates = memberships
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null && entry !== undefined)
-    .map((entry) => ({
-      label:
-        cleanAbgeordnetenwatchText(entry.label) ??
-        cleanAbgeordnetenwatchText(entry.fraction?.label),
-      validFrom: cleanAbgeordnetenwatchText(entry.valid_from),
+  let best: FractionCandidate | undefined;
+  for (const entry of memberships ?? []) {
+    if (entry === null || entry === undefined) {
+      continue;
+    }
+    const label =
+      cleanAbgeordnetenwatchText(entry.label) ?? cleanAbgeordnetenwatchText(entry.fraction?.label);
+    if (label === undefined) {
+      continue;
+    }
+    const candidate: FractionCandidate = {
+      label,
+      validFrom: cleanAbgeordnetenwatchText(entry.valid_from) ?? "",
       validUntil: cleanAbgeordnetenwatchText(entry.valid_until),
-    }))
-    .filter(
-      (
-        entry,
-      ): entry is {
-        label: string;
-        validFrom: string | undefined;
-        validUntil: string | undefined;
-      } => entry.label !== undefined,
-    );
-
-  if (candidates.length === 0) {
-    return undefined;
+    };
+    if (best === undefined || isPreferredFraction(candidate, best)) {
+      best = candidate;
+    }
   }
-
-  candidates.sort((a, b) => {
-    const aActive = a.validUntil === undefined ? 1 : 0;
-    const bActive = b.validUntil === undefined ? 1 : 0;
-    if (aActive !== bActive) {
-      return bActive - aActive;
-    }
-    if (a.validUntil !== undefined && b.validUntil !== undefined && a.validUntil !== b.validUntil) {
-      return compareCodeUnits(b.validUntil, a.validUntil);
-    }
-    const aFrom = a.validFrom ?? "";
-    const bFrom = b.validFrom ?? "";
-    if (aFrom !== bFrom) {
-      return compareCodeUnits(bFrom, aFrom);
-    }
-    return 0;
-  });
-
-  return candidates[0]?.label;
+  return best?.label;
 }
 
 function extractMaxYear(text: string | undefined): number | undefined {
@@ -384,10 +377,15 @@ function extractMaxYear(text: string | undefined): number | undefined {
 
 interface SortableMandate {
   mandate: NormalizedMandate;
+  recencyYear: number;
+  periodYear: number;
   periodId: number;
-  effectiveYear: number;
 }
 
+// Pure lexicographic sort key: mandates before candidacies/unknown, then by actual recency year
+// (explicit endDate year before nominal parliamentPeriod end year, falling back to startDate year
+// or 0 for undated periods), breaking same-year ties by periodYear (so a mandate resigned during a
+// newer legislature still outranks the preceding full term), active status, dates, periodId, id.
 function compareMandates(a: SortableMandate, b: SortableMandate): number {
   const aIsMandate = a.mandate.type === "mandate" ? 1 : 0;
   const bIsMandate = b.mandate.type === "mandate" ? 1 : 0;
@@ -395,8 +393,12 @@ function compareMandates(a: SortableMandate, b: SortableMandate): number {
     return bIsMandate - aIsMandate;
   }
 
-  if (a.effectiveYear !== b.effectiveYear) {
-    return b.effectiveYear - a.effectiveYear;
+  if (a.recencyYear !== b.recencyYear) {
+    return b.recencyYear - a.recencyYear;
+  }
+
+  if (a.periodYear !== b.periodYear) {
+    return b.periodYear - a.periodYear;
   }
 
   const aActive = a.mandate.endDate === undefined ? 1 : 0;
@@ -428,16 +430,8 @@ export function normalizePoliticianDetail(raw: RawPoliticianDetail): {
   politician: NormalizedPoliticianDetail;
   mandates: NormalizedMandate[];
 } {
-  const politician = normalizePoliticianBase(raw, true);
-  if (politician === undefined) {
-    throw new Error("Politician detail payload lacked a valid name after schema validation.");
-  }
-
-  const rawMandates =
-    raw.related_data?.all_candidacies_mandates ??
-    raw.related_data?.candidacies_mandates ??
-    raw.related_data?.mandates ??
-    [];
+  const politician = buildPoliticianFields(raw, raw.resolvedName, true);
+  const rawMandates = raw.related_data?.all_candidacies_mandates ?? [];
 
   const seenIds = new Set<number>();
   const sortable: SortableMandate[] = [];
@@ -452,15 +446,14 @@ export function normalizePoliticianDetail(raw: RawPoliticianDetail): {
     }
 
     seenIds.add(entry.id);
-    const type = cleanAbgeordnetenwatchText(entry.type)?.toLowerCase() ?? "mandate";
+    const type = cleanAbgeordnetenwatchText(entry.type)?.toLowerCase() ?? "unknown";
     const fraction = selectFractionLabel(entry.fraction_membership);
     const startDate = cleanAbgeordnetenwatchText(entry.start_date);
     const endDate = cleanAbgeordnetenwatchText(entry.end_date);
 
-    const periodYear = extractMaxYear(parliamentPeriod);
-    const effectiveYear =
-      periodYear ??
-      (endDate === undefined ? 9999 : (extractMaxYear(endDate) ?? extractMaxYear(startDate) ?? 0));
+    const periodYear = extractMaxYear(parliamentPeriod) ?? 0;
+    const recencyYear =
+      extractMaxYear(endDate) ?? (periodYear > 0 ? periodYear : (extractMaxYear(startDate) ?? 0));
     const periodId =
       typeof entry.parliament_period?.id === "number" &&
       Number.isInteger(entry.parliament_period.id)
@@ -476,8 +469,9 @@ export function normalizePoliticianDetail(raw: RawPoliticianDetail): {
         ...(startDate !== undefined ? { startDate } : {}),
         ...(endDate !== undefined ? { endDate } : {}),
       },
+      recencyYear,
+      periodYear,
       periodId,
-      effectiveYear,
     });
   }
 
@@ -500,7 +494,7 @@ export function normalizeCommitteeList(
       continue;
     }
     const legislature = cleanAbgeordnetenwatchText(raw.field_legislature?.label);
-    const url = normalizeHttpUrl(raw.abgeordnetenwatch_url);
+    const url = normalizeHttpUrl(cleanAbgeordnetenwatchText(raw.abgeordnetenwatch_url));
 
     const seenTopics = new Set<string>();
     const topics: string[] = [];

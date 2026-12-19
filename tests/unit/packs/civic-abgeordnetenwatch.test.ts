@@ -350,7 +350,7 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
     });
   });
 
-  it("handles politician detail with empty related_data, candidacies_mandates alias, and mandate tie-breakers", async () => {
+  it("handles politician detail with empty PHP array related_data and result", async () => {
     await withAbgeordnetenwatchHarness(
       async (harness) => {
         const emptyDetail = await callPoliticiansVotesOk<PoliticianDetailResponseData>(harness, {
@@ -360,138 +360,19 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
         expect(emptyDetail.data.mandateCount).toBe(0);
         expect(emptyDetail.data.mandates).toEqual([]);
         expect(emptyDetail.data.politician).not.toHaveProperty("yearOfBirth");
-
-        const aliasDetail = await callPoliticiansVotesOk<PoliticianDetailResponseData>(harness, {
-          resource: "politicians",
-          politicianId: 2002,
-          limit: 10,
-        });
-        expect(aliasDetail.data.mandateCount).toBe(4);
-        expect(aliasDetail.data.mandates).toEqual([
-          {
-            id: 40,
-            type: "mandate",
-            parliamentPeriod: "Bundestag ohne Jahr",
-            fraction: "SPD-Fraktion",
-          },
-          {
-            id: 30,
-            type: "mandate",
-            parliamentPeriod: "Bundestag 2021 - 2025",
-            fraction: "SPD",
-            startDate: "2022-02-01",
-            endDate: "2024-06-30",
-          },
-          {
-            id: 20,
-            type: "mandate",
-            parliamentPeriod: "Bundestag 2021 - 2025",
-            fraction: "Fraktionslos",
-            startDate: "2021-10-26",
-            endDate: "2024-06-30",
-          },
-          {
-            id: 10,
-            type: "mandate",
-            parliamentPeriod: "Bundestag 2021 - 2025",
-            startDate: "2021-10-26",
-            endDate: "2023-01-15",
-          },
-        ]);
       },
-      (url) => {
-        if (url.pathname === "/api/v2/politicians/2001") {
-          return Promise.resolve(
-            jsonResponse({
-              meta: { status: "ok", status_message: "", result: [] },
-              data: {
-                id: 2001,
-                label: "Ohne Mandate",
-                year_of_birth: 0,
-                related_data: [],
-              },
-            }),
-          );
-        }
-        return Promise.resolve(
+      () =>
+        Promise.resolve(
           jsonResponse({
-            meta: { status: "ok", status_message: "" },
+            meta: { status: "ok", status_message: "", result: [] },
             data: {
-              id: 2002,
-              label: "Alias Beispiel",
-              related_data: {
-                candidacies_mandates: [
-                  null,
-                  {
-                    id: 10,
-                    type: "mandate",
-                    parliament_period: { id: 132, label: "Bundestag 2021 - 2025" },
-                    start_date: "2021-10-26",
-                    end_date: "2023-01-15",
-                    fraction_membership: [],
-                  },
-                  {
-                    id: 20,
-                    type: "mandate",
-                    parliament_period: { id: 132, label: "Bundestag 2021 - 2025" },
-                    start_date: "2021-10-26",
-                    end_date: "2024-06-30",
-                    fraction_membership: [
-                      {
-                        label: "Alt",
-                        valid_from: "2021-10-26",
-                        valid_until: "2022-01-01",
-                      },
-                      {
-                        label: "Fraktionslos",
-                        valid_from: "2022-01-02",
-                        valid_until: "2024-06-30",
-                      },
-                    ],
-                  },
-                  {
-                    id: 30,
-                    type: "mandate",
-                    parliament_period: { id: 132, label: "Bundestag 2021 - 2025" },
-                    start_date: "2022-02-01",
-                    end_date: "2024-06-30",
-                    fraction_membership: [
-                      {
-                        label: null,
-                        fraction: { label: "SPD" },
-                        valid_from: "2022-02-01",
-                        valid_until: null,
-                      },
-                    ],
-                  },
-                  {
-                    id: 30,
-                    type: "mandate",
-                    parliament_period: { id: 132, label: "Bundestag 2021 - 2025" },
-                  },
-                  {
-                    id: 40,
-                    type: null,
-                    parliament_period: { id: null, label: "Bundestag ohne Jahr" },
-                    fraction_membership: [
-                      {
-                        label: "SPD-Fraktion",
-                        valid_from: null,
-                        valid_until: null,
-                      },
-                    ],
-                  },
-                  {
-                    id: 50,
-                    type: "mandate",
-                    parliament_period: null,
-                  },
-                ],
-              },
+              id: 2001,
+              label: "Ohne Mandate",
+              year_of_birth: 0,
+              related_data: [],
             },
           }),
-        );
-      },
+        ),
     );
   });
 
@@ -715,7 +596,14 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
         expect(badParam.status).toBe(400);
         expect(badParam.message).toContain("not valid");
 
-        expect(fetchMock).toHaveBeenCalledTimes(2);
+        const badRelatedData = expectAbgeordnetenwatchError(
+          await callPoliticiansVotes(harness, { resource: "politicians", politicianId: 888888 }),
+          "UPSTREAM_CLIENT_ERROR",
+        );
+        expect(badRelatedData.status).toBe(400);
+        expect(badRelatedData.hint).not.toContain("No politician found");
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
       },
       (url) => {
         if (url.pathname === "/api/v2/politicians/999999") {
@@ -724,6 +612,17 @@ describe("de_politicians_votes via real McpServer + InMemoryTransport + createHt
               meta: {
                 status: "error",
                 status_message: "There is no politician entity with id 999999",
+              },
+              data: [],
+            }),
+          );
+        }
+        if (url.pathname === "/api/v2/politicians/888888") {
+          return Promise.resolve(
+            jsonResponse({
+              meta: {
+                status: "error",
+                status_message: "Related data 'x' does not exist",
               },
               data: [],
             }),

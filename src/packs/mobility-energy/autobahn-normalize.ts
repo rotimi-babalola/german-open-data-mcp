@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { compareCodeUnits, stripHtmlToText, truncatePlainText } from "../../core/text.js";
+import {
+  compareCodeUnits,
+  normalizeHttpUrl,
+  stripHtmlToText,
+  truncatePlainText,
+} from "../../core/text.js";
 
 export const AUTOBAHN_SERVICES = [
   "roadworks",
@@ -210,19 +215,6 @@ function cleanSingleLine(raw: string | null | undefined): string | undefined {
   return stripHtmlToText(raw, { singleLine: true });
 }
 
-function normalizeHttpUrl(raw: string | null | undefined): string | undefined {
-  const clean = cleanSingleLine(raw);
-  if (clean === undefined) {
-    return undefined;
-  }
-  try {
-    const parsed = new URL(clean);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? clean : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function normalizeDescription(
   raw: ReadonlyArray<string | null | undefined> | string | null | undefined,
 ): string | undefined {
@@ -268,8 +260,8 @@ function extractWebcamFields(
   raw: RawAutobahnItem,
 ): Pick<NormalizedAutobahnItem, "operator" | "imageUrl" | "linkUrl"> {
   const operator = cleanSingleLine(raw.operator);
-  const imageUrl = normalizeHttpUrl(raw.imageurl);
-  const linkUrl = normalizeHttpUrl(raw.linkurl);
+  const imageUrl = normalizeHttpUrl(cleanSingleLine(raw.imageurl));
+  const linkUrl = normalizeHttpUrl(cleanSingleLine(raw.linkurl));
   return {
     ...(operator !== undefined ? { operator } : {}),
     ...(imageUrl !== undefined ? { imageUrl } : {}),
