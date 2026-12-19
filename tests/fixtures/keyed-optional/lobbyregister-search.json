@@ -1,0 +1,230 @@
+{
+  "$schema": "https://api.lobbyregister.bundestag.de/rest/v2/json-schemas/R2.27/API-Suche-Registereintrag-schema-R2.27.json",
+  "source": "Deutscher Bundestag, Lobbyregister für die Interessenvertretung gegenüber dem Deutschen Bundestag und der Bundesregierung",
+  "sourceUrl": "https://www.lobbyregister.bundestag.de",
+  "sourceDate": "2026-12-19T21:49:30.289+01:00",
+  "jsonDocumentationUrl": "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/open-data-1049716",
+  "searchParameters": {
+    "pointInTime": "2026-12-19T21:49:29+01:00",
+    "queryString": "Energie",
+    "sortOrder": "RELEVANCE_DESC"
+  },
+  "resultCount": 3,
+  "totalResultCount": 77,
+  "cursor": "AoQIQ9YGOnXjhcmY",
+  "nextUrl": "https://api.lobbyregister.bundestag.de/rest/v2/registerentries?q=Energie&cursor=AoQIQ9YGOnXjhcmY",
+  "results": [
+    {
+      "registerNumber": "R004184",
+      "registerEntryDetails": {
+        "registerEntryId": 85196,
+        "legislation": "GL2024",
+        "version": 11,
+        "detailsPageUrl": "https://www.lobbyregister.bundestag.de/suche/R004184/85196",
+        "pdfUrl": "https://www.lobbyregister.bundestag.de/media/ef/d9/835889/Lobbyregister-R004184.pdf",
+        "validFromDate": "2026-08-27T17:19:00.000+02:00"
+      },
+      "accountDetails": {
+        "activeLobbyist": true,
+        "firstPublicationDate": "2022-02-28T14:43:37.000+01:00",
+        "registerEntryVersions": [
+          {
+            "registerEntryId": 85196,
+            "version": 11,
+            "jsonDetailUrl": "https://www.lobbyregister.bundestag.de/sucheJson/R004184/85196"
+          },
+          {
+            "registerEntryId": 70112,
+            "version": 10,
+            "jsonDetailUrl": "https://www.lobbyregister.bundestag.de/sucheJson/R004184/70112"
+          }
+        ]
+      },
+      "lobbyistIdentity": {
+        "identity": "ORGANIZATION",
+        "name": "Bundesverband Erneuerbare Energien e.V.",
+        "legalForm": {
+          "code": "LF_EV",
+          "de": "Eingetragener Verein (e. V.)",
+          "en": "Registered association"
+        },
+        "legalFormType": {
+          "code": "JURISTIC_PERSON",
+          "de": "Juristische Person",
+          "en": "Legal person"
+        },
+        "address": {
+          "type": "NATIONAL",
+          "street": "EUREF-Campus",
+          "streetNumber": "16",
+          "zipCode": "10829",
+          "city": "Berlin"
+        },
+        "legalRepresentatives": [
+          {
+            "firstName": "Erika",
+            "lastName": "Musterfrau",
+            "function": "Präsidentin",
+            "phoneNumber": "+49301234567"
+          }
+        ]
+      },
+      "activitiesAndInterests": {
+        "activity": {
+          "code": "ACT_TRADE_ASSOC",
+          "de": "Wirtschaftsverband oder Gewerbeverband/-verein",
+          "en": "Trade and business associations"
+        },
+        "fieldsOfInterest": [
+          {
+            "code": "FOI_ENERGY_RENEWABLE",
+            "de": "Erneuerbare Energien",
+            "en": "Renewable energy"
+          },
+          {
+            "code": "FOI_ENVIRONMENT_CLIMATE",
+            "de": "Klimaschutz",
+            "en": "Climate protection"
+          },
+          {
+            "code": "FOI_ENERGY_RENEWABLE",
+            "de": "Erneuerbare Energien",
+            "en": "Renewable energy"
+          },
+          {
+            "code": "FOI_OTHER",
+            "de": "Sonstige Interessenbereiche",
+            "en": "Other areas",
+            "fieldOfInterestText": "Energiespeicher und Stromnetze"
+          }
+        ],
+        "activityDescription": "Ausführliche Tätigkeitsbeschreibung über die gesamte Energiepolitik.",
+        "legislativeProjects": [
+          {
+            "name": "Novelle des Erneuerbare-Energien-Gesetzes",
+            "printingNumber": "21/1001",
+            "documentTitle": "Entwurf eines Gesetzes zur EEG-Reform"
+          }
+        ]
+      },
+      "clientIdentity": {
+        "clientsPresent": true,
+        "clientsCount": 1,
+        "clientOrganizations": [
+          {
+            "name": "Muster Auftragsgeber GmbH",
+            "address": {
+              "city": "Hamburg"
+            }
+          }
+        ]
+      },
+      "employeesInvolvedInLobbying": {
+        "relatedFiscalYearFinished": true,
+        "relatedFiscalYearStart": "2025-01-01",
+        "relatedFiscalYearEnd": "2025-12-31",
+        "employeesCount": {
+          "from": 11,
+          "to": 20
+        },
+        "employeeFTE": 12.5
+      },
+      "financialExpenses": {
+        "relatedFiscalYearFinished": true,
+        "relatedFiscalYearStart": "2025-01-01",
+        "relatedFiscalYearEnd": "2025-12-31",
+        "financialExpensesEuro": {
+          "from": 160001,
+          "to": 170000
+        }
+      }
+    },
+    {
+      "registerNumber": "R007776",
+      "registerEntryDetails": {
+        "registerEntryId": 74086,
+        "legislation": "GL2024",
+        "version": 3,
+        "detailsPageUrl": "https://www.lobbyregister.bundestag.de/suche/R007776/74086"
+      },
+      "lobbyistIdentity": {
+        "identity": "NATURAL",
+        "naturalPersonType": {
+          "code": "OTHER",
+          "de": "Andere natürliche Person",
+          "en": "Other natural person"
+        },
+        "academicDegreeBefore": "Dr. iur.",
+        "firstName": "Herbert",
+        "lastName": "Woopen",
+        "academicDegreeAfter": "LL.M."
+      },
+      "activitiesAndInterests": {
+        "fieldsOfInterest": [
+          {
+            "code": "FOI_EU_LAWS",
+            "de": "EU-Gesetzgebung",
+            "en": "EU legislation"
+          },
+          {
+            "code": "FOI_LAW_LEGAL",
+            "de": "Rechtspolitik",
+            "en": "Legal policy"
+          }
+        ]
+      },
+      "employeesInvolvedInLobbying": {
+        "relatedFiscalYearFinished": true,
+        "relatedFiscalYearStart": "2024-07-01",
+        "relatedFiscalYearEnd": "2025-06-30",
+        "employeeFTE": 0.5
+      },
+      "financialExpenses": {
+        "relatedFiscalYearFinished": true,
+        "relatedFiscalYearStart": "2024-07-01",
+        "relatedFiscalYearEnd": "2025-06-30",
+        "financialExpensesEuro": {
+          "from": 1,
+          "to": 10000
+        }
+      }
+    },
+    {
+      "registerNumber": "R005310",
+      "registerEntryDetails": {
+        "registerEntryId": 61200,
+        "legislation": "GL2022",
+        "version": 2,
+        "detailsPageUrl": "https://www.lobbyregister.bundestag.de/suche/R005310/61200"
+      },
+      "lobbyistIdentity": {
+        "identity": "ORGANIZATION",
+        "name": "Energieberatung Nord GmbH",
+        "legalForm": {
+          "code": "LF_GMBH",
+          "de": "Gesellschaft mit beschränkter Haftung (GmbH)",
+          "en": "Limited liability company"
+        }
+      },
+      "activitiesAndInterests": {
+        "fieldsOfInterest": [
+          {
+            "code": "FOI_ENERGY_OVERALL",
+            "de": "Allgemeine Energiepolitik",
+            "en": "Energy policy"
+          }
+        ]
+      },
+      "employeesInvolvedInLobbying": {
+        "relatedFiscalYearFinished": false
+      },
+      "financialExpenses": {
+        "refuseFinancialExpensesInformation": true,
+        "refuseFinancialExpensesInformationReason": "Angabe nach § 3 Absatz 1 Nummer 6 LobbyRG verweigert.",
+        "fiscalYearCompleted": true,
+        "fiscalYearStart": "2024-01",
+        "fiscalYearEnd": "2024-12"
+      }
+    }
+  ]
+}
