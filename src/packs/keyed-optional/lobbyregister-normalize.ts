@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { truncatePlainText } from "../../core/text.js";
+import { normalizeText, truncatePlainText } from "../../core/text.js";
 
 export const LOBBYREGISTER_API_URL =
   "https://api.lobbyregister.bundestag.de/rest/v2/registerentries";
@@ -51,7 +51,6 @@ const lobbyregisterActivitiesSchema = z.object({
 });
 
 const lobbyregisterEmployeesSchema = z.object({
-  relatedFiscalYearFinished: z.boolean().nullish(),
   relatedFiscalYearStart: z.string().nullish(),
   relatedFiscalYearEnd: z.string().nullish(),
   employeesCount: lobbyregisterNumericRangeSchema.nullish(),
@@ -60,11 +59,8 @@ const lobbyregisterEmployeesSchema = z.object({
 
 const lobbyregisterFinancialExpensesSchema = z.object({
   refuseFinancialExpensesInformation: z.boolean().nullish(),
-  refuseFinancialExpensesInformationReason: z.string().nullish(),
-  relatedFiscalYearFinished: z.boolean().nullish(),
   relatedFiscalYearStart: z.string().nullish(),
   relatedFiscalYearEnd: z.string().nullish(),
-  fiscalYearCompleted: z.boolean().nullish(),
   fiscalYearStart: z.string().nullish(),
   fiscalYearEnd: z.string().nullish(),
   financialExpensesEuro: lobbyregisterNumericRangeSchema.nullish(),
@@ -118,14 +114,6 @@ export interface LobbyregisterResponseData {
   totalFound: number;
   count: number;
   entries: NormalizedLobbyistEntry[];
-}
-
-function normalizeText(value: string | null | undefined): string | undefined {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-  const collapsed = value.replace(/\s+/g, " ").trim();
-  return collapsed.length > 0 ? collapsed : undefined;
 }
 
 function formatFiscalYear(
@@ -274,8 +262,8 @@ function normalizeFinancialExpenditureRange(
   }
 
   const fiscalYear = formatFiscalYear(
-    expenses.relatedFiscalYearStart ?? expenses.fiscalYearStart,
-    expenses.relatedFiscalYearEnd ?? expenses.fiscalYearEnd,
+    normalizeText(expenses.relatedFiscalYearStart) ?? normalizeText(expenses.fiscalYearStart),
+    normalizeText(expenses.relatedFiscalYearEnd) ?? normalizeText(expenses.fiscalYearEnd),
   );
 
   if (expenses.refuseFinancialExpensesInformation === true) {
@@ -335,14 +323,4 @@ export function normalizeLobbyregisterSearch(
     count: entries.length,
     entries,
   };
-}
-
-export function reconcileTruncatedLobbyregisterResult(data: unknown): void {
-  if (data === null || typeof data !== "object") {
-    return;
-  }
-  const record = data as Record<string, unknown>;
-  if (Array.isArray(record["entries"])) {
-    record["count"] = record["entries"].length;
-  }
 }

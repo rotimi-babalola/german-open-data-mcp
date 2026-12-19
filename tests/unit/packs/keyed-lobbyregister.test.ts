@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "../../../src/core/cache.js";
+import { TtlLruCache, type CachedJsonEnvelope } from "../../../src/core/cache.js";
 import { KEY_ENV_VARS, KEY_HEADERS } from "../../../src/core/config.js";
 import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
 import {
-  LOBBYREGISTER_API_URL,
   LOBBYREGISTER_DOCS_URL,
   LOBBYREGISTER_SOURCE,
   lobbyregisterTool,
 } from "../../../src/packs/keyed-optional/lobbyregister.js";
 import {
+  createMockEdgeCache,
   createToolTestHarness,
   getToolText,
   jsonResponse,
@@ -60,15 +60,6 @@ function callLobbyregister(harness: LobbyHarness, args: Record<string, unknown> 
   return harness.client.callTool({ name: "de_lobbyregister", arguments: args });
 }
 
-function createMockEdgeCache() {
-  const store = new Map<string, Response>();
-  const match = vi.fn(async (request: Request) => store.get(request.url)?.clone());
-  const put = vi.fn(async (request: Request, response: Response) => {
-    store.set(request.url, response.clone());
-  });
-  return { cache: { match, put } satisfies EdgeCache, match, put };
-}
-
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -86,9 +77,13 @@ describe("de_lobbyregister via real McpServer + InMemoryTransport + createHttpCl
           tool: "de_lobbyregister",
           envVar: KEY_ENV_VARS.lobbyregister,
           headerName: KEY_HEADERS.lobbyregister,
-          docsUrl: LOBBYREGISTER_DOCS_URL,
+          docsUrl:
+            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/open-data-1049716",
         },
       ]);
+      expect(LOBBYREGISTER_DOCS_URL).toBe(
+        "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/open-data-1049716",
+      );
     });
   });
 
@@ -122,7 +117,9 @@ describe("de_lobbyregister via real McpServer + InMemoryTransport + createHttpCl
 
       const [rawUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       const calledUrl = new URL(rawUrl);
-      expect(calledUrl.origin + calledUrl.pathname).toBe(LOBBYREGISTER_API_URL);
+      expect(calledUrl.origin + calledUrl.pathname).toBe(
+        "https://api.lobbyregister.bundestag.de/rest/v2/registerentries",
+      );
       expect(Object.fromEntries(calledUrl.searchParams.entries())).toEqual({
         q: "Energie",
       });
@@ -359,6 +356,7 @@ describe("de_lobbyregister via real McpServer + InMemoryTransport + createHttpCl
       const text = getToolText(result);
       expect(text).toContain(KEY_HEADERS.lobbyregister);
       expect(text).toContain(KEY_ENV_VARS.lobbyregister);
+      expect(text).toContain(LOBBYREGISTER_DOCS_URL);
       const payload = parseToolPayload<{
         source: string;
         error: { code: string; status: number };

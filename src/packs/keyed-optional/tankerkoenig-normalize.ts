@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { UpstreamHttpError } from "../../core/errors.js";
 import { redactSecrets } from "../../core/redact.js";
-import { compareCodeUnits } from "../../core/text.js";
+import { compareCodeUnits, normalizeText } from "../../core/text.js";
 
 export const TANKERKOENIG_LIST_URL = "https://creativecommons.tankerkoenig.de/json/list.php";
 
@@ -49,14 +49,6 @@ const KEY_FAILURE_CUE_PATTERN =
 
 const PARAM_FAILURE_PATTERN =
   /\b(?:sort|type|rad|radius|lat|lng|lon|not allowed|invalid|missing|out of range|bad request)\b|\bparam(?:eter)?|ung[üu]ltig|fehlt|erlaubt/i;
-
-function normalizeText(value: string | null | undefined): string | undefined {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-  const collapsed = value.replace(/\s+/g, " ").trim();
-  return collapsed.length > 0 ? collapsed : undefined;
-}
 
 function classifyTankerkoenigFailureStatus(message: string): 401 | 400 | 502 {
   if (

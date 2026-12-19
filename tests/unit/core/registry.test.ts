@@ -165,7 +165,7 @@ function createFixturePacks(): ToolPack[] {
           annotations: READ_ONLY_TOOL_ANNOTATIONS,
           requiredKey: "lobbyregister",
           docsUrl:
-            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/api-dokumentation",
+            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/open-data-1049716",
           async execute() {
             return formatToolResult({
               source: "lobbyregister.bundestag.de",
@@ -233,7 +233,7 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
           envVar: "LOBBYREGISTER_API_KEY",
           headerName: "X-Lobbyregister-Api-Key",
           docsUrl:
-            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/api-dokumentation",
+            "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/open-data-1049716",
         },
       ]);
     } finally {
@@ -564,5 +564,88 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
     } finally {
       await Promise.all([client.close(), server.close()]);
     }
+  });
+
+  it("enforces requiredKey in defineTool after input validation and passes trimmed apiKey on ctx", async () => {
+    const observedKeys: string[] = [];
+    const keyedWithDocs = defineTool({
+      name: "de_keyed_with_docs",
+      pack: "keyed",
+      title: "Keyed With Docs",
+      description: "Verifies centralized requiredKey enforcement with docsUrl.",
+      source: "example.de",
+      requiredKey: "lobbyregister",
+      docsUrl: "https://example.de/docs",
+      inputSchema: { query: z.string().trim().min(1) },
+      async execute(input, ctx) {
+        observedKeys.push(ctx.apiKey);
+        return formatToolResult({
+          source: "example.de",
+          data: { query: input.query, keyLength: ctx.apiKey.length },
+        });
+      },
+    });
+    const keyedWithoutDocs = defineTool({
+      name: "de_keyed_without_docs",
+      pack: "keyed",
+      title: "Keyed Without Docs",
+      description: "Verifies centralized requiredKey enforcement without docsUrl.",
+      requiredKey: "bundestagDip",
+      inputSchema: {},
+      async execute(_input, ctx) {
+        return formatToolResult({ source: "example.de", data: { hasKey: ctx.apiKey.length > 0 } });
+      },
+    });
+
+    const mockHttp: HttpClient = {
+      async fetchJson() {
+        throw new Error("Should not call fetchJson");
+      },
+    };
+    const noopLogger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+    const missingKeyCtx = { config: resolveRequestConfig(), logger: noopLogger, http: mockHttp };
+    const invalidInputFirst = await keyedWithDocs.execute({ query: "   " }, missingKeyCtx);
+    expect(invalidInputFirst.isError).toBe(true);
+    expect(
+      (
+        parseTextPayload(
+          invalidInputFirst as { content: Array<{ type: string; text?: string }> },
+        ) as { error: { code: string } }
+      ).error.code,
+    ).toBe("INVALID_INPUT");
+
+    const missingKeyResult = await keyedWithDocs.execute({ query: "Energie" }, missingKeyCtx);
+    expect(missingKeyResult.isError).toBe(true);
+    const missingPayload = parseTextPayload(
+      missingKeyResult as { content: Array<{ type: string; text?: string }> },
+    ) as { source: string; error: { code: string; status: number; message: string; hint: string } };
+    expect(missingPayload.source).toBe("example.de");
+    expect(missingPayload.error.code).toBe("UPSTREAM_AUTH_ERROR");
+    expect(missingPayload.error.status).toBe(401);
+    expect(missingPayload.error.message).toContain("X-Lobbyregister-Api-Key");
+    expect(missingPayload.error.message).toContain("LOBBYREGISTER_API_KEY");
+    expect(missingPayload.error.hint).toContain("https://example.de/docs");
+
+    const noDocsResult = await keyedWithoutDocs.execute({}, missingKeyCtx);
+    expect(noDocsResult.isError).toBe(true);
+    const noDocsPayload = parseTextPayload(
+      noDocsResult as { content: Array<{ type: string; text?: string }> },
+    ) as { error: { code: string; status: number; hint: string } };
+    expect(noDocsPayload.error.code).toBe("UPSTREAM_AUTH_ERROR");
+    expect(noDocsPayload.error.status).toBe(401);
+    expect(noDocsPayload.error.hint).toContain("X-Bundestag-Dip-Api-Key");
+    expect(noDocsPayload.error.hint).toContain("BUNDESTAG_DIP_API_KEY");
+
+    const trimmedKeyCtx = {
+      config: resolveRequestConfig({
+        headers: new Headers({ "X-Lobbyregister-Api-Key": "  padded-secret  " }),
+      }),
+      logger: noopLogger,
+      http: mockHttp,
+    };
+    const okResult = await keyedWithDocs.execute({ query: "Energie" }, trimmedKeyCtx);
+    expect(okResult.isError).toBeUndefined();
+    expect(observedKeys).toEqual(["padded-secret"]);
   });
 });

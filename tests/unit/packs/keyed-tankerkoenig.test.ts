@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "../../../src/core/cache.js";
+import { TtlLruCache, type CachedJsonEnvelope } from "../../../src/core/cache.js";
 import { KEY_ENV_VARS, KEY_HEADERS, PACKS_HEADER } from "../../../src/core/config.js";
 import type { Logger } from "../../../src/core/logger.js";
 import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
@@ -9,6 +9,7 @@ import {
   fuelPricesTool,
 } from "../../../src/packs/keyed-optional/tankerkoenig.js";
 import {
+  createMockEdgeCache,
   createToolTestHarness,
   getToolText,
   jsonResponse,
@@ -64,15 +65,6 @@ function withKeyedFuelHarness(
 
 function callFuel(harness: FuelHarness, args: Record<string, unknown>) {
   return harness.client.callTool({ name: "de_fuel_prices", arguments: args });
-}
-
-function createMockEdgeCache() {
-  const store = new Map<string, Response>();
-  const match = vi.fn(async (request: Request) => store.get(request.url)?.clone());
-  const put = vi.fn(async (request: Request, response: Response) => {
-    store.set(request.url, response.clone());
-  });
-  return { cache: { match, put } satisfies EdgeCache, match, put };
 }
 
 function createPhotonAndTankerkoenigFetch(tankerkoenigBody: unknown = E10_FIXTURE) {

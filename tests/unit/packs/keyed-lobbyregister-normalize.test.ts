@@ -4,7 +4,6 @@ import {
   MAX_LOBBYREGISTER_FIELD_LABEL_CHARS,
   lobbyregisterEnvelopeSchema,
   normalizeLobbyregisterSearch,
-  reconcileTruncatedLobbyregisterResult,
 } from "../../../src/packs/keyed-optional/lobbyregister-normalize.js";
 
 describe("lobbyregister-normalize", () => {
@@ -259,17 +258,30 @@ describe("lobbyregister-normalize", () => {
     });
   });
 
-  it("reconciles truncated count and ignores non-object inputs", () => {
-    expect(() => reconcileTruncatedLobbyregisterResult(null)).not.toThrow();
-    expect(() => reconcileTruncatedLobbyregisterResult("text")).not.toThrow();
+  it("falls back to fiscalYearStart/End when relatedFiscalYearStart/End are blank strings", () => {
+    const parsed = lobbyregisterEnvelopeSchema.parse({
+      results: [
+        {
+          registerNumber: "R009003",
+          lobbyistIdentity: { identity: "ORGANIZATION", name: "Blank Year Org" },
+          financialExpenses: {
+            relatedFiscalYearStart: "   ",
+            relatedFiscalYearEnd: "",
+            fiscalYearStart: "2023-01",
+            fiscalYearEnd: "2023-12",
+            financialExpensesEuro: { from: 10001, to: 20000 },
+          },
+        },
+      ],
+    });
 
-    const data = {
-      query: "Energie",
-      totalFound: 15,
-      count: 10,
-      entries: [{ registerNumber: "R001001" }, { registerNumber: "R001002" }],
-    };
-    reconcileTruncatedLobbyregisterResult(data);
-    expect(data.count).toBe(2);
+    const normalized = normalizeLobbyregisterSearch(parsed, "Blank", 10);
+    expect(normalized.entries[0]?.financialExpenditureRange).toEqual({
+      currency: "EUR",
+      minEur: 10001,
+      maxEur: 20000,
+      fiscalYear: "2023",
+      refusedDisclosure: false,
+    });
   });
 });

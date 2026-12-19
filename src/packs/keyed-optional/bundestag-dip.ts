@@ -1,8 +1,6 @@
 import { z } from "zod";
-import { KEY_ENV_VARS, KEY_HEADERS } from "../../core/config.js";
 import { isoCalendarDateSchema } from "../../core/dates.js";
-import { UpstreamHttpError } from "../../core/errors.js";
-import { formatToolError, formatToolResult } from "../../core/format.js";
+import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
 import {
   BUNDESTAG_DIP_API_BASE_URL,
@@ -127,21 +125,6 @@ export const bundestagBillsTool = defineTool({
   validateInput: bundestagBillsValidatedInputSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    const resolvedKey = ctx.config.keys.bundestagDip?.trim();
-    if (!resolvedKey) {
-      return formatToolError(
-        new UpstreamHttpError(
-          401,
-          `Bundestag DIP API key is required for de_bundestag_bills. Provide it via HTTP header ${KEY_HEADERS.bundestagDip} or environment variable ${KEY_ENV_VARS.bundestagDip}.`,
-        ),
-        {
-          source: BUNDESTAG_DIP_SOURCE,
-          hint: `Obtain a Bundestag DIP API key at ${BUNDESTAG_DIP_DOCS_URL} and pass it via ${KEY_HEADERS.bundestagDip} (HTTP header) or ${KEY_ENV_VARS.bundestagDip} (env var).`,
-          maxResponseChars: ctx.config.maxResponseChars,
-        },
-      );
-    }
-
     const requestUrl = buildDipRequestUrl({
       entity: input.entity,
       query: input.query,
@@ -149,7 +132,7 @@ export const bundestagBillsTool = defineTool({
       startDate: input.startDate,
       endDate: input.endDate,
     });
-    const requestHeaders = { Authorization: `ApiKey ${resolvedKey}` };
+    const requestHeaders = { Authorization: `ApiKey ${ctx.apiKey}` };
 
     let data: BundestagBillsResponseData;
     let retrievedAt: string;
@@ -160,7 +143,7 @@ export const bundestagBillsTool = defineTool({
         schema: dipDrucksacheEnvelopeSchema,
         headers: requestHeaders,
         ttlSeconds: BUNDESTAG_DIP_TTL_SECONDS,
-        apiKey: resolvedKey,
+        apiKey: ctx.apiKey,
         keyed: true,
       });
       data = normalizeDrucksacheList(response.data, input.limit);
@@ -171,7 +154,7 @@ export const bundestagBillsTool = defineTool({
         schema: dipVorgangEnvelopeSchema,
         headers: requestHeaders,
         ttlSeconds: BUNDESTAG_DIP_TTL_SECONDS,
-        apiKey: resolvedKey,
+        apiKey: ctx.apiKey,
         keyed: true,
       });
       data = normalizeVorgangList(response.data, input.limit);

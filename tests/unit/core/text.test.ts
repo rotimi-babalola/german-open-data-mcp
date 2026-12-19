@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { normalizeHttpUrl } from "../../../src/core/text.js";
+import { normalizeHttpUrl, normalizeText } from "../../../src/core/text.js";
+
+describe("normalizeText", () => {
+  it("trims and collapses internal whitespace runs", () => {
+    expect(normalizeText("  Bundesverband \t für\n\n  Energie  ")).toBe(
+      "Bundesverband für Energie",
+    );
+    expect(normalizeText("Berlin")).toBe("Berlin");
+  });
+
+  it("returns undefined for nullish, empty, or whitespace-only values", () => {
+    expect(normalizeText(null)).toBeUndefined();
+    expect(normalizeText(undefined)).toBeUndefined();
+    expect(normalizeText("")).toBeUndefined();
+    expect(normalizeText("  \t\n  ")).toBeUndefined();
+  });
+});
 
 describe("normalizeHttpUrl", () => {
   it("accepts and canonicalizes http and https URLs after trimming", () => {
