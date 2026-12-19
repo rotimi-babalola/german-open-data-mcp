@@ -1,0 +1,9 @@
+{
+  "actionSucceed": false,
+  "errorWrappers": [
+    {
+      "error": "MS_UNAVAILABLE",
+      "message": "The Member State service is temporarily unavailable"
+    }
+  ]
+}

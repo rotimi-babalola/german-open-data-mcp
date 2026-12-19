@@ -1,0 +1,19 @@
+{
+  "countryCode": "AT",
+  "vatNumber": "U18522105",
+  "requestDate": "2026-12-19T10:12:37.238Z",
+  "valid": true,
+  "requestIdentifier": "",
+  "name": "KSR Group GmbH",
+  "address": "Im Wirtschaftspark 15\nAT-3494 Gedersdorf",
+  "traderName": "---",
+  "traderStreet": "---",
+  "traderPostalCode": "---",
+  "traderCity": "---",
+  "traderCompanyType": "---",
+  "traderNameMatch": "NOT_PROCESSED",
+  "traderStreetMatch": "NOT_PROCESSED",
+  "traderPostalCodeMatch": "NOT_PROCESSED",
+  "traderCityMatch": "NOT_PROCESSED",
+  "traderCompanyTypeMatch": "NOT_PROCESSED"
+}

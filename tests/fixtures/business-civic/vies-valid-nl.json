@@ -1,0 +1,22 @@
+{
+  "isValid": true,
+  "requestDate": "2026-12-19T10:14:00.000Z",
+  "userError": "VALID",
+  "name": "  EXAMPLE   LOGISTICS   B.V.  ",
+  "address": "\n  HERENGRACHT   420  \r\n\r\n  1017 BZ   AMSTERDAM \n",
+  "requestIdentifier": "WAPIAAAAZ1234567",
+  "originalVatNumber": "123456789B01",
+  "vatNumber": "123456789B01",
+  "viesApproximate": {
+    "name": "---",
+    "street": "---",
+    "postalCode": "---",
+    "city": "---",
+    "companyType": "---",
+    "matchName": 3,
+    "matchStreet": 3,
+    "matchPostalCode": 3,
+    "matchCity": 3,
+    "matchCompanyType": 3
+  }
+}
