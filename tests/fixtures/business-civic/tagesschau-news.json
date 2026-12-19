@@ -1,0 +1,72 @@
+{
+  "type": "news",
+  "newStoriesCountLink": "https://www.tagesschau.de/api2u/news/newstoriescount",
+  "nextPage": "https://www.tagesschau.de/api2u/news/?page=2",
+  "news": [
+    {
+      "sophoraId": "wirtschaft-inflation-dezember-100",
+      "title": "Inflationsrate bleibt im Dezember stabil",
+      "topline": "Verbraucherpreise",
+      "firstSentence": "Die Teuerung in Deutschland verharrt laut Bundesamt auf moderatem Niveau.",
+      "date": "2026-12-19T14:10:00.000+01:00",
+      "ressort": "wirtschaft",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [{ "tag": "Inflation" }, { "tag": "Wirtschaft" }],
+      "shareURL": "https://www.tagesschau.de/wirtschaft/konjunktur/wirtschaft-inflation-dezember-100.html",
+      "breakingNews": false,
+      "type": "story",
+      "teaserImage": {
+        "imageVariants": {
+          "16x9-1920": "https://images.tagesschau.de/image/inflation.jpg"
+        }
+      },
+      "tracking": [{ "sid": "app.wirtschaft.inflation" }]
+    },
+    {
+      "sophoraId": "inland-haushalt-2027-100",
+      "title": "Bundestag berät über Haushalt 2027",
+      "topline": "Finanzpolitik",
+      "firstSentence": "Die Fraktionen streiten über Investitionen in Schiene und Digitalisierung.",
+      "date": "2026-12-19T13:30:00.000+01:00",
+      "ressort": "inland",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [{ "tag": "Bundestag" }, { "tag": "Haushalt" }],
+      "shareURL": "https://www.tagesschau.de/inland/innenpolitik/inland-haushalt-2027-100.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "wissen-batterieforschung-100",
+      "title": "Fortschritt bei Festkörperbatterien",
+      "topline": "Energiespeicher",
+      "firstSentence": "Forschende melden höhere Ladezyklen bei niedrigen Temperaturen.",
+      "date": "2026-12-19T12:00:00.000+01:00",
+      "ressort": "wissen",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [{ "tag": "Forschung" }, { "tag": "Batterie" }],
+      "shareURL": "https://www.tagesschau.de/wissen/technologie/wissen-batterieforschung-100.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "video-europadruck-100",
+      "title": "Europadruck",
+      "date": "2026-12-19T11:45:00.000+01:00",
+      "type": "video",
+      "streams": {
+        "h264s": "https://tagesschau-progressive.ard-mcdn.de/video/europadruck.mp4"
+      }
+    },
+    {
+      "sophoraId": "malformed-no-title-100",
+      "title": "   ",
+      "date": "2026-12-19T11:30:00.000+01:00",
+      "shareURL": "https://www.tagesschau.de/inland/malformed-no-title-100.html",
+      "type": "story"
+    }
+  ],
+  "regional": []
+}

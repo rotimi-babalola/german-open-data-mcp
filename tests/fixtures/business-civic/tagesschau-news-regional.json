@@ -1,0 +1,113 @@
+{
+  "type": "news",
+  "newStoriesCountLink": "https://www.tagesschau.de/api2u/news/newstoriescount",
+  "news": [
+    {
+      "sophoraId": "br-bayerische-wirtschaft-102",
+      "title": "Neue Milliardenaufträge für bayerische Firmen",
+      "topline": "Bayern",
+      "firstSentence": "Der Haushaltsausschuss hat neue Projekte für Standorte in Bayern genehmigt.",
+      "date": "2026-12-19T12:31:20.854+01:00",
+      "ressort": "wirtschaft",
+      "regionId": 2,
+      "regionIds": [2],
+      "tags": [{ "tag": "BR" }, { "tag": "Bayern" }],
+      "shareURL": "https://www.br.de/nachrichten/wirtschaft/bayerische-firmen-102.html",
+      "detailsweb": "https://www.tagesschau.de/inland/regional/bayern/br-bayerische-wirtschaft-102.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "national-wirtschaft-leak-200",
+      "title": "DAX schließt vor Weihnachten leichter",
+      "topline": "Börse Frankfurt",
+      "firstSentence": "Anleger halten sich vor den Feiertagen zurück.",
+      "date": "2026-12-19T11:00:00.000+01:00",
+      "ressort": "wirtschaft",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [{ "tag": "Börse" }],
+      "shareURL": "https://www.tagesschau.de/wirtschaft/finanzen/dax-weihnachten-200.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "wdr-nrw-wirtschaft-300",
+      "title": "Ruhrgebiet investiert in Wasserstoffnetz",
+      "topline": "Nordrhein-Westfalen",
+      "firstSentence": "Industriebetriebe schließen sich dem Kernnetz an.",
+      "date": "2026-12-19T10:20:00.000+01:00",
+      "ressort": "wirtschaft",
+      "regionId": 10,
+      "regionIds": [10],
+      "tags": [{ "tag": "NRW" }],
+      "shareURL": "https://www1.wdr.de/nachrichten/ruhrgebiet-wasserstoff-300.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "br-no-region-metadata-400",
+      "title": "Alpenbahnen melden starken Winterstart",
+      "topline": "Südbayern",
+      "firstSentence": "Hoher Schneefall lockt tausende Tagesgäste in die Berge.",
+      "date": "2026-12-19T09:45:00.000+01:00",
+      "tags": [{ "tag": "Alpen" }],
+      "shareURL": "https://www.br.de/nachrichten/bayern/alpenbahnen-400.html",
+      "breakingNews": false,
+      "type": "story"
+    }
+  ],
+  "regional": [
+    {
+      "sophoraId": "br-bayerische-wirtschaft-102",
+      "title": "Neue Milliardenaufträge für bayerische Firmen (Duplikat per sophoraId)",
+      "date": "2026-12-19T12:31:20.854+01:00",
+      "regionId": 2,
+      "regionIds": [2],
+      "shareURL": "https://www.tagesschau.de/inland/regional/bayern/br-bayerische-wirtschaft-102.html",
+      "type": "story"
+    },
+    {
+      "title": "Alpenbahnen melden starken Winterstart (Duplikat per shareURL)",
+      "date": "2026-12-19T09:45:00.000+01:00",
+      "regionId": 2,
+      "regionIds": [2],
+      "shareURL": "https://www.br.de/nachrichten/bayern/alpenbahnen-400.html",
+      "type": "story"
+    },
+    {
+      "sophoraId": "br-regional-only-500",
+      "title": "München erweitert S-Bahn-Takt am Wochenende",
+      "topline": "Bayern",
+      "firstSentence": "Zwischen Hauptbahnhof und Flughafen fahren künftig zusätzliche Züge.",
+      "date": "2026-12-19T08:30:00.000+01:00",
+      "regionId": 2,
+      "regionIds": [2],
+      "tags": [{ "tag": "München" }, { "tag": "Verkehr" }],
+      "shareURL": "https://www.br.de/nachrichten/bayern/muenchen-sbahn-500.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "title": "München erweitert S-Bahn-Takt am Wochenende",
+      "date": "2026-12-19T08:30:00.000+01:00",
+      "regionId": 2,
+      "regionIds": [2],
+      "shareURL": "https://www.tagesschau.de/inland/regional/bayern/muenchen-sbahn-mirror-500.html",
+      "type": "story"
+    },
+    {
+      "sophoraId": "br-bayern-wirtschaft-multi-region-600",
+      "title": "Süddeutsche Zulieferer bauen Werk in Franken aus",
+      "topline": "Franken",
+      "firstSentence": "Das Unternehmen schafft 250 neue Arbeitsplätze.",
+      "date": "2026-12-19T07:50:00.000+01:00",
+      "ressort": "wirtschaft",
+      "regionIds": [1, 2],
+      "tags": [{ "tag": "Franken" }],
+      "shareUrl": "https://www.br.de/nachrichten/wirtschaft/franken-werk-600.html",
+      "breakingNews": false,
+      "type": "story"
+    }
+  ]
+}

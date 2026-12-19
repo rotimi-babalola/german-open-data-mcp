@@ -1,0 +1,70 @@
+{
+  "details": "https://www.tagesschau.de/api2u/search/?searchText=Bundestag&pageSize=25",
+  "searchText": "Bundestag",
+  "pageSize": 25,
+  "resultPage": 0,
+  "totalItemCount": 180,
+  "type": "search",
+  "searchResults": [
+    {
+      "sophoraId": "video-1703734",
+      "externalId": "0e6832d8-1a26-4705-a963-14f14c40647d",
+      "title": "Frank Bräutigam, SWR, zu einer Bundestagsdebatte",
+      "date": "2026-12-18T18:20:21.083+01:00",
+      "tags": [{ "tag": "Bundestag" }],
+      "streams": {
+        "h264s": "https://tagesschau-progressive.ard-mcdn.de/video/2026/1218/sample.mp4",
+        "adaptivestreaming": "https://adaptive.tagesschau.de/i/video/sample.m3u8"
+      },
+      "teaserImage": {
+        "imageVariants": {
+          "16x9-640": "https://images.tagesschau.de/image/video.jpg"
+        }
+      },
+      "tracking": [{ "sid": "app.video.1703734" }],
+      "type": "video"
+    },
+    {
+      "sophoraId": "bundestag-aenderung-wehrpflichtgesetz-100",
+      "title": "Neue Regel für Auslandsaufenthalte junger Männer",
+      "topline": "Wehrpflichtgesetz geändert",
+      "firstSentence": "Junge Männer brauchen bei langen Auslandsaufenthalten nur im Spannungsfall eine Genehmigung.",
+      "date": "2026-12-18T15:05:26.383+01:00",
+      "ressort": "inland",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [{ "tag": "Wehrpflicht" }, { "tag": "Bundestag" }, { "tag": "Bundeswehr" }],
+      "shareURL": "https://www.tagesschau.de/inland/innenpolitik/bundestag-aenderung-wehrpflichtgesetz-100.html",
+      "detailsweb": "https://www.tagesschau.de/inland/innenpolitik/bundestag-aenderung-wehrpflichtgesetz-100.html",
+      "breakingNews": false,
+      "type": "story",
+      "teaserImage": {
+        "imageVariants": {
+          "16x9-1280": "https://images.tagesschau.de/image/bundestag.jpg"
+        }
+      },
+      "content": [{ "value": "<p>Langer Artikeltext...</p>", "type": "text" }]
+    },
+    {
+      "sophoraId": "bundestag-digitalgesetz-102",
+      "title": "Bundestag beschließt <b>Digitalgesetz</b>",
+      "topline": "Verwaltungsmodernisierung",
+      "firstSentence": "Behördengänge sollen bundesweit einheitlich digitalisiert werden.",
+      "date": "2026-12-17T16:40:00.000+01:00",
+      "ressort": "inland",
+      "tags": [{ "tag": "Bundestag" }, { "tag": "Digitalisierung" }],
+      "shareURL": "https://www.tagesschau.de/inland/innenpolitik/bundestag-digitalgesetz-102.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "bundestag-klima-104",
+      "title": "Ausschuss diskutiert Klimaziele",
+      "date": "2026-12-16T10:00:00.000+01:00",
+      "tags": [{ "tag": "Klima" }],
+      "detailsweb": "https://www.tagesschau.de/inland/bundestag-klima-104.html",
+      "breakingNews": false,
+      "type": "story"
+    }
+  ]
+}

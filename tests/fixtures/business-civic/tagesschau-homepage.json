@@ -1,0 +1,108 @@
+{
+  "type": "homepage",
+  "newStoriesCountLink": "https://www.tagesschau.de/api2u/homepage/newstoriescount",
+  "news": [
+    {
+      "sophoraId": "breitscheidplatz-anschlag-zehn-jahre-100",
+      "externalId": "6d4917dd-87e5-487c-9d8d-3bebaff59ca7",
+      "title": "Zwischen <em>Trauer</em> &amp; Wut",
+      "topline": "Nach Anschlag am &bdquo;Breitscheidplatz&ldquo;",
+      "firstSentence": "<p>Heute j&auml;hrt sich der Anschlag auf den Berliner Weihnachtsmarkt zum 10. Mal.</p>",
+      "date": "2026-12-19T05:00:25.412+01:00",
+      "ressort": "Inland",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [
+        { "tag": "Breitscheidplatz" },
+        { "tag": "Berlin" },
+        { "tag": "Breitscheidplatz" },
+        { "tag": "   " },
+        "Gedenken"
+      ],
+      "shareURL": "https://www.tagesschau.de/inland/breitscheidplatz-anschlag-zehn-jahre-100.html",
+      "detailsweb": "https://www.tagesschau.de/inland/breitscheidplatz-anschlag-zehn-jahre-100.html",
+      "breakingNews": true,
+      "type": "story",
+      "teaserImage": {
+        "copyright": "dpa",
+        "alttext": "Kerzen am Breitscheidplatz",
+        "imageVariants": {
+          "1x1-144": "https://images.tagesschau.de/image/1x1-144.jpg",
+          "16x9-960": "https://images.tagesschau.de/image/16x9-960.jpg",
+          "16x9-1920": "https://images.tagesschau.de/image/16x9-1920.jpg"
+        },
+        "type": "image"
+      },
+      "content": [
+        {
+          "value": "<strong>Heute jährt sich der Anschlag zum zehnten Mal.</strong>",
+          "type": "text"
+        }
+      ],
+      "tracking": [
+        {
+          "sid": "app.inland.breitscheidplatz-anschlag-zehn-jahre-100",
+          "src": "tagesschau",
+          "type": "generic"
+        }
+      ],
+      "streams": {
+        "h264s": "https://tagesschau-progressive.ard-mcdn.de/video/sample.mp4"
+      },
+      "media": [{ "kind": "audio", "url": "https://media.tagesschau.de/audio/sample.mp3" }],
+      "geotags": [{ "lat": 52.5048, "lon": 13.3356 }],
+      "related": [{ "sophoraId": "related-100", "title": "Related Story" }],
+      "comments": [{ "id": "c-1", "text": "Comment" }]
+    },
+    {
+      "sophoraId": "eu-gipfel-energie-102",
+      "title": "EU-Gipfel berät über Stromnetze",
+      "topline": null,
+      "firstSentence": "   ",
+      "date": "2026-12-19T08:15:00.000+01:00",
+      "ressort": "ausland",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [{ "tag": "EU" }, { "tag": "Energie" }],
+      "shareURL": "",
+      "detailsweb": "https://www.tagesschau.de/ausland/europa/eu-gipfel-energie-102.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "wetter-deutschland-100",
+      "title": "Wolken, Temperaturen, Wind und Aussichten",
+      "date": "2026-12-19T09:00:00.000+01:00",
+      "regionId": 0,
+      "regionIds": [],
+      "tags": [],
+      "shareURL": "https://www.tagesschau.de/wetter/deutschland/wettervorhersage-deutschland-100.html",
+      "breakingNews": false,
+      "type": "story"
+    },
+    {
+      "sophoraId": "video-no-url-100",
+      "title": "Aktueller Wolkenfilm",
+      "date": "2026-12-19T09:05:00.000+01:00",
+      "type": "video",
+      "streams": {
+        "h264m": "https://tagesschau-progressive.ard-mcdn.de/video/wolken.mp4"
+      }
+    }
+  ],
+  "regional": [
+    {
+      "sophoraId": "swr-carl-benz-schule-100",
+      "title": "Nach Gewalt an Carl-Benz-Schule: Fraktionen streiten",
+      "topline": "Baden-Württemberg",
+      "firstSentence": "Im Stuttgarter Gemeinderat wird über Ursachenforschung diskutiert.",
+      "date": "2026-12-19T17:25:57.000+01:00",
+      "regionId": 1,
+      "regionIds": [1],
+      "tags": [{ "tag": "SWR" }, { "tag": "Baden-Württemberg" }],
+      "shareURL": "https://www.swr.de/swraktuell/baden-wuerttemberg/stuttgart/carl-benz-schule-100.html",
+      "breakingNews": false,
+      "type": "story"
+    }
+  ]
+}
