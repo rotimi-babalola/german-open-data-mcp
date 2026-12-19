@@ -1,0 +1,286 @@
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatHelpText, isMainModule, runCli, type CliIo } from "../../src/cli.js";
+import { DEFAULT_VERSION } from "../../src/core/http.js";
+
+function createTestIo() {
+  const stdin = new PassThrough();
+  const stdoutChunks: string[] = [];
+  const stderrChunks: string[] = [];
+
+  const stdout = new PassThrough();
+  stdout.setEncoding("utf8");
+  stdout.on("data", (chunk: string) => stdoutChunks.push(chunk));
+
+  const stderr = new PassThrough();
+  stderr.setEncoding("utf8");
+  stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
+
+  const signalTarget = new EventEmitter();
+  const io: CliIo = { stdin, stdout, stderr, signalTarget };
+
+  return {
+    io,
+    stdin,
+    stdout,
+    stderr,
+    signalTarget,
+    getStdout: () => stdoutChunks.join(""),
+    getStderr: () => stderrChunks.join(""),
+  };
+}
+
+describe("CLI entrypoint guard (isMainModule)", () => {
+  const tempDirs: string[] = [];
+
+  function createFixtureDir() {
+    const dir = mkdtempSync(join(tmpdir(), "de-mcp-cli-guard-"));
+    tempDirs.push(dir);
+    const cliFile = join(dir, "cli.js");
+    const otherFile = join(dir, "other.js");
+    const symlinkFile = join(dir, "german-open-data-mcp");
+    writeFileSync(cliFile, "// cli\n");
+    writeFileSync(otherFile, "// other\n");
+    symlinkSync(cliFile, symlinkFile);
+    return { dir, cliFile, otherFile, symlinkFile, moduleUrl: pathToFileURL(cliFile).href };
+  }
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("matches explicit .js path", () => {
+    const { cliFile, moduleUrl } = createFixtureDir();
+    expect(isMainModule(cliFile, moduleUrl)).toBe(true);
+  });
+
+  it("matches extensionless path even when a sibling directory shares the basename", () => {
+    const { dir, moduleUrl } = createFixtureDir();
+    const extensionlessPath = join(dir, "cli");
+    expect(isMainModule(extensionlessPath, moduleUrl)).toBe(true);
+
+    mkdirSync(extensionlessPath);
+    expect(isMainModule(extensionlessPath, moduleUrl)).toBe(true);
+  });
+
+  it("matches symlink path pointing to the module", () => {
+    const { symlinkFile, moduleUrl } = createFixtureDir();
+    expect(isMainModule(symlinkFile, moduleUrl)).toBe(true);
+  });
+
+  it("rejects unrelated, missing, or undefined argv1 paths", () => {
+    const { dir, otherFile, moduleUrl } = createFixtureDir();
+    expect(isMainModule(otherFile, moduleUrl)).toBe(false);
+    expect(isMainModule(join(dir, "missing"), moduleUrl)).toBe(false);
+    expect(isMainModule(undefined, moduleUrl)).toBe(false);
+  });
+});
+
+describe("CLI runner (runCli)", () => {
+  it.each(["--help", "-h"])(
+    "prints usage, flags, defaults, env vars, and examples to stdout with exit 0 for %s",
+    async (flag) => {
+      const harness = createTestIo();
+      const exitCode = await runCli({ argv: [flag], env: {}, io: harness.io });
+
+      expect(exitCode).toBe(0);
+      expect(harness.getStderr()).toBe("");
+      const output = harness.getStdout();
+      expect(output).toBe(formatHelpText());
+      for (const expected of [
+        "--packs",
+        "--transport",
+        "--port",
+        "--host",
+        "--help",
+        "-h",
+        "--version",
+        "-v",
+        "3333",
+        "127.0.0.1",
+        "stdio",
+        "DE_MCP_PACKS",
+        "DE_MCP_TRANSPORT",
+        "DE_MCP_PORT",
+        "TANKERKOENIG_API_KEY",
+        "BUNDESTAG_DIP_API_KEY",
+        "LOBBYREGISTER_API_KEY",
+      ]) {
+        expect(output).toContain(expected);
+      }
+    },
+  );
+
+  it.each(["--version", "-v"])(
+    "prints the server version string to stdout with zero stderr and exit 0 for %s",
+    async (flag) => {
+      const harness = createTestIo();
+      const exitCode = await runCli({ argv: [flag], env: {}, io: harness.io });
+
+      expect(exitCode).toBe(0);
+      expect(harness.getStderr()).toBe("");
+      expect(harness.getStdout()).toBe(`${DEFAULT_VERSION}\n`);
+    },
+  );
+
+  it.each([
+    ["unknown flag", ["--bogus-flag"]],
+    ["unknown pack name", ["--packs", "geo,not-a-pack"]],
+    ["invalid port", ["--port", "99999"]],
+  ])(
+    "exits 1 with clear stderr message, --help hint, and zero stdout on %s",
+    async (_label, argv) => {
+      const harness = createTestIo();
+      const exitCode = await runCli({ argv, env: {}, io: harness.io });
+
+      expect(exitCode).toBe(1);
+      expect(harness.getStdout()).toBe("");
+      expect(harness.getStderr()).toContain("Error:");
+      expect(harness.getStderr()).toContain("--help");
+    },
+  );
+
+  it("redacts active environment secrets from ConfigValidationError messages on stderr", async () => {
+    const secret = "tk-super-secret-value-42";
+    const harness = createTestIo();
+    const exitCode = await runCli({
+      argv: ["--packs", secret],
+      env: { TANKERKOENIG_API_KEY: secret },
+      io: harness.io,
+    });
+
+    expect(exitCode).toBe(1);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).not.toContain(secret);
+    expect(harness.getStderr()).toContain("[REDACTED]");
+    expect(harness.getStderr()).toContain("--help");
+  });
+
+  it("fails cleanly to stderr with exit 1 and zero stdout when --transport http is selected", async () => {
+    const harness = createTestIo();
+    const exitCode = await runCli({ argv: ["--transport", "http"], env: {}, io: harness.io });
+
+    expect(exitCode).toBe(1);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toContain("http");
+  });
+
+  it("connects McpServer over StdioServerTransport, responds to MCP initialize on stdout, and exits 0 on stdin EOF", async () => {
+    const harness = createTestIo();
+    const runPromise = runCli({ argv: [], env: {}, io: harness.io });
+
+    const responseLinePromise = new Promise<string>((resolve) => {
+      let buffer = "";
+      const onData = (chunk: string) => {
+        buffer += chunk;
+        const nlIdx = buffer.indexOf("\n");
+        if (nlIdx !== -1) {
+          harness.stdout.off("data", onData);
+          resolve(buffer.slice(0, nlIdx));
+        }
+      };
+      harness.stdout.on("data", onData);
+    });
+
+    harness.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "cli-unit-test", version: "0.1.0" },
+        },
+      })}\n`,
+    );
+
+    const response = JSON.parse(await responseLinePromise) as {
+      jsonrpc: string;
+      id: number;
+      result?: { serverInfo?: { name: string; version: string } };
+    };
+    expect(response.jsonrpc).toBe("2.0");
+    expect(response.id).toBe(1);
+    expect(response.result?.serverInfo).toEqual({
+      name: "german-open-data-mcp",
+      version: DEFAULT_VERSION,
+    });
+
+    harness.stdin.end();
+    const exitCode = await runPromise;
+
+    expect(exitCode).toBe(0);
+    expect(harness.getStderr()).toBe("");
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+  });
+
+  it.each(["SIGINT", "SIGTERM"] as const)(
+    "triggers idempotent graceful shutdown on %s, removes listeners, and closes the server once",
+    async (signal) => {
+      const harness = createTestIo();
+      const closeSpy = vi.fn(async () => {});
+      const connectSpy = vi.fn(async () => {});
+
+      const runPromise = runCli({
+        argv: [],
+        env: {},
+        io: harness.io,
+        createServer: () => ({ connect: connectSpy, close: closeSpy }) as never,
+      });
+
+      await vi.waitFor(() => {
+        expect(connectSpy).toHaveBeenCalledTimes(1);
+      });
+
+      harness.signalTarget.emit(signal);
+      harness.signalTarget.emit("SIGINT");
+      harness.signalTarget.emit("SIGTERM");
+      harness.stdin.end();
+
+      expect(await runPromise).toBe(0);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(harness.getStdout()).toBe("");
+      expect(harness.getStderr()).toBe("");
+      expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+      expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+    },
+  );
+
+  it("redacts active secrets on runtime startup failure, writes strictly to stderr, and cleans up listeners", async () => {
+    const secret = "dip-startup-secret-777";
+    const harness = createTestIo();
+
+    const exitCode = await runCli({
+      argv: [],
+      env: { BUNDESTAG_DIP_API_KEY: secret },
+      io: harness.io,
+      createServer: () =>
+        ({
+          connect: vi.fn(async () => {
+            throw new Error(`Startup failed with ${secret}`);
+          }),
+          close: vi.fn(async () => {}),
+        }) as never,
+    });
+
+    expect(exitCode).toBe(1);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.getStderr()).toContain("Error:");
+    expect(harness.getStderr()).toContain("[REDACTED]");
+    expect(harness.getStderr()).not.toContain(secret);
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+  });
+});
