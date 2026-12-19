@@ -20,6 +20,7 @@ export function isSensitiveQueryParam(name: string): boolean {
 
 const SENSITIVE_HEADER_NAMES = [
   "authorization",
+  "x-api-key",
   ...Object.values(KEY_HEADERS).map((name) => name.toLowerCase()),
 ] as const;
 

@@ -4,10 +4,17 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
-import { resolveRequestConfig, type PackName } from "../../src/core/config.js";
-import { createHttpClient, type HttpClient } from "../../src/core/http.js";
-import { createStderrLogger } from "../../src/core/logger.js";
+import type { CachedJsonEnvelope, EdgeCache, TtlLruCache } from "../../src/core/cache.js";
 import {
+  resolveRequestConfig,
+  type EnvRecord,
+  type HeadersInput,
+  type PackName,
+} from "../../src/core/config.js";
+import { createHttpClient, type HttpClient } from "../../src/core/http.js";
+import { createStderrLogger, type Logger } from "../../src/core/logger.js";
+import {
+  collectActiveSecrets,
   registerToolPacks,
   type AnyToolDefinition,
   type ToolContext,
@@ -70,22 +77,36 @@ export type CreateToolHarnessOptions = (
   serverName?: string;
   omitHttp?: boolean;
   enabledPacks?: string;
+  headers?: HeadersInput;
+  baseEnv?: EnvRecord;
+  cache?: TtlLruCache<CachedJsonEnvelope>;
+  edgeCache?: EdgeCache | null;
+  logger?: Logger;
 };
 
 export async function createToolTestHarness(options: CreateToolHarnessOptions) {
+  let url: URL | undefined;
+  if (options.enabledPacks !== undefined) {
+    url = new URL("http://localhost/mcp");
+    url.searchParams.set("packs", options.enabledPacks);
+  }
   const config = resolveRequestConfig({
-    ...(options.enabledPacks !== undefined
-      ? { headers: { "X-Mcp-Packs": options.enabledPacks } }
-      : {}),
+    ...(options.baseEnv !== undefined ? { baseEnv: options.baseEnv } : {}),
+    ...(options.headers !== undefined ? { headers: options.headers } : {}),
+    ...(url !== undefined ? { url } : {}),
   });
-  const logger = createStderrLogger();
-  const injectedHttp: HttpClient | undefined = options.omitHttp
-    ? undefined
-    : createHttpClient({
-        requestTimeoutMs: config.requestTimeoutMs,
-        edgeCache: null,
-        logger,
-      });
+  const activeSecrets = collectActiveSecrets(config.keys);
+  const logger = options.logger ?? createStderrLogger({ secrets: activeSecrets });
+  const edgeCache = options.edgeCache === undefined ? null : options.edgeCache;
+  const buildHttpClient = (): HttpClient =>
+    createHttpClient({
+      requestTimeoutMs: config.requestTimeoutMs,
+      edgeCache,
+      logger,
+      secrets: activeSecrets,
+      ...(options.cache !== undefined ? { cache: options.cache } : {}),
+    });
+  const injectedHttp: HttpClient | undefined = options.omitHttp ? undefined : buildHttpClient();
 
   const packsToRegister: readonly ToolPack[] = options.packs ?? [
     {
@@ -113,13 +134,7 @@ export async function createToolTestHarness(options: CreateToolHarnessOptions) {
   const ctx: ToolContext = {
     config,
     logger,
-    http:
-      injectedHttp ??
-      createHttpClient({
-        requestTimeoutMs: config.requestTimeoutMs,
-        edgeCache: null,
-        logger,
-      }),
+    http: injectedHttp ?? buildHttpClient(),
   };
 
   return {

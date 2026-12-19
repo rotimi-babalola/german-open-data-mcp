@@ -131,7 +131,7 @@ export interface RegisterToolPacksOptions {
   http?: HttpClient;
 }
 
-function collectActiveSecrets(keys: ApiKeysConfig): string[] {
+export function collectActiveSecrets(keys: ApiKeysConfig): string[] {
   return Object.values(keys).filter(
     (value): value is string => typeof value === "string" && value.length > 0,
   );
