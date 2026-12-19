@@ -4,16 +4,18 @@ import {
   cleanAbgeordnetenwatchText,
   extractTotalAvailable,
   normalizeCommitteeList,
-  normalizePollDetail,
-  normalizePollList,
   normalizePoliticianDetail,
   normalizePoliticianList,
-  normalizeVoteList,
   politicianDetailEnvelopeSchema,
   politiciansListEnvelopeSchema,
-  rawPollDetailSchema,
   rawPoliticianDetailSchema,
 } from "../../../src/packs/business-civic/abgeordnetenwatch-normalize.js";
+import {
+  normalizePollDetail,
+  normalizePollList,
+  normalizeVoteList,
+  rawPollDetailSchema,
+} from "../../../src/packs/business-civic/abgeordnetenwatch-polls-normalize.js";
 
 function parseDetail(input: Record<string, unknown>) {
   return normalizePoliticianDetail(rawPoliticianDetailSchema.parse(input));
@@ -413,7 +415,7 @@ describe("abgeordnetenwatch-normalize helpers", () => {
     });
   });
 
-  it("deduplicates votes by id, applies fallbackPollId, skips votes without pollId, and rejects non-http URLs", () => {
+  it("deduplicates votes by id, applies fallbackPollId, skips votes without pollId, and falls back across non-http URLs", () => {
     const normalized = normalizeVoteList(
       [
         {
@@ -430,6 +432,7 @@ describe("abgeordnetenwatch-normalize helpers", () => {
         {
           id: 101,
           vote: "abstain",
+          abgeordnetenwatch_url: "ftp://invalid.example.com/vote-101",
           poll: {
             id: 501,
             label: "Zweite Abstimmung",
