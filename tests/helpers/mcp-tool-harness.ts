@@ -6,7 +6,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
 import type { CachedJsonEnvelope, EdgeCache, TtlLruCache } from "../../src/core/cache.js";
 import {
-  PACKS_HEADER,
   resolveRequestConfig,
   type EnvRecord,
   type HeadersInput,
@@ -15,6 +14,7 @@ import {
 import { createHttpClient, type HttpClient } from "../../src/core/http.js";
 import { createStderrLogger, type Logger } from "../../src/core/logger.js";
 import {
+  collectActiveSecrets,
   registerToolPacks,
   type AnyToolDefinition,
   type ToolContext,
@@ -84,46 +84,18 @@ export type CreateToolHarnessOptions = (
   logger?: Logger;
 };
 
-function mergeHarnessHeaders(
-  headers: HeadersInput | undefined,
-  enabledPacks: string | undefined,
-): HeadersInput | undefined {
-  if (enabledPacks === undefined) {
-    return headers;
-  }
-  if (headers === undefined) {
-    return { [PACKS_HEADER]: enabledPacks };
-  }
-  if (typeof (headers as { get?: unknown }).get === "function") {
-    const original = headers as { get(name: string): string | null };
-    return {
-      get(name: string): string | null {
-        if (name.toLowerCase() === PACKS_HEADER.toLowerCase()) {
-          return enabledPacks;
-        }
-        return original.get(name);
-      },
-    };
-  }
-  const merged: Record<string, string | readonly string[] | undefined> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() !== PACKS_HEADER.toLowerCase()) {
-      merged[key] = value;
-    }
-  }
-  merged[PACKS_HEADER] = enabledPacks;
-  return merged;
-}
-
 export async function createToolTestHarness(options: CreateToolHarnessOptions) {
-  const mergedHeaders = mergeHarnessHeaders(options.headers, options.enabledPacks);
+  let url: URL | undefined;
+  if (options.enabledPacks !== undefined) {
+    url = new URL("http://localhost/mcp");
+    url.searchParams.set("packs", options.enabledPacks);
+  }
   const config = resolveRequestConfig({
     ...(options.baseEnv !== undefined ? { baseEnv: options.baseEnv } : {}),
-    ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
+    ...(options.headers !== undefined ? { headers: options.headers } : {}),
+    ...(url !== undefined ? { url } : {}),
   });
-  const activeSecrets = Object.values(config.keys).filter(
-    (value): value is string => typeof value === "string" && value.length > 0,
-  );
+  const activeSecrets = collectActiveSecrets(config.keys);
   const logger = options.logger ?? createStderrLogger({ secrets: activeSecrets });
   const edgeCache = options.edgeCache === undefined ? null : options.edgeCache;
   const buildHttpClient = (): HttpClient =>

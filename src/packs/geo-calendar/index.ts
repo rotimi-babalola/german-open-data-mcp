@@ -16,6 +16,16 @@ export { getBerlinDateHour, isoCalendarDateSchema, type BerlinDateHour } from ".
 export { publicHolidaysTool } from "./holidays.js";
 export { lookupPostcodeTool } from "./openplz.js";
 export {
+  germanLocationInputShape,
+  latitudeSchema,
+  longitudeSchema,
+  parseGermanLocationInput,
+  resolveGermanLocation,
+  type GermanLocationInput,
+  type ResolvedGermanLocation,
+  type ResolvedPlaceSummary,
+} from "./location.js";
+export {
   cityQuerySchema,
   geocodeTool,
   resolveCityCoords,

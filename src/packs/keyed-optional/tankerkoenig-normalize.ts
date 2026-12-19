@@ -39,14 +39,16 @@ const tankerkoenigEnvelopeSchema = z.object({
   data: z.string().nullish(),
   status: z.string().nullish(),
   message: z.string().nullish(),
-  stations: z.array(tankerkoenigStationSchema).optional(),
+  stations: z.array(tankerkoenigStationSchema).nullish(),
 });
 
-const AUTH_FAILURE_PATTERN =
-  /\b(?:api[\s-]?key|apikey)\b|unauthoriz|forbidden|ung[üu]ltig.*key|kein.*key|key.*(?:existiert\s+nicht|invalid|missing|gesperrt|blocked)/i;
+const EXPLICIT_AUTH_PATTERN = /\b(?:api[\s_-]?key|apikey)\b|unauthoriz|forbidden/i;
+const KEY_WORD_PATTERN = /\bkey\b/i;
+const KEY_FAILURE_CUE_PATTERN =
+  /\b(?:invalid|missing|blocked|expired|denied|wrong|unknown)\b|existiert\s+nicht|ung[üu]ltig|gesperrt|fehlt|kein(?:e[rn]?)?\b/i;
 
 const PARAM_FAILURE_PATTERN =
-  /\b(?:sort|type|rad|radius|lat|lng|lon|param(?:eter)?|not allowed|invalid|missing|out of range|bad request)\b|ung[üu]ltig|fehlt|erlaubt/i;
+  /\b(?:sort|type|rad|radius|lat|lng|lon|not allowed|invalid|missing|out of range|bad request)\b|\bparam(?:eter)?|ung[üu]ltig|fehlt|erlaubt/i;
 
 function normalizeText(value: string | null | undefined): string | undefined {
   if (value === null || value === undefined) {
@@ -57,7 +59,10 @@ function normalizeText(value: string | null | undefined): string | undefined {
 }
 
 function classifyTankerkoenigFailureStatus(message: string): 401 | 400 | 502 {
-  if (AUTH_FAILURE_PATTERN.test(message)) {
+  if (
+    EXPLICIT_AUTH_PATTERN.test(message) ||
+    (KEY_WORD_PATTERN.test(message) && KEY_FAILURE_CUE_PATTERN.test(message))
+  ) {
     return 401;
   }
   if (PARAM_FAILURE_PATTERN.test(message)) {
@@ -76,7 +81,7 @@ export function createTankerkoenigResponseSchema(apiKey: string) {
         url: TANKERKOENIG_LIST_URL,
       });
     }
-    if (payload.stations === undefined) {
+    if (!Array.isArray(payload.stations)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["stations"],
@@ -98,7 +103,7 @@ export interface NormalizedFuelPricesMap {
   diesel?: number;
 }
 
-export interface NormalizedFuelStation {
+interface NormalizedFuelStationBase {
   id: string;
   name: string;
   brand?: string;
@@ -107,8 +112,29 @@ export interface NormalizedFuelStation {
   isOpen: boolean;
   lat: number;
   lon: number;
-  priceEur?: number | null;
-  pricesEur?: NormalizedFuelPricesMap;
+}
+
+export interface NormalizedSingleFuelStation extends NormalizedFuelStationBase {
+  priceEur: number | null;
+  pricesEur?: never;
+}
+
+export interface NormalizedAllFuelStation extends NormalizedFuelStationBase {
+  pricesEur: NormalizedFuelPricesMap;
+  priceEur?: never;
+}
+
+export type NormalizedFuelStation = NormalizedSingleFuelStation | NormalizedAllFuelStation;
+
+export interface SelectTankerkoenigStationsOptions {
+  fuelType: FuelType;
+  openOnly: boolean;
+  limit: number;
+}
+
+export interface SelectedTankerkoenigStations {
+  totalMatched: number;
+  stations: NormalizedFuelStation[];
 }
 
 export function roundCoord2(value: number): number {
@@ -116,15 +142,25 @@ export function roundCoord2(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+function normalizeNumericPostCode(value: number): string | undefined {
+  if (!Number.isInteger(value) || value <= 0 || value > 99999) {
+    return undefined;
+  }
+  return String(value).padStart(5, "0");
+}
+
 function normalizePostCode(raw: number | string | null | undefined): string | undefined {
   if (typeof raw === "number") {
-    if (!Number.isInteger(raw) || raw <= 0 || raw > 99999) {
-      return undefined;
-    }
-    return String(raw).padStart(5, "0");
+    return normalizeNumericPostCode(raw);
   }
   const clean = normalizeText(raw);
-  return clean !== undefined && clean !== "0" ? clean : undefined;
+  if (clean === undefined) {
+    return undefined;
+  }
+  if (/^\d{1,5}$/.test(clean)) {
+    return normalizeNumericPostCode(Number(clean));
+  }
+  return clean;
 }
 
 function formatGermanAddress(station: RawTankerkoenigStation): string | undefined {
@@ -149,15 +185,12 @@ function normalizeFuelPrice(raw: number | false | null | undefined): number | nu
   return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
-export function normalizeTankerkoenigStation(
-  station: RawTankerkoenigStation,
-  fuelType: FuelType,
-): NormalizedFuelStation {
+function normalizeStationBase(station: RawTankerkoenigStation): NormalizedFuelStationBase {
   const brand = normalizeText(station.brand);
   const name = normalizeText(station.name) ?? brand ?? station.id;
   const address = formatGermanAddress(station);
 
-  const base: NormalizedFuelStation = {
+  return {
     id: station.id,
     name,
     ...(brand !== undefined ? { brand } : {}),
@@ -167,53 +200,79 @@ export function normalizeTankerkoenigStation(
     lat: station.lat,
     lon: station.lng,
   };
-
-  if (fuelType === "all") {
-    const pricesEur: NormalizedFuelPricesMap = {};
-    const e10 = normalizeFuelPrice(station.e10);
-    const e5 = normalizeFuelPrice(station.e5);
-    const diesel = normalizeFuelPrice(station.diesel);
-    if (e10 !== null) {
-      pricesEur.e10 = e10;
-    }
-    if (e5 !== null) {
-      pricesEur.e5 = e5;
-    }
-    if (diesel !== null) {
-      pricesEur.diesel = diesel;
-    }
-    return { ...base, pricesEur };
-  }
-
-  const rawPrice = station.price !== undefined ? station.price : station[fuelType];
-  return {
-    ...base,
-    priceEur: normalizeFuelPrice(rawPrice),
-  };
 }
 
-export function compareTankerkoenigStations(
-  a: NormalizedFuelStation,
-  b: NormalizedFuelStation,
-  fuelType: FuelType,
+function compareByDistanceThenId(
+  a: NormalizedFuelStationBase,
+  b: NormalizedFuelStationBase,
 ): number {
-  if (fuelType !== "all") {
-    const aPrice = a.priceEur;
-    const bPrice = b.priceEur;
-    const aHasPrice = typeof aPrice === "number";
-    const bHasPrice = typeof bPrice === "number";
-    if (aHasPrice && !bHasPrice) {
-      return -1;
-    }
-    if (!aHasPrice && bHasPrice) {
-      return 1;
-    }
-    if (aHasPrice && bHasPrice && aPrice !== bPrice) {
-      return aPrice - bPrice;
-    }
-  }
   if (a.distanceKm !== b.distanceKm) {
     return a.distanceKm - b.distanceKm;
   }
   return compareCodeUnits(a.id, b.id);
+}
+
+function compareSingleFuelStations(
+  a: NormalizedSingleFuelStation,
+  b: NormalizedSingleFuelStation,
+): number {
+  if (a.priceEur !== null && b.priceEur === null) {
+    return -1;
+  }
+  if (a.priceEur === null && b.priceEur !== null) {
+    return 1;
+  }
+  if (a.priceEur !== null && b.priceEur !== null && a.priceEur !== b.priceEur) {
+    return a.priceEur - b.priceEur;
+  }
+  return compareByDistanceThenId(a, b);
+}
+
+export function selectTankerkoenigStations(
+  rawStations: readonly RawTankerkoenigStation[],
+  options: SelectTankerkoenigStationsOptions,
+): SelectedTankerkoenigStations {
+  const filtered = options.openOnly ? rawStations.filter((station) => station.isOpen) : rawStations;
+
+  if (options.fuelType === "all") {
+    const sorted = filtered
+      .map((station): NormalizedAllFuelStation => {
+        const pricesEur: NormalizedFuelPricesMap = {};
+        const e10 = normalizeFuelPrice(station.e10);
+        const e5 = normalizeFuelPrice(station.e5);
+        const diesel = normalizeFuelPrice(station.diesel);
+        if (e10 !== null) {
+          pricesEur.e10 = e10;
+        }
+        if (e5 !== null) {
+          pricesEur.e5 = e5;
+        }
+        if (diesel !== null) {
+          pricesEur.diesel = diesel;
+        }
+        return { ...normalizeStationBase(station), pricesEur };
+      })
+      .sort(compareByDistanceThenId);
+
+    return {
+      totalMatched: sorted.length,
+      stations: sorted.slice(0, options.limit),
+    };
+  }
+
+  const fuelKey = options.fuelType;
+  const sorted = filtered
+    .map((station): NormalizedSingleFuelStation => {
+      const rawPrice = station.price !== undefined ? station.price : station[fuelKey];
+      return {
+        ...normalizeStationBase(station),
+        priceEur: normalizeFuelPrice(rawPrice),
+      };
+    })
+    .sort(compareSingleFuelStations);
+
+  return {
+    totalMatched: sorted.length,
+    stations: sorted.slice(0, options.limit),
+  };
 }
