@@ -46,6 +46,10 @@ const VAT_SEPARATORS_REGEX = /[\s\-\u2013\u2014.]+/g;
 const LEADING_ASCII_PREFIX_REGEX = /^[A-Za-z]{2}/;
 const VAT_NUMBER_BODY_REGEX = /^[A-Za-z0-9+*]{2,15}$/;
 
+function isEuViesCountryCode(code: string): code is EuViesCountryCode {
+  return EU_VIES_COUNTRY_CODE_SET.has(code);
+}
+
 type ParsedVatIdResult =
   | {
       ok: true;
@@ -59,7 +63,8 @@ type ParsedVatIdResult =
     };
 
 function parseEuVatId(rawVatId: string): ParsedVatIdResult {
-  const compact = rawVatId.trim().replace(VAT_SEPARATORS_REGEX, "");
+  // Validate ASCII prefix/body before uppercasing so Unicode case folding (e.g. 'ß' -> 'SS', 'ﬁ' -> 'FI') cannot slip through.
+  const compact = rawVatId.replace(VAT_SEPARATORS_REGEX, "");
   if (compact.length === 0) {
     return {
       ok: false,
@@ -96,7 +101,7 @@ function parseEuVatId(rawVatId: string): ParsedVatIdResult {
     };
   }
 
-  if (!EU_VIES_COUNTRY_CODE_SET.has(countryCode)) {
+  if (!isEuViesCountryCode(countryCode)) {
     return {
       ok: false,
       message: `Country prefix '${countryCode}' is not a supported EU VIES jurisdiction.`,
@@ -122,7 +127,7 @@ function parseEuVatId(rawVatId: string): ParsedVatIdResult {
 
   return {
     ok: true,
-    countryCode: countryCode as EuViesCountryCode,
+    countryCode,
     vatNumber: rawBody.toUpperCase(),
   };
 }
@@ -146,81 +151,54 @@ const checkVatInputShape = {
     ),
 };
 
-const viesErrorWrapperItemSchema = z.object({
-  error: z.string().trim().nullish(),
-  message: z.string().trim().nullish(),
-});
-
-const viesErrorEnvelopeSchema = z.object({
-  actionSucceed: z.literal(false),
-  errorWrappers: z.array(viesErrorWrapperItemSchema).nullish(),
-});
-
 function extractViesUserError(userError: string | null | undefined): string | undefined {
   const normalized = userError?.trim().toUpperCase();
-  if (
-    normalized !== undefined &&
-    normalized.length > 0 &&
-    normalized !== "VALID" &&
-    normalized !== "INVALID"
-  ) {
-    return normalized;
-  }
-  return undefined;
+  return normalized && normalized !== "VALID" && normalized !== "INVALID" ? normalized : undefined;
 }
 
-const viesRawCheckPayloadSchema = z.object({
-  actionSucceed: z.literal(true).optional(),
-  valid: z.boolean().optional(),
-  isValid: z.boolean().optional(),
-  countryCode: z.string().nullish(),
-  vatNumber: z.string().nullish(),
-  originalVatNumber: z.string().nullish(),
-  requestDate: z.string().trim().min(1).optional(),
-  requestIdentifier: z.string().nullish(),
-  userError: z.string().nullish(),
-  name: z.string().nullish(),
-  address: z.string().nullish(),
-  viesApproximate: z.unknown().optional(),
-});
-
-function mapViesErrorCodeToHttpStatus(errorCode: string): number {
-  switch (errorCode) {
-    case "MS_MAX_CONCURRENT_REQ":
-    case "GLOBAL_MAX_CONCURRENT_REQ":
-      return 429;
-    case "MS_UNAVAILABLE":
-    case "SERVICE_UNAVAILABLE":
-    case "TIMEOUT":
-      return 503;
-    case "INVALID_INPUT":
-    case "INVALID_REQUESTER_INFO":
-      return 400;
-    default:
-      return 502;
-  }
-}
+const VIES_ERROR_HTTP_STATUS: ReadonlyMap<string, number> = new Map([
+  ["MS_MAX_CONCURRENT_REQ", 429],
+  ["GLOBAL_MAX_CONCURRENT_REQ", 429],
+  ["MS_UNAVAILABLE", 503],
+  ["SERVICE_UNAVAILABLE", 503],
+  ["TIMEOUT", 503],
+  ["INVALID_INPUT", 400],
+  ["INVALID_REQUESTER_INFO", 400],
+]);
 
 function buildViesUpstreamError(rawCode: string | null | undefined, detail?: string | null) {
-  const normalizedCode =
-    rawCode !== null && rawCode !== undefined && rawCode.length > 0
-      ? rawCode.toUpperCase()
-      : "VIES_ACTION_FAILED";
-  const status = mapViesErrorCodeToHttpStatus(normalizedCode);
-  const message =
-    detail !== null && detail !== undefined && detail.length > 0
-      ? `EU VIES error ${normalizedCode}: ${detail}`
-      : `EU VIES error ${normalizedCode}`;
+  const normalizedCode = rawCode ? rawCode.toUpperCase() : "VIES_ACTION_FAILED";
+  const status = VIES_ERROR_HTTP_STATUS.get(normalizedCode) ?? 502;
+  const message = detail
+    ? `EU VIES error ${normalizedCode}: ${detail}`
+    : `EU VIES error ${normalizedCode}`;
   return new UpstreamHttpError(status, message, { url: VIES_ENDPOINT_URL });
 }
 
 const viesCheckResponseSchema = z
-  .union([viesErrorEnvelopeSchema, viesRawCheckPayloadSchema])
+  .object({
+    actionSucceed: z.boolean().nullish(),
+    errorWrappers: z
+      .array(
+        z.object({
+          error: z.string().trim().nullish(),
+          message: z.string().trim().nullish(),
+        }),
+      )
+      .nullish(),
+    valid: z.boolean().nullish(),
+    isValid: z.boolean().nullish(),
+    requestDate: z.string().trim().nullish(),
+    requestIdentifier: z.string().nullish(),
+    userError: z.string().nullish(),
+    name: z.string().nullish(),
+    address: z.string().nullish(),
+  })
   .transform((payload, ctx) => {
     if (payload.actionSucceed === false) {
-      const primaryWrapper = payload.errorWrappers?.find(
-        (item) => Boolean(item.error) || Boolean(item.message),
-      );
+      const primaryWrapper =
+        payload.errorWrappers?.find((item) => Boolean(item.error)) ??
+        payload.errorWrappers?.find((item) => Boolean(item.message));
       throw buildViesUpstreamError(primaryWrapper?.error, primaryWrapper?.message);
     }
 
@@ -229,11 +207,9 @@ const viesCheckResponseSchema = z
       throw buildViesUpstreamError(viesUserError);
     }
 
-    if (
-      payload.valid !== undefined &&
-      payload.isValid !== undefined &&
-      payload.valid !== payload.isValid
-    ) {
+    const hasValid = typeof payload.valid === "boolean";
+    const hasIsValid = typeof payload.isValid === "boolean";
+    if (hasValid && hasIsValid && payload.valid !== payload.isValid) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["valid"],
@@ -243,7 +219,7 @@ const viesCheckResponseSchema = z
     }
 
     const valid = payload.valid ?? payload.isValid;
-    if (valid === undefined) {
+    if (valid === null || valid === undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["valid"],
@@ -252,7 +228,7 @@ const viesCheckResponseSchema = z
       return z.NEVER;
     }
 
-    if (payload.requestDate === undefined) {
+    if (!payload.requestDate) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["requestDate"],
@@ -285,7 +261,7 @@ function normalizeTraderAddress(raw: string | null | undefined): string | undefi
   const lines = raw
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trim())
+    .map((line) => line.replace(/[ \t\f\v\u00a0]+/g, " ").trim())
     .filter((line) => line.length > 0 && line !== "---");
   return lines.length > 0 ? lines.join(", ") : undefined;
 }

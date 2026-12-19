@@ -310,6 +310,7 @@ describe("eu_check_vat via real McpServer + InMemoryTransport + createHttpClient
     ["underscore punctuation", "DE_123456789"],
     ["exclamation mark", "DE 123!456789"],
     ["non-ASCII character", "DE 123ß456789"],
+    ["Unicode ligature prefix", "ﬁ123456789"],
   ])("rejects invalid vatId (%s: %j) pre-network with INVALID_INPUT", async (_label, vatId) => {
     await withViesHarness(async (harness, { fetchMock }) => {
       const error = expectCheckVatError(await callCheckVat(harness, { vatId }), "INVALID_INPUT");
@@ -430,6 +431,45 @@ describe("eu_check_vat via real McpServer + InMemoryTransport + createHttpClient
     );
   });
 
+  it("normalizes non-breaking spaces in multi-line traderAddress", async () => {
+    await withViesHarness(
+      async (harness) => {
+        const payload = await callCheckVatOk(harness, { vatId: "AT U18522105" });
+        expect(payload.data.traderName).toBe("MUSTER\u0020GMBH");
+        expect(payload.data.traderAddress).toBe("HAUPTSTRASSE 12, 1010 WIEN");
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            valid: true,
+            requestDate: "2026-12-19T10:15:00.000Z",
+            name: "MUSTER\u00a0\u00a0GMBH",
+            address: "HAUPTSTRASSE\u00a0\u00a012\r\n\u00a01010\u00a0WIEN\u00a0",
+          }),
+        ),
+    );
+  });
+
+  it("accepts a payload containing matching valid and isValid booleans", async () => {
+    await withViesHarness(
+      async (harness) => {
+        const payload = await callCheckVatOk(harness, { vatId: "AT U18522105" });
+        expect(payload.data.valid).toBe(true);
+        expect(payload.data.traderName).toBe("KSR Group GmbH");
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            valid: true,
+            isValid: true,
+            requestDate: "2026-12-19T10:15:00.000Z",
+            name: "KSR Group GmbH",
+            address: "Im Wirtschaftspark 15\nAT-3494 Gedersdorf",
+          }),
+        ),
+    );
+  });
+
   it("returns a non-error result with valid: false and no privacy note for invalid VAT IDs", async () => {
     await withViesHarness(async (harness) => {
       const payload = await callCheckVatOk(harness, { vatId: "DE123456789" });
@@ -444,6 +484,27 @@ describe("eu_check_vat via real McpServer + InMemoryTransport + createHttpClient
       expect(payload.data).not.toHaveProperty("traderAddress");
       expect(payload.data).not.toHaveProperty("note");
     });
+  });
+
+  it("strips non-empty traderName and traderAddress when upstream returns valid: false", async () => {
+    await withViesHarness(
+      async (harness) => {
+        const payload = await callCheckVatOk(harness, { vatId: "AT U18522105" });
+        expect(payload.data.valid).toBe(false);
+        expect(payload.data).not.toHaveProperty("traderName");
+        expect(payload.data).not.toHaveProperty("traderAddress");
+        expect(payload.data).not.toHaveProperty("note");
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            valid: false,
+            requestDate: "2026-12-19T10:15:00.000Z",
+            name: "STALE COMPANY GMBH",
+            address: "OLD STREET 1\n1010 WIEN",
+          }),
+        ),
+    );
   });
 
   it("caches POST results for 900s under a canonical key across equivalent formats and re-fetches after expiry", async () => {
@@ -593,6 +654,57 @@ describe("eu_check_vat via real McpServer + InMemoryTransport + createHttpClient
       },
     ],
     [
+      "userError MS_UNAVAILABLE with empty requestDate",
+      "UPSTREAM_SERVER_ERROR",
+      503,
+      {
+        isValid: false,
+        requestDate: "",
+        userError: "MS_UNAVAILABLE",
+      },
+    ],
+    [
+      "userError MS_MAX_CONCURRENT_REQ with null requestDate and omitted valid flag",
+      "UPSTREAM_RATE_LIMITED",
+      429,
+      {
+        requestDate: null,
+        userError: "MS_MAX_CONCURRENT_REQ",
+      },
+    ],
+    [
+      "userError TIMEOUT with null isValid and null requestDate",
+      "UPSTREAM_SERVER_ERROR",
+      503,
+      {
+        valid: null,
+        isValid: null,
+        requestDate: null,
+        userError: "TIMEOUT",
+      },
+    ],
+    [
+      "actionSucceed: false with earlier message-only wrapper and later MS_UNAVAILABLE error wrapper",
+      "UPSTREAM_SERVER_ERROR",
+      503,
+      {
+        actionSucceed: false,
+        errorWrappers: [
+          { message: "General gateway notice" },
+          { error: "MS_UNAVAILABLE", message: "Member State service unavailable" },
+        ],
+      },
+    ],
+    [
+      "actionSucceed: false with message-only errorWrapper",
+      "UPSTREAM_SERVER_ERROR",
+      502,
+      {
+        actionSucceed: false,
+        errorWrappers: [{ message: "Unexpected upstream failure" }],
+      },
+    ],
+    [
       "actionSucceed: false with empty errorWrappers",
       "UPSTREAM_SERVER_ERROR",
       502,
@@ -675,9 +787,34 @@ describe("eu_check_vat via real McpServer + InMemoryTransport + createHttpClient
       undefined,
     ],
     [
+      "JSON payload with null valid and isValid",
+      "UPSTREAM_SCHEMA_ERROR",
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            valid: null,
+            isValid: null,
+            requestDate: "2026-12-19T10:15:00.000Z",
+          }),
+        ),
+      undefined,
+    ],
+    [
       "JSON payload missing requestDate",
       "UPSTREAM_SCHEMA_ERROR",
       () => Promise.resolve(jsonResponse({ valid: true })),
+      undefined,
+    ],
+    [
+      "JSON payload with empty requestDate",
+      "UPSTREAM_SCHEMA_ERROR",
+      () => Promise.resolve(jsonResponse({ valid: true, requestDate: "   " })),
+      undefined,
+    ],
+    [
+      "JSON payload with null requestDate",
+      "UPSTREAM_SCHEMA_ERROR",
+      () => Promise.resolve(jsonResponse({ valid: true, requestDate: null })),
       undefined,
     ],
   ])(
