@@ -1,0 +1,70 @@
+{
+  "numFound": 42,
+  "cursor": "AoJ4+9aW4pIDMTIzNDU2",
+  "documents": [
+    {
+      "id": "315420",
+      "typ": "Vorgang",
+      "beratungsstand": "Verkündet",
+      "vorgangstyp": "Gesetzgebung",
+      "wahlperiode": 20,
+      "initiative": ["Bundesregierung", "Bundesregierung"],
+      "datum": "2024-11-15",
+      "aktualisiert": "2025-02-18T14:22:10+01:00",
+      "titel": "Entwurf eines Gesetzes zur Beschleunigung der Energiewende",
+      "abstract": "<p>Ziel des Gesetzes ist der <strong>beschleunigte Ausbau</strong> erneuerbarer Energien &amp; der Stromnetze.<br/>Zudem werden Genehmigungsverfahren vereinfacht.</p><script>ignored()</script>",
+      "verkuendung": [
+        {
+          "jahrgang": "2025",
+          "heftnummer": "14",
+          "seite": "1",
+          "ausfertigungsdatum": "2025-02-10",
+          "verkuendungsdatum": "2025-02-14",
+          "fundstelle": "BGBl I 2025 Nr. 14",
+          "pdf_url": "https://www.recht.bund.de/bgbl/1/2025/14/VO.pdf"
+        }
+      ],
+      "deskriptor": [
+        { "name": "Energiewende", "typ": "Sachbegriffe", "fundstelle": true },
+        { "name": "Erneuerbare Energien", "typ": "Sachbegriffe", "fundstelle": true }
+      ],
+      "sachgebiet": ["Energie"],
+      "gesta": "E042",
+      "xml_url": "https://dserver.bundestag.de/btd/20/130/2013001.xml",
+      "hash": "sha256-deadbeef1234567890"
+    },
+    {
+      "id": "318905",
+      "typ": "Vorgang",
+      "beratungsstand": "Überwiesen",
+      "vorgangstyp": "Antrag",
+      "wahlperiode": 21,
+      "initiative": ["Fraktion der SPD", "Fraktion BÜNDNIS 90/DIE GRÜNEN"],
+      "datum": "2025-06-12",
+      "aktualisiert": "2025-06-20T09:05:00+02:00",
+      "titel": "Digitalisierung der öffentlichen Verwaltung vorantreiben",
+      "abstract": "Der Bundestag möge beschließen, verbindliche Schnittstellenstandards für digitale Bürgerdienste in Bund, Ländern und Kommunen einzuführen.",
+      "fundstelle": {
+        "pdf_url": "javascript:alert(1)",
+        "xml_url": "https://dserver.bundestag.de/btd/21/004/2100410.xml"
+      },
+      "deskriptor": [{ "name": "E-Government", "typ": "Sachbegriffe", "fundstelle": true }],
+      "hash": "sha256-cafebabe0987654321"
+    },
+    {
+      "id": "320110",
+      "typ": "Vorgang",
+      "beratungsstand": "Beantwortet",
+      "vorgangstyp": "Kleine Anfrage",
+      "wahlperiode": 21,
+      "initiative": ["Fraktion der CDU/CSU"],
+      "datum": "2025-09-01",
+      "aktualisiert": "2025-09-19T16:40:00+02:00",
+      "titel": "Ausbau des Schienennetzes im ländlichen Raum",
+      "fundstelle": {
+        "pdf_url": "https://dserver.bundestag.de/btd/21/012/2101234.pdf",
+        "xml_url": "https://dserver.bundestag.de/btd/21/012/2101234.xml"
+      }
+    }
+  ]
+}
