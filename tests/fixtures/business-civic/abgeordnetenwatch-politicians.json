@@ -1,0 +1,124 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/politician"
+    },
+    "status": "ok",
+    "status_message": "",
+    "result": {
+      "count": 4,
+      "total": 42,
+      "range_start": 0,
+      "range_end": 25
+    }
+  },
+  "data": [
+    {
+      "id": 139064,
+      "entity_type": "politician",
+      "label": "Robert Habeck",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/politicians/139064",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/profile/robert-habeck",
+      "first_name": "Robert",
+      "last_name": "Habeck",
+      "birth_name": null,
+      "sex": "m",
+      "year_of_birth": 1969,
+      "party": {
+        "id": 5,
+        "entity_type": "party",
+        "label": "BÜNDNIS 90/\u00adDIE GRÜNEN",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parties/5"
+      },
+      "party_past": null,
+      "education": "Philosoph & Schriftsteller",
+      "residence": "Flensburg",
+      "occupation": "Bundesminister für Wirtschaft und Klimaschutz & MdB",
+      "statistic_questions": 24,
+      "statistic_questions_answered": 18,
+      "ext_id_bundestagsverwaltung": "11005074",
+      "qid_wikidata": "Q109943",
+      "field_title": null
+    },
+    {
+      "id": 185737,
+      "entity_type": "politician",
+      "label": "Stephan Weckmann",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/politicians/185737",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/profile/stephan-weckmann",
+      "first_name": "Stephan",
+      "last_name": "Weckmann",
+      "birth_name": null,
+      "sex": "m",
+      "year_of_birth": 1968,
+      "party": {
+        "id": 185,
+        "entity_type": "party",
+        "label": "parteilos",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parties/185"
+      },
+      "party_past": "Bis 2026 Freie Wähler",
+      "education": null,
+      "residence": null,
+      "occupation": "Gastwirt, MdL",
+      "statistic_questions": null,
+      "statistic_questions_answered": null,
+      "ext_id_bundestagsverwaltung": null,
+      "qid_wikidata": null,
+      "field_title": null
+    },
+    {
+      "id": 165894,
+      "entity_type": "politician",
+      "label": "Maximilian Habeck",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/politicians/165894",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/profile/maximilian-habeck",
+      "first_name": "Maximilian",
+      "last_name": "Habeck",
+      "birth_name": null,
+      "sex": "m",
+      "year_of_birth": null,
+      "party": null,
+      "party_past": null,
+      "education": null,
+      "residence": null,
+      "occupation": null,
+      "statistic_questions": 5,
+      "statistic_questions_answered": null,
+      "ext_id_bundestagsverwaltung": null,
+      "qid_wikidata": null,
+      "field_title": null
+    },
+    {
+      "id": 185736,
+      "entity_type": "politician",
+      "label": "   ",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/politicians/185736",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/profile/sandra-bruehl",
+      "first_name": "Sandra",
+      "last_name": "Brühl",
+      "birth_name": null,
+      "sex": "f",
+      "year_of_birth": 1977,
+      "party": {
+        "id": 2,
+        "entity_type": "party",
+        "label": "CDU",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parties/2"
+      },
+      "party_past": null,
+      "education": "Diplom-Kauffrau",
+      "residence": "Merzig",
+      "occupation": null,
+      "statistic_questions": "12",
+      "statistic_questions_answered": "9",
+      "ext_id_bundestagsverwaltung": null,
+      "qid_wikidata": null,
+      "field_title": null
+    }
+  ]
+}

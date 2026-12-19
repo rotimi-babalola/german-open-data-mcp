@@ -1,0 +1,254 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/politician"
+    },
+    "status": "ok",
+    "status_message": "",
+    "result": {
+      "entity_id": "139064",
+      "entity_type": "politician"
+    }
+  },
+  "data": {
+    "id": 139064,
+    "entity_type": "politician",
+    "label": "Robert Habeck",
+    "api_url": "https://api.abgeordnetenwatch.de/api/v2/politicians/139064",
+    "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/profile/robert-habeck",
+    "first_name": "Robert",
+    "last_name": "Habeck",
+    "birth_name": null,
+    "sex": "m",
+    "year_of_birth": 1969,
+    "party": {
+      "id": 5,
+      "entity_type": "party",
+      "label": "BÜNDNIS 90/\u00adDIE GRÜNEN",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/parties/5"
+    },
+    "party_past": null,
+    "education": "Philosoph & Schriftsteller",
+    "residence": "Flensburg",
+    "occupation": "Bundesminister für Wirtschaft und Klimaschutz & MdB",
+    "statistic_questions": 24,
+    "statistic_questions_answered": 18,
+    "ext_id_bundestagsverwaltung": "11005074",
+    "qid_wikidata": "Q109943",
+    "field_title": null,
+    "related_data": {
+      "all_candidacies_mandates": [
+        {
+          "id": 44810,
+          "entity_type": "candidacy_mandate",
+          "label": "Robert Habeck (Schleswig-Holstein 2012-2017)",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/44810",
+          "type": "mandate",
+          "parliament_period": {
+            "id": 94,
+            "entity_type": "parliament_period",
+            "label": "Schleswig-Holstein 2012 - 2017",
+            "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/94"
+          },
+          "start_date": "2012-06-05",
+          "end_date": "2012-06-12",
+          "info": null,
+          "electoral_data": {
+            "id": 44810,
+            "electoral_list": {
+              "id": 22,
+              "label": "Landesliste (Schleswig-Holstein 2012-2017)"
+            },
+            "list_position": 2,
+            "constituency": null,
+            "mandate_won": "list"
+          },
+          "fraction_membership": [
+            {
+              "id": 7058,
+              "entity_type": "fraction_membership",
+              "label": "DIE GRÜNEN",
+              "fraction": {
+                "id": 160,
+                "label": "DIE GRÜNEN (Schleswig-Holstein 2012-2017)"
+              },
+              "valid_from": null,
+              "valid_until": null
+            }
+          ]
+        },
+        {
+          "id": 65128,
+          "entity_type": "candidacy_mandate",
+          "label": "Robert Habeck (Bundestag Wahl 2025)",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/65128",
+          "type": "candidacy",
+          "parliament_period": {
+            "id": 160,
+            "entity_type": "parliament_period",
+            "label": "Bundestag Wahl 2025",
+            "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/160"
+          },
+          "party": {
+            "id": 5,
+            "label": "BÜNDNIS 90/\u00adDIE GRÜNEN"
+          },
+          "start_date": null,
+          "end_date": null,
+          "info": null,
+          "electoral_data": {
+            "id": 66003,
+            "electoral_list": {
+              "id": 684,
+              "label": "Landesliste Schleswig-Holstein (Bundestag Wahl 2025)"
+            },
+            "list_position": 2,
+            "constituency": {
+              "id": 13309,
+              "label": "1 - Flensburg – Schleswig (Bundestag Wahl 2025)"
+            },
+            "mandate_won": null
+          }
+        },
+        {
+          "id": 68570,
+          "entity_type": "candidacy_mandate",
+          "label": "Robert Habeck (Bundestag 2025 - 2029)",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/68570",
+          "type": "mandate",
+          "parliament_period": {
+            "id": 161,
+            "entity_type": "parliament_period",
+            "label": "Bundestag 2025 - 2029",
+            "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/161"
+          },
+          "start_date": "2025-03-25",
+          "end_date": "2025-08-31",
+          "info": "Ausgeschieden am 31.08.2025.",
+          "electoral_data": {
+            "id": 69445,
+            "electoral_list": {
+              "id": 732,
+              "label": "Landesliste Schleswig-Holstein (Bundestag 2025 - 2029)"
+            },
+            "list_position": 2,
+            "constituency": {
+              "id": 13907,
+              "label": "1 - Flensburg – Schleswig (Bundestag 2025 - 2029)"
+            },
+            "mandate_won": "list"
+          },
+          "fraction_membership": [
+            {
+              "id": 12996,
+              "entity_type": "fraction_membership",
+              "label": "BÜNDNIS 90/\u00adDIE GRÜNEN",
+              "fraction": {
+                "id": 420,
+                "label": "BÜNDNIS 90/\u00adDIE GRÜNEN (Bundestag 2025 - 2029)"
+              },
+              "valid_from": null,
+              "valid_until": null
+            }
+          ]
+        },
+        {
+          "id": 54125,
+          "entity_type": "candidacy_mandate",
+          "label": "Robert Habeck (Bundestag 2021 - 2025)",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/54125",
+          "type": "mandate",
+          "parliament_period": {
+            "id": 132,
+            "entity_type": "parliament_period",
+            "label": "Bundestag 2021 - 2025",
+            "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/132"
+          },
+          "start_date": null,
+          "end_date": null,
+          "info": null,
+          "electoral_data": {
+            "id": 55049,
+            "electoral_list": {
+              "id": 424,
+              "label": "Landesliste Schleswig-Holstein (Bundestag 2021 - 2025)"
+            },
+            "list_position": 2,
+            "constituency": null,
+            "mandate_won": "constituency"
+          },
+          "fraction_membership": [
+            {
+              "id": 9971,
+              "entity_type": "fraction_membership",
+              "label": "Fraktionslos",
+              "fraction": {
+                "id": 320,
+                "label": "Fraktionslos (Bundestag 2021 - 2025)"
+              },
+              "valid_from": "2021-10-26",
+              "valid_until": "2021-11-01"
+            },
+            {
+              "id": 9972,
+              "entity_type": "fraction_membership",
+              "label": "BÜNDNIS 90/\u00adDIE GRÜNEN",
+              "fraction": {
+                "id": 321,
+                "label": "BÜNDNIS 90/\u00adDIE GRÜNEN (Bundestag 2021 - 2025)"
+              },
+              "valid_from": "2021-11-02",
+              "valid_until": null
+            }
+          ]
+        },
+        {
+          "id": 69999,
+          "entity_type": "candidacy_mandate",
+          "label": "Robert Habeck (Bundestag 2025 - 2029 Aktiv)",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/69999",
+          "type": "mandate",
+          "parliament_period": {
+            "id": 161,
+            "entity_type": "parliament_period",
+            "label": "Bundestag 2025 - 2029",
+            "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/161"
+          },
+          "start_date": "2025-09-01",
+          "end_date": null,
+          "info": null,
+          "electoral_data": {
+            "id": 70001,
+            "electoral_list": {
+              "id": 732,
+              "label": "Landesliste Schleswig-Holstein"
+            },
+            "list_position": 1,
+            "constituency": {
+              "id": 13907,
+              "label": "1 - Flensburg – Schleswig"
+            },
+            "mandate_won": "list"
+          },
+          "fraction_membership": [
+            {
+              "id": 13001,
+              "entity_type": "fraction_membership",
+              "label": "BÜNDNIS 90/\u00adDIE GRÜNEN",
+              "fraction": {
+                "id": 420,
+                "label": "BÜNDNIS 90/\u00adDIE GRÜNEN (Bundestag 2025 - 2029)"
+              },
+              "valid_from": "2025-09-01",
+              "valid_until": null
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

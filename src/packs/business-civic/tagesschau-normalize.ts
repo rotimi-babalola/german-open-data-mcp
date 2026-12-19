@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { stripHtmlToText } from "../../core/text.js";
+import { normalizeHttpUrl, stripHtmlToText } from "../../core/text.js";
 
 export const TAGESSCHAU_MODES = ["homepage", "news", "search"] as const;
 export type TagesschauMode = (typeof TAGESSCHAU_MODES)[number];
@@ -108,24 +108,6 @@ export interface NormalizeTagesschauOptions {
 
 export function resolveTagesschauRegionName(regionId: TagesschauRegionId): string {
   return TAGESSCHAU_REGION_NAMES[regionId];
-}
-
-function normalizeHttpUrl(raw: string | null | undefined): string | undefined {
-  if (raw === null || raw === undefined) {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.toString()
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function resolveShareUrl(raw: RawTagesschauItem): string | undefined {
