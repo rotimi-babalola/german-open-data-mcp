@@ -229,22 +229,53 @@ describe("de_news via real McpServer + InMemoryTransport + createHttpClient", ()
   });
 
   it("routes mode 'news' with ressort only using canonical query param and no limit param", async () => {
-    await withTagesschauHarness(async (harness, { requestedUrls }) => {
-      const payload = await callNewsOk(harness, {
-        mode: "news",
-        ressort: "wirtschaft",
-        limit: 2,
-      });
+    const wirtschaftFeed = {
+      news: [
+        {
+          sophoraId: "wirtschaft-1",
+          title: "Inflationsrate bleibt im Dezember stabil",
+          date: "2026-12-19T14:10:00.000+01:00",
+          ressort: "wirtschaft",
+          shareURL: "https://www.tagesschau.de/wirtschaft/wirtschaft-1.html",
+        },
+        {
+          sophoraId: "wirtschaft-2",
+          title: "Exportindustrie erwartet leichtes Plus",
+          date: "2026-12-19T13:10:00.000+01:00",
+          ressort: "wirtschaft",
+          shareURL: "https://www.tagesschau.de/wirtschaft/wirtschaft-2.html",
+        },
+        {
+          sophoraId: "wirtschaft-3",
+          title: "Strompreise für Betriebe sinken leicht",
+          date: "2026-12-19T12:10:00.000+01:00",
+          ressort: "wirtschaft",
+          shareURL: "https://www.tagesschau.de/wirtschaft/wirtschaft-3.html",
+        },
+      ],
+      regional: [],
+    };
 
-      expect(requestedUrls).toEqual([`${TAGESSCHAU_API_BASE_URL}/news/?ressort=wirtschaft`]);
-      expect(payload.data.mode).toBe("news");
-      expect(payload.data.ressort).toBe("wirtschaft");
-      expect(payload.data.regionId).toBeUndefined();
-      expect(payload.data.regionName).toBeUndefined();
-      expect(payload.data.totalAvailable).toBe(3);
-      expect(payload.data.count).toBe(2);
-      expect(payload.data.items).toHaveLength(2);
-    });
+    await withTagesschauHarness(
+      async (harness, { requestedUrls }) => {
+        const payload = await callNewsOk(harness, {
+          mode: "news",
+          ressort: "wirtschaft",
+          limit: 2,
+        });
+
+        expect(requestedUrls).toEqual([`${TAGESSCHAU_API_BASE_URL}/news/?ressort=wirtschaft`]);
+        expect(payload.data.mode).toBe("news");
+        expect(payload.data.ressort).toBe("wirtschaft");
+        expect(payload.data.regionId).toBeUndefined();
+        expect(payload.data.regionName).toBeUndefined();
+        expect(payload.data.totalAvailable).toBe(3);
+        expect(payload.data.count).toBe(2);
+        expect(payload.data.items).toHaveLength(2);
+        expect(payload.data.items.every((item) => item.ressort === "wirtschaft")).toBe(true);
+      },
+      () => Promise.resolve(jsonResponse(wirtschaftFeed)),
+    );
   });
 
   it("merges news and regional for regionId-only queries, resolves regionName, deduplicates by sophoraId/shareUrl/title+date, and retains items without region metadata", async () => {
@@ -259,7 +290,7 @@ describe("de_news via real McpServer + InMemoryTransport + createHttpClient", ()
       // - br-bayerische-wirtschaft-102 (regionId: 2) -> KEPT (dedupes regional copy by sophoraId)
       // - national-wirtschaft-leak-200 (regionId: 0, no state) -> KEPT on regions-only query
       // - wdr-nrw-wirtschaft-300 (regionId: 10, explicitly NRW) -> EXCLUDED
-      // - br-no-region-metadata-400 (no regionId/regionIds) -> KEPT (dedupes regional copy by shareURL), ressort falls back to "regional"
+      // - br-no-region-metadata-400 (from news, no regionId/regionIds) -> KEPT (dedupes regional copy by shareURL), ressort falls back to "unknown"
       // - br-regional-only-500 (from regional, regionId: 2) -> KEPT (dedupes mirror copy by title+date), ressort falls back to "regional"
       // - br-bayern-wirtschaft-multi-region-600 (regionIds: [1, 2], shareUrl camelCase) -> KEPT
       expect(payload.data.totalAvailable).toBe(5);
@@ -271,12 +302,169 @@ describe("de_news via real McpServer + InMemoryTransport + createHttpClient", ()
         "München erweitert S-Bahn-Takt am Wochenende",
         "Süddeutsche Zulieferer bauen Werk in Franken aus",
       ]);
-      expect(payload.data.items[2]?.ressort).toBe("regional");
+      expect(payload.data.items[2]?.ressort).toBe("unknown");
       expect(payload.data.items[3]?.ressort).toBe("regional");
       expect(payload.data.items[4]?.shareUrl).toBe(
         "https://www.br.de/nachrichten/wirtschaft/franken-werk-600.html",
       );
     });
+  });
+
+  it("deduplicates title+date symmetrically regardless of sophoraId presence or order", async () => {
+    await withTagesschauHarness(
+      async (harness) => {
+        const payload = await callNewsOk(harness, { regionId: 2 });
+        expect(payload.data.totalAvailable).toBe(2);
+        expect(payload.data.items.map((item) => item.shareUrl)).toEqual([
+          "https://www.br.de/nachrichten/bayern/no-id-first.html",
+          "https://www.tagesschau.de/inland/national-mirror-story.html",
+        ]);
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            news: [
+              {
+                title: "S-Bahn-Ausbau in München beschlossen",
+                date: "2026-12-19T10:00:00.000+01:00",
+                regionId: 2,
+                shareURL: "https://www.br.de/nachrichten/bayern/no-id-first.html",
+              },
+              {
+                sophoraId: "tagesschau-national-100",
+                title: "Bundestag beschließt Bahnreform",
+                date: "2026-12-19T11:00:00.000+01:00",
+                ressort: "inland",
+                regionId: 0,
+                shareURL: "https://www.tagesschau.de/inland/national-mirror-story.html",
+              },
+            ],
+            regional: [
+              {
+                sophoraId: "br-with-id-second",
+                title: "S-Bahn-Ausbau in München beschlossen",
+                date: "2026-12-19T10:00:00.000+01:00",
+                regionId: 2,
+                shareURL: "https://www.tagesschau.de/inland/regional/bayern/with-id-second.html",
+              },
+              {
+                sophoraId: "br-distinct-id-mirror",
+                title: "Bundestag beschließt Bahnreform",
+                date: "2026-12-19T11:00:00.000+01:00",
+                regionId: 2,
+                shareURL: "https://www.br.de/nachrichten/bayern/regional-mirror-story.html",
+              },
+            ],
+          }),
+        ),
+    );
+  });
+
+  it("avoids title-only collisions for undated items without sophoraId while still deduplicating by canonical shareUrl or sophoraId", async () => {
+    await withTagesschauHarness(
+      async (harness) => {
+        const payload = await callNewsOk(harness, {});
+        expect(payload.data.totalAvailable).toBe(2);
+        expect(payload.data.items.map((item) => item.shareUrl)).toEqual([
+          "https://www.tagesschau.de/inland/undated-one.html",
+          "https://www.tagesschau.de/inland/undated-two.html",
+        ]);
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            news: [
+              {
+                title: "Eilmeldung",
+                shareURL: "https://www.tagesschau.de/inland/undated-one.html",
+              },
+              {
+                title: "Eilmeldung",
+                shareURL: "https://WWW.TAGESSCHAU.DE/inland/undated-one.html",
+              },
+              {
+                title: "Eilmeldung",
+                shareURL: "https://www.tagesschau.de/inland/undated-two.html",
+              },
+            ],
+          }),
+        ),
+    );
+  });
+
+  it("falls back ressort to 'regional' only for regional-feed or state-tagged items and to 'unknown' for regionId: 0 national items", async () => {
+    await withTagesschauHarness(
+      async (harness) => {
+        const payload = await callNewsOk(harness, { regionId: 2 });
+        expect(
+          payload.data.items.map((item) => ({ title: item.title, ressort: item.ressort })),
+        ).toEqual([
+          { title: "Deutschlandwetter ohne Ressort", ressort: "unknown" },
+          { title: "Landesmeldung im News-Feed ohne Ressort", ressort: "regional" },
+          { title: "Regionalmeldung ohne Metadaten", ressort: "regional" },
+        ]);
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            news: [
+              {
+                sophoraId: "wetter-national-0",
+                title: "Deutschlandwetter ohne Ressort",
+                date: "2026-12-19T09:00:00.000+01:00",
+                regionId: 0,
+                regionIds: [],
+                shareURL: "https://www.tagesschau.de/wetter/deutschland-0.html",
+              },
+              {
+                sophoraId: "bayern-news-no-ressort",
+                title: "Landesmeldung im News-Feed ohne Ressort",
+                date: "2026-12-19T08:45:00.000+01:00",
+                regionId: 2,
+                shareURL: "https://www.tagesschau.de/inland/regional/bayern-news-2.html",
+              },
+            ],
+            regional: [
+              {
+                sophoraId: "regional-feed-no-meta",
+                title: "Regionalmeldung ohne Metadaten",
+                date: "2026-12-19T08:30:00.000+01:00",
+                shareURL: "https://www.br.de/nachrichten/regional-no-meta.html",
+              },
+            ],
+          }),
+        ),
+    );
+  });
+
+  it("skips null tag entries without failing upstream schema validation", async () => {
+    await withTagesschauHarness(
+      async (harness) => {
+        const payload = await callNewsOk(harness, {});
+        expect(payload.data.totalAvailable).toBe(1);
+        expect(payload.data.items[0]?.tags).toEqual(["Berlin", "Politik"]);
+      },
+      () =>
+        Promise.resolve(
+          jsonResponse({
+            news: [
+              {
+                sophoraId: "video-null-tag",
+                title: "Video ohne URL",
+                tags: [null],
+              },
+              {
+                sophoraId: "story-null-tag",
+                title: "Meldung mit gemischten Tags",
+                date: "2026-12-19T10:15:00.000+01:00",
+                ressort: "inland",
+                tags: [null, { tag: "Berlin" }, { tag: null }, "Politik"],
+                shareURL: "https://www.tagesschau.de/inland/story-null-tag.html",
+              },
+            ],
+          }),
+        ),
+    );
   });
 
   it("sends canonical regions+ressort query order and applies defensive client-side filtering when both regionId and ressort are specified", async () => {

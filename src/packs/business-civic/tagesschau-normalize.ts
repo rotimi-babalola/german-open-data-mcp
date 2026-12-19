@@ -28,6 +28,10 @@ export const TAGESSCHAU_REGION_NAMES = {
 
 export type TagesschauRegionId = keyof typeof TAGESSCHAU_REGION_NAMES;
 
+export function isTagesschauRegionId(value: unknown): value is TagesschauRegionId {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 16;
+}
+
 export interface NormalizedNewsItem {
   title: string;
   topline?: string;
@@ -50,12 +54,14 @@ export interface NewsResponseData {
   items: NormalizedNewsItem[];
 }
 
-const rawTagEntrySchema = z.union([
-  z.string(),
-  z.object({
-    tag: z.string().nullish(),
-  }),
-]);
+const rawTagEntrySchema = z
+  .union([
+    z.string(),
+    z.object({
+      tag: z.string().nullish(),
+    }),
+  ])
+  .nullish();
 
 export const rawTagesschauItemSchema = z.object({
   sophoraId: z.string().nullish(),
@@ -94,9 +100,10 @@ export const tagesschauSearchResponseSchema = z.object({
 
 export type TagesschauSearchResponse = z.infer<typeof tagesschauSearchResponseSchema>;
 
-export interface RawNewsCandidate {
-  raw: RawTagesschauItem;
-  fromRegional: boolean;
+export interface NormalizeTagesschauOptions {
+  regionalItems?: readonly RawTagesschauItem[];
+  requestedRegionId?: TagesschauRegionId;
+  requestedRessort?: TagesschauRessort;
 }
 
 export function resolveTagesschauRegionName(regionId: TagesschauRegionId): string {
@@ -113,7 +120,9 @@ function normalizeHttpUrl(raw: string | null | undefined): string | undefined {
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? trimmed : undefined;
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.toString()
+      : undefined;
   } catch {
     return undefined;
   }
@@ -134,6 +143,9 @@ function normalizeTags(rawTags: RawTagesschauItem["tags"]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const entry of rawTags) {
+    if (entry === null || entry === undefined) {
+      continue;
+    }
     const text = stripHtmlToText(typeof entry === "string" ? entry : entry.tag, {
       singleLine: true,
     });
@@ -148,43 +160,31 @@ function normalizeTags(rawTags: RawTagesschauItem["tags"]): string[] {
 function normalizeRessort(
   rawRessort: string | null | undefined,
   fromRegional: boolean,
-  requestedRegionId: TagesschauRegionId | undefined,
+  itemRegions: readonly TagesschauRegionId[],
 ): string {
   const cleaned = rawRessort?.trim().toLowerCase();
   if (cleaned !== undefined && cleaned.length > 0) {
     return cleaned;
   }
-  return fromRegional || requestedRegionId !== undefined ? "regional" : "unknown";
+  return fromRegional || itemRegions.length > 0 ? "regional" : "unknown";
 }
 
-function extractItemRegionIds(raw: RawTagesschauItem): number[] {
-  const ids = new Set<number>();
-  if (
-    typeof raw.regionId === "number" &&
-    Number.isInteger(raw.regionId) &&
-    raw.regionId >= 1 &&
-    raw.regionId <= 16
-  ) {
-    ids.add(raw.regionId);
-  }
-  if (Array.isArray(raw.regionIds)) {
-    for (const id of raw.regionIds) {
-      if (typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= 16) {
-        ids.add(id);
-      }
+function extractItemRegionIds(raw: RawTagesschauItem): TagesschauRegionId[] {
+  const ids = new Set<TagesschauRegionId>();
+  for (const candidate of [raw.regionId, ...(raw.regionIds ?? [])]) {
+    if (isTagesschauRegionId(candidate)) {
+      ids.add(candidate);
     }
   }
   return [...ids];
 }
 
 function matchesNewsFilters(
-  raw: RawTagesschauItem,
+  itemRegions: readonly TagesschauRegionId[],
   normalizedRessort: string,
   requestedRegionId: TagesschauRegionId | undefined,
   requestedRessort: TagesschauRessort | undefined,
 ): boolean {
-  const itemRegions = extractItemRegionIds(raw);
-
   // Tagesschau's /news/ endpoint may prioritize ressort over regions when both are supplied,
   // so enforce both dimensions client-side.
   if (requestedRegionId !== undefined && requestedRessort !== undefined) {
@@ -200,68 +200,77 @@ function matchesNewsFilters(
   return true;
 }
 
-function canonicalizeShareUrlKey(shareUrl: string): string {
-  return new URL(shareUrl).toString();
-}
-
-export function normalizeTagesschauCandidates(
-  candidates: readonly RawNewsCandidate[],
-  options: {
-    requestedRegionId?: TagesschauRegionId;
-    requestedRessort?: TagesschauRessort;
-  } = {},
+export function normalizeTagesschauItems(
+  primaryItems: readonly RawTagesschauItem[],
+  options: NormalizeTagesschauOptions = {},
 ): NormalizedNewsItem[] {
   const seenSophoraIds = new Set<string>();
   const seenShareUrls = new Set<string>();
   const seenTitleDates = new Set<string>();
   const items: NormalizedNewsItem[] = [];
 
-  for (const { raw, fromRegional } of candidates) {
-    const title = stripHtmlToText(raw.title, { singleLine: true });
-    const shareUrl = resolveShareUrl(raw);
-    if (title === undefined || shareUrl === undefined) {
-      continue;
+  const itemGroups: ReadonlyArray<readonly [readonly RawTagesschauItem[], boolean]> = [
+    [primaryItems, false],
+    ...(options.regionalItems !== undefined ? [[options.regionalItems, true] as const] : []),
+  ];
+
+  for (const [group, fromRegional] of itemGroups) {
+    for (const raw of group) {
+      const title = stripHtmlToText(raw.title, { singleLine: true });
+      const shareUrl = resolveShareUrl(raw);
+      if (title === undefined || shareUrl === undefined) {
+        continue;
+      }
+
+      const sophoraId = raw.sophoraId?.trim();
+      const hasSophoraId = sophoraId !== undefined && sophoraId.length > 0;
+      const date = raw.date?.trim() ?? "";
+      const titleDateKey = date.length > 0 ? `${title.toLowerCase()}\0${date}` : undefined;
+
+      if (
+        (hasSophoraId && seenSophoraIds.has(sophoraId)) ||
+        seenShareUrls.has(shareUrl) ||
+        (titleDateKey !== undefined && seenTitleDates.has(titleDateKey))
+      ) {
+        continue;
+      }
+
+      const itemRegions = extractItemRegionIds(raw);
+      const ressort = normalizeRessort(raw.ressort, fromRegional, itemRegions);
+      if (
+        !matchesNewsFilters(
+          itemRegions,
+          ressort,
+          options.requestedRegionId,
+          options.requestedRessort,
+        )
+      ) {
+        continue;
+      }
+
+      if (hasSophoraId) {
+        seenSophoraIds.add(sophoraId);
+      }
+      seenShareUrls.add(shareUrl);
+      if (titleDateKey !== undefined) {
+        seenTitleDates.add(titleDateKey);
+      }
+
+      const topline = stripHtmlToText(raw.topline, { singleLine: true });
+      const firstSentence = stripHtmlToText(raw.firstSentence, { singleLine: true });
+      const tags = normalizeTags(raw.tags);
+
+      items.push({
+        title,
+        ...(topline !== undefined ? { topline } : {}),
+        ...(firstSentence !== undefined ? { firstSentence } : {}),
+        date,
+        ressort,
+        tags,
+        shareUrl,
+        ...(raw.breakingNews === true ? { breakingNews: true as const } : {}),
+      });
     }
-
-    const sophoraId = raw.sophoraId?.trim();
-    const hasSophoraId = sophoraId !== undefined && sophoraId.length > 0;
-    const shareUrlKey = canonicalizeShareUrlKey(shareUrl);
-    const date = raw.date?.trim() ?? "";
-    const titleDateKey = `${title.toLowerCase()}\0${date}`;
-
-    if (
-      (hasSophoraId && seenSophoraIds.has(sophoraId)) ||
-      seenShareUrls.has(shareUrlKey) ||
-      (!hasSophoraId && seenTitleDates.has(titleDateKey))
-    ) {
-      continue;
-    }
-
-    const ressort = normalizeRessort(raw.ressort, fromRegional, options.requestedRegionId);
-    if (!matchesNewsFilters(raw, ressort, options.requestedRegionId, options.requestedRessort)) {
-      continue;
-    }
-
-    if (hasSophoraId) {
-      seenSophoraIds.add(sophoraId);
-    }
-    seenShareUrls.add(shareUrlKey);
-    seenTitleDates.add(titleDateKey);
-
-    const topline = stripHtmlToText(raw.topline, { singleLine: true });
-    const firstSentence = stripHtmlToText(raw.firstSentence, { singleLine: true });
-    const tags = normalizeTags(raw.tags);
-
-    items.push({
-      title,
-      ...(topline !== undefined ? { topline } : {}),
-      ...(firstSentence !== undefined ? { firstSentence } : {}),
-      date,
-      ressort,
-      tags,
-      shareUrl,
-      ...(raw.breakingNews === true ? { breakingNews: true as const } : {}),
-    });
   }
 
   return items;

@@ -1,17 +1,19 @@
 import { z } from "zod";
 import { formatToolResult } from "../../core/format.js";
-import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
+import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 import {
   TAGESSCHAU_MODES,
   TAGESSCHAU_REGION_NAMES,
   TAGESSCHAU_RESSORTS,
-  normalizeTagesschauCandidates,
+  isTagesschauRegionId,
+  normalizeTagesschauItems,
   resolveTagesschauRegionName,
   tagesschauFeedResponseSchema,
   tagesschauSearchResponseSchema,
   type NewsResponseData,
+  type NormalizeTagesschauOptions,
   type NormalizedNewsItem,
-  type RawNewsCandidate,
+  type RawTagesschauItem,
   type TagesschauMode,
   type TagesschauRegionId,
   type TagesschauRessort,
@@ -99,10 +101,10 @@ const validatedNewsInputSchema = z
       .optional(),
     regionId: z
       .number({ invalid_type_error: "regionId must be an integer between 1 and 16." })
-      .finite("regionId must be an integer between 1 and 16.")
-      .int("regionId must be an integer between 1 and 16.")
-      .min(1, "regionId must be between 1 (Baden-Württemberg) and 16 (Thüringen).")
-      .max(16, "regionId must be between 1 (Baden-Württemberg) and 16 (Thüringen).")
+      .refine(
+        isTagesschauRegionId,
+        "regionId must be an integer between 1 (Baden-Württemberg) and 16 (Thüringen).",
+      )
       .optional(),
     limit: z
       .number({ invalid_type_error: `limit must be an integer between 1 and ${MAX_NEWS_LIMIT}.` })
@@ -117,16 +119,6 @@ const validatedNewsInputSchema = z
     const effectiveMode: TagesschauMode =
       data.mode ?? (data.query !== undefined ? "search" : "news");
     let hasError = false;
-
-    if (effectiveMode === "search" && data.query === undefined) {
-      hasError = true;
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["query"],
-        message:
-          "query is required when mode is 'search'. Provide a non-empty search query (1–200 chars), or use mode: 'news' or 'homepage'.",
-      });
-    }
 
     if (data.mode !== undefined && data.mode !== "search" && data.query !== undefined) {
       hasError = true;
@@ -155,6 +147,22 @@ const validatedNewsInputSchema = z
       });
     }
 
+    if (effectiveMode === "search") {
+      if (data.query === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["query"],
+          message:
+            "query is required when mode is 'search'. Provide a non-empty search query (1–200 chars), or use mode: 'news' or 'homepage'.",
+        });
+        return z.NEVER;
+      }
+      if (hasError) {
+        return z.NEVER;
+      }
+      return { mode: "search", query: data.query, limit: data.limit };
+    }
+
     if (hasError) {
       return z.NEVER;
     }
@@ -162,35 +170,96 @@ const validatedNewsInputSchema = z
     if (effectiveMode === "homepage") {
       return { mode: "homepage", limit: data.limit };
     }
-    if (effectiveMode === "search") {
-      return { mode: "search", query: data.query!, limit: data.limit };
-    }
     return {
       mode: "news",
       ...(data.ressort !== undefined ? { ressort: data.ressort } : {}),
-      ...(data.regionId !== undefined ? { regionId: data.regionId as TagesschauRegionId } : {}),
+      ...(data.regionId !== undefined ? { regionId: data.regionId } : {}),
       limit: data.limit,
     };
   });
 
-function buildTagesschauRequestUrl(input: ValidatedNewsInput): string {
-  if (input.mode === "homepage") {
-    return `${TAGESSCHAU_API_BASE_URL}/homepage/`;
+interface TagesschauModeFetchResult {
+  retrievedAt: string;
+  cached: boolean;
+  primaryItems: readonly RawTagesschauItem[];
+  normalizeOptions?: NormalizeTagesschauOptions;
+  upstreamTotalCount?: number;
+  meta: Omit<NewsResponseData, "totalAvailable" | "count" | "items">;
+}
+
+async function fetchTagesschauMode(
+  input: ValidatedNewsInput,
+  ctx: ToolContext,
+): Promise<TagesschauModeFetchResult> {
+  switch (input.mode) {
+    case "homepage": {
+      const response = await ctx.http.fetchJson(`${TAGESSCHAU_API_BASE_URL}/homepage/`, {
+        schema: tagesschauFeedResponseSchema,
+        ttlSeconds: TAGESSCHAU_CACHE_TTL_SECONDS,
+      });
+      return {
+        retrievedAt: response.retrievedAt,
+        cached: response.cached,
+        primaryItems: response.data.news ?? [],
+        meta: { mode: "homepage" },
+      };
+    }
+    case "search": {
+      const url = new URL(`${TAGESSCHAU_API_BASE_URL}/search/`);
+      url.searchParams.set("searchText", input.query);
+      url.searchParams.set("pageSize", String(TAGESSCHAU_SEARCH_PAGE_SIZE));
+      const response = await ctx.http.fetchJson(url.toString(), {
+        schema: tagesschauSearchResponseSchema,
+        ttlSeconds: TAGESSCHAU_CACHE_TTL_SECONDS,
+      });
+      return {
+        retrievedAt: response.retrievedAt,
+        cached: response.cached,
+        primaryItems: response.data.searchResults,
+        ...(response.data.totalItemCount !== null && response.data.totalItemCount !== undefined
+          ? { upstreamTotalCount: response.data.totalItemCount }
+          : {}),
+        meta: { mode: "search", query: input.query },
+      };
+    }
+    case "news": {
+      const url = new URL(`${TAGESSCHAU_API_BASE_URL}/news/`);
+      if (input.regionId !== undefined) {
+        url.searchParams.set("regions", String(input.regionId));
+      }
+      if (input.ressort !== undefined) {
+        url.searchParams.set("ressort", input.ressort);
+      }
+      const response = await ctx.http.fetchJson(url.toString(), {
+        schema: tagesschauFeedResponseSchema,
+        ttlSeconds: TAGESSCHAU_CACHE_TTL_SECONDS,
+      });
+      return {
+        retrievedAt: response.retrievedAt,
+        cached: response.cached,
+        primaryItems: response.data.news ?? [],
+        normalizeOptions: {
+          ...(input.regionId !== undefined
+            ? {
+                regionalItems: response.data.regional ?? [],
+                requestedRegionId: input.regionId,
+              }
+            : {}),
+          ...(input.ressort !== undefined ? { requestedRessort: input.ressort } : {}),
+        },
+        meta: {
+          mode: "news",
+          ...(input.ressort !== undefined ? { ressort: input.ressort } : {}),
+          ...(input.regionId !== undefined
+            ? {
+                regionId: input.regionId,
+                regionName: resolveTagesschauRegionName(input.regionId),
+              }
+            : {}),
+        },
+      };
+    }
   }
-  if (input.mode === "search") {
-    const url = new URL(`${TAGESSCHAU_API_BASE_URL}/search/`);
-    url.searchParams.set("searchText", input.query);
-    url.searchParams.set("pageSize", String(TAGESSCHAU_SEARCH_PAGE_SIZE));
-    return url.toString();
-  }
-  const url = new URL(`${TAGESSCHAU_API_BASE_URL}/news/`);
-  if (input.regionId !== undefined) {
-    url.searchParams.set("regions", String(input.regionId));
-  }
-  if (input.ressort !== undefined) {
-    url.searchParams.set("ressort", input.ressort);
-  }
-  return url.toString();
 }
 
 export const newsTool = defineTool({
@@ -204,76 +273,22 @@ export const newsTool = defineTool({
   validateInput: validatedNewsInputSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    const url = buildTagesschauRequestUrl(input);
-
-    if (input.mode === "search") {
-      const response = await ctx.http.fetchJson(url, {
-        schema: tagesschauSearchResponseSchema,
-        ttlSeconds: TAGESSCHAU_CACHE_TTL_SECONDS,
-      });
-
-      const candidates: RawNewsCandidate[] = response.data.searchResults.map((raw) => ({
-        raw,
-        fromRegional: false,
-      }));
-      const normalized = normalizeTagesschauCandidates(candidates);
-      const items = normalized.slice(0, input.limit);
-      const totalAvailable =
-        response.data.totalItemCount !== null && response.data.totalItemCount !== undefined
-          ? Math.max(response.data.totalItemCount, normalized.length)
-          : normalized.length;
-
-      return formatToolResult({
-        source: TAGESSCHAU_SOURCE,
-        retrievedAt: response.retrievedAt,
-        cached: response.cached,
-        maxResponseChars: ctx.config.maxResponseChars,
-        data: {
-          mode: input.mode,
-          query: input.query,
-          totalAvailable,
-          count: items.length,
-          items,
-        } satisfies NewsResponseData,
-      });
-    }
-
-    const response = await ctx.http.fetchJson(url, {
-      schema: tagesschauFeedResponseSchema,
-      ttlSeconds: TAGESSCHAU_CACHE_TTL_SECONDS,
-    });
-
-    const regionId = input.mode === "news" ? input.regionId : undefined;
-    const ressort = input.mode === "news" ? input.ressort : undefined;
-
-    const candidates: RawNewsCandidate[] = [
-      ...(response.data.news ?? []).map((raw) => ({ raw, fromRegional: false })),
-      ...(regionId !== undefined
-        ? (response.data.regional ?? []).map((raw) => ({ raw, fromRegional: true }))
-        : []),
-    ];
-
-    const normalized = normalizeTagesschauCandidates(candidates, {
-      ...(regionId !== undefined ? { requestedRegionId: regionId } : {}),
-      ...(ressort !== undefined ? { requestedRessort: ressort } : {}),
-    });
+    const fetched = await fetchTagesschauMode(input, ctx);
+    const normalized = normalizeTagesschauItems(fetched.primaryItems, fetched.normalizeOptions);
     const items = normalized.slice(0, input.limit);
+    const totalAvailable =
+      fetched.upstreamTotalCount !== undefined
+        ? Math.max(fetched.upstreamTotalCount, normalized.length)
+        : normalized.length;
 
     return formatToolResult({
       source: TAGESSCHAU_SOURCE,
-      retrievedAt: response.retrievedAt,
-      cached: response.cached,
+      retrievedAt: fetched.retrievedAt,
+      cached: fetched.cached,
       maxResponseChars: ctx.config.maxResponseChars,
       data: {
-        mode: input.mode,
-        ...(ressort !== undefined ? { ressort } : {}),
-        ...(regionId !== undefined
-          ? {
-              regionId,
-              regionName: resolveTagesschauRegionName(regionId),
-            }
-          : {}),
-        totalAvailable: normalized.length,
+        ...fetched.meta,
+        totalAvailable,
         count: items.length,
         items,
       } satisfies NewsResponseData,
