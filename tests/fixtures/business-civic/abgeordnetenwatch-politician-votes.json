@@ -1,0 +1,128 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/vote"
+    },
+    "status": "ok",
+    "status_message": "",
+    "result": {
+      "count": 4,
+      "total": 176,
+      "range_start": 0,
+      "range_end": 25
+    }
+  },
+  "data": [
+    {
+      "id": 610710,
+      "entity_type": "vote",
+      "label": "Robert Habeck - Keinen Untersuchungsausschuss zur Aufarbeitung der Corona-Pandemie einsetzen (Beschlussempfehlung)",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/votes/610710",
+      "mandate": {
+        "id": 68570,
+        "entity_type": "candidacy_mandate",
+        "label": "Robert Habeck (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/68570"
+      },
+      "poll": {
+        "id": 6170,
+        "entity_type": "node",
+        "label": "Keinen Untersuchungsausschuss zur Aufarbeitung der Corona-Pandemie einsetzen (Beschlussempfehlung)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6170",
+        "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/bundestag/21/abstimmungen/keinen-untersuchungsausschuss-zur-aufarbeitung-der-corona-pandemie-einsetzen-beschlussempfehlung"
+      },
+      "vote": "yes",
+      "reason_no_show": null,
+      "reason_no_show_other": null,
+      "fraction": {
+        "id": 420,
+        "entity_type": "fraction",
+        "label": "BÜNDNIS 90/\u00adDIE GRÜNEN (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/fractions/420"
+      }
+    },
+    {
+      "id": 609793,
+      "entity_type": "vote",
+      "label": "Robert Habeck - Fortsetzung des Bundeswehreinsatzes vor der libanesischen Küste (UNIFIL)",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/votes/609793",
+      "mandate": {
+        "id": 68570,
+        "entity_type": "candidacy_mandate",
+        "label": "Robert Habeck (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/68570"
+      },
+      "poll": {
+        "id": 6146,
+        "entity_type": "node",
+        "label": "Fortsetzung des Bundeswehreinsatzes vor der libanesischen Küste (UNIFIL)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6146",
+        "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/bundestag/21/abstimmungen/fortsetzung-des-bundeswehreinsatzes-vor-der-libanesischen-kueste-unifil"
+      },
+      "vote": "no_show",
+      "reason_no_show": "other",
+      "reason_no_show_other": "Dienstreise im Ausland",
+      "fraction": {
+        "id": 420,
+        "entity_type": "fraction",
+        "label": "BÜNDNIS 90/\u00adDIE GRÜNEN (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/fractions/420"
+      }
+    },
+    {
+      "id": 609163,
+      "entity_type": "vote",
+      "label": "Robert Habeck - Aussetzung des Familiennachzugs für subsidiär Schutzberechtigte",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/votes/609163",
+      "mandate": {
+        "id": 68570,
+        "entity_type": "candidacy_mandate",
+        "label": "Robert Habeck (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/68570"
+      },
+      "poll": {
+        "id": 6155,
+        "entity_type": "node",
+        "label": "Aussetzung des Familiennachzugs für subsidiär Schutzberechtigte",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6155",
+        "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/bundestag/21/abstimmungen/aussetzung-des-familiennachzugs-fuer-subsidiaer-schutzberechtigte"
+      },
+      "vote": "no",
+      "reason_no_show": null,
+      "reason_no_show_other": null,
+      "fraction": {
+        "id": 420,
+        "entity_type": "fraction",
+        "label": "BÜNDNIS 90/\u00adDIE GRÜNEN (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/fractions/420"
+      }
+    },
+    {
+      "id": 608500,
+      "entity_type": "vote",
+      "label": "Robert Habeck - Verlängerung der Mietpreisbremse",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/votes/608500",
+      "mandate": {
+        "id": 68570,
+        "entity_type": "candidacy_mandate",
+        "label": "Robert Habeck (Bundestag 2025 - 2029)",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/candidacies-mandates/68570"
+      },
+      "poll": {
+        "id": 6120,
+        "entity_type": "node",
+        "label": "Verlängerung der Mietpreisbremse",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6120",
+        "abgeordnetenwatch_url": null
+      },
+      "vote": "abstain",
+      "reason_no_show": null,
+      "reason_no_show_other": null,
+      "fraction": null
+    }
+  ]
+}

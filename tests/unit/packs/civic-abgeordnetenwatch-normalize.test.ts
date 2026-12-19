@@ -4,10 +4,14 @@ import {
   cleanAbgeordnetenwatchText,
   extractTotalAvailable,
   normalizeCommitteeList,
+  normalizePollDetail,
+  normalizePollList,
   normalizePoliticianDetail,
   normalizePoliticianList,
+  normalizeVoteList,
   politicianDetailEnvelopeSchema,
   politiciansListEnvelopeSchema,
+  rawPollDetailSchema,
   rawPoliticianDetailSchema,
 } from "../../../src/packs/business-civic/abgeordnetenwatch-normalize.js";
 
@@ -357,5 +361,95 @@ describe("abgeordnetenwatch-normalize helpers", () => {
         },
       ]),
     ).toEqual([{ id: 2, name: "Finanzausschuss", topics: ["Finanzen"] }]);
+  });
+
+  it("normalizes poll lists and poll detail tallies, skipping blank titles and unknown embedded vote values", () => {
+    expect(
+      normalizePollList([
+        { id: 1, label: "   " },
+        {
+          id: 2,
+          label: "Haushalts\u00adgesetz",
+          field_poll_date: "2026-11-10",
+          field_accepted: true,
+          field_intro: "<p>   </p>",
+          abgeordnetenwatch_url: "javascript:alert(1)",
+        },
+      ]),
+    ).toEqual([
+      {
+        id: 2,
+        title: "Haushaltsgesetz",
+        date: "2026-11-10",
+        accepted: true,
+        topics: [],
+      },
+    ]);
+
+    const detail = normalizePollDetail(
+      rawPollDetailSchema.parse({
+        id: 10,
+        label: "Test Poll",
+        related_data: {
+          votes: [
+            null,
+            { id: 1, vote: "YES" },
+            { id: 2, vote: "no" },
+            { id: 3, vote: "abstain" },
+            { id: 4, vote: "no_show" },
+            { id: 5, vote: "unexpected" },
+            { id: 6, vote: null },
+          ],
+        },
+      }),
+    );
+    expect(detail.reachedVoteCap).toBe(false);
+    expect(detail.poll.tallies).toEqual({
+      yes: 1,
+      no: 1,
+      abstain: 1,
+      noShow: 1,
+      total: 4,
+    });
+  });
+
+  it("deduplicates votes by id, applies fallbackPollId, skips votes without pollId, and rejects non-http URLs", () => {
+    const normalized = normalizeVoteList(
+      [
+        {
+          id: 100,
+          vote: "yes",
+          poll: null,
+          abgeordnetenwatch_url: "ftp://invalid.example.com/poll",
+        },
+        {
+          id: 100,
+          vote: "no",
+          poll: { id: 500, label: "Duplicate Ignored" },
+        },
+        {
+          id: 101,
+          vote: "abstain",
+          poll: {
+            id: 501,
+            label: "Zweite Abstimmung",
+            abgeordnetenwatch_url: "https://www.abgeordnetenwatch.de/poll/501",
+          },
+        },
+      ],
+      500,
+    );
+    expect(normalized).toEqual([
+      { id: 100, vote: "yes", pollId: 500 },
+      {
+        id: 101,
+        vote: "abstain",
+        pollId: 501,
+        pollTitle: "Zweite Abstimmung",
+        url: "https://www.abgeordnetenwatch.de/poll/501",
+      },
+    ]);
+
+    expect(normalizeVoteList([{ id: 200, vote: "yes", poll: null }])).toEqual([]);
   });
 });

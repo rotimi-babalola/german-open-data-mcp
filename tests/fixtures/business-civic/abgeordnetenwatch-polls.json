@@ -1,0 +1,111 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/poll"
+    },
+    "status": "ok",
+    "status_message": "",
+    "result": {
+      "count": 3,
+      "total": 2003,
+      "range_start": 0,
+      "range_end": 25
+    }
+  },
+  "data": [
+    {
+      "id": 6844,
+      "entity_type": "node",
+      "label": "Ablehnung eines Antrags der Linken zur Altersteilzeit (Beschlussempfehlung)",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6844",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/bundestag/21/abstimmungen/ablehnung-eines-antrags-der-linken-zur-altersteilzeit-beschlussempfehlung",
+      "field_accepted": true,
+      "field_committees": [
+        {
+          "id": 6081,
+          "entity_type": "node",
+          "label": "Ausschuss für Arbeit und Soziales",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/committees/6081"
+        }
+      ],
+      "field_intro": "<p>Der Bundestag hat über <a class=\"link-read-more\" href=\"https://www.bundestag.de/dokumente\">mehrere Anträge</a> zur Reform der gesetzlichen Rentenversicherung abgestimmt.&nbsp;</p><p><span>Diskutiert wurde auch über einen Antrag zum Erhalt der bisherigen Regelungen zur Altersteilzeit. Diese ermöglicht es älteren Beschäftigten, ihre Arbeitszeit vor dem Renteneintritt zu reduzieren. Die Alterssicherungskommission hat vorgeschlagen, das Mindestalter von 55 auf 58 Jahre anzuheben und das Blockmodell abzuschaffen.</span></p><p><strong>Namentlich abgestimmt</strong> wurde über die Beschlussempfehlung des Ausschusses für Arbeit &amp; Soziales, welche mit 307 Ja-Stimmen zu 175 Nein-Stimmen angenommen wurde.</p>",
+      "field_legislature": {
+        "id": 161,
+        "entity_type": "parliament_period",
+        "label": "Bundestag 2025 - 2029",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/161"
+      },
+      "field_poll_date": "2026-12-18",
+      "field_related_links": [
+        {
+          "uri": "entity:node/4907",
+          "title": "Namentliche Abstimmungen: ABC der wichtigsten Begriffe"
+        }
+      ],
+      "field_topics": [
+        {
+          "id": 2,
+          "entity_type": "taxonomy_term",
+          "label": "Arbeit und Beschäftigung",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/2"
+        },
+        {
+          "id": 2,
+          "entity_type": "taxonomy_term",
+          "label": "Arbeit und Beschäftigung",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/2"
+        },
+        {
+          "id": 16,
+          "entity_type": "taxonomy_term",
+          "label": "Gesellschaftspolitik, soziale Gruppen",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/16"
+        }
+      ]
+    },
+    {
+      "id": 6843,
+      "entity_type": "node",
+      "label": "Änderungs\u00adantrag zur Rentenversicherung",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6843",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/bundestag/21/abstimmungen/aenderungsantrag-zur-rentenversicherung",
+      "field_accepted": false,
+      "field_committees": [],
+      "field_intro": "<p>Kurzfassung zur <em>Rentenreform</em> &mdash; ohne Mehrheit im Plenum.</p>",
+      "field_legislature": {
+        "id": 161,
+        "entity_type": "parliament_period",
+        "label": "Bundestag 2025 - 2029",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/161"
+      },
+      "field_poll_date": "2026-12-17",
+      "field_related_links": [],
+      "field_topics": [
+        {
+          "id": 22,
+          "entity_type": "taxonomy_term",
+          "label": "Öffentliche Finanzen, Steuern und Abgaben",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/22"
+        }
+      ]
+    },
+    {
+      "id": 6842,
+      "entity_type": "node",
+      "label": "Entschließungsantrag ohne Kurztext",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/polls/6842",
+      "abgeordnetenwatch_url": null,
+      "field_accepted": null,
+      "field_committees": [],
+      "field_intro": null,
+      "field_legislature": null,
+      "field_poll_date": "2026-12-10",
+      "field_related_links": [],
+      "field_topics": []
+    }
+  ]
+}
