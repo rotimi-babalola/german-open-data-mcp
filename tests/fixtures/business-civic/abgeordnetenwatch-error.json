@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/politician"
+    },
+    "status": "error",
+    "status_message": "Temporary backend failure while fetching politicians",
+    "result": {
+      "count": null,
+      "total": null,
+      "range_start": 0,
+      "range_end": 25
+    }
+  },
+  "data": []
+}

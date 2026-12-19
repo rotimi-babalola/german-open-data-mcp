@@ -1,0 +1,84 @@
+{
+  "meta": {
+    "abgeordnetenwatch_api": {
+      "version": "2.11.0",
+      "changelog": "https://api.abgeordnetenwatch.de/api/version-changelog/aktuell",
+      "licence": "CC0 1.0",
+      "licence_link": "https://creativecommons.org/publicdomain/zero/1.0/deed.de",
+      "documentation": "https://api.abgeordnetenwatch.de/api/entitaeten/committee"
+    },
+    "status": "ok",
+    "status_message": "",
+    "result": {
+      "count": 3,
+      "total": 1024,
+      "range_start": 0,
+      "range_end": 25
+    }
+  },
+  "data": [
+    {
+      "id": 6810,
+      "entity_type": "node",
+      "label": "Sozialausschuss ",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/committees/6810",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/mecklenburg-vorpommern/9/ausschuesse/sozialausschuss",
+      "field_legislature": {
+        "id": 177,
+        "entity_type": "parliament_period",
+        "label": "Mecklenburg-Vorpommern 2026 - 2031",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/177"
+      },
+      "field_topics": [
+        {
+          "id": 16,
+          "entity_type": "taxonomy_term",
+          "label": "Gesellschaftspolitik, soziale Gruppen",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/16"
+        },
+        {
+          "id": 14,
+          "entity_type": "taxonomy_term",
+          "label": "Soziale Sicherung",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/14"
+        },
+        {
+          "id": 14,
+          "entity_type": "taxonomy_term",
+          "label": "Soziale Sicherung",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/14"
+        }
+      ]
+    },
+    {
+      "id": 6809,
+      "entity_type": "node",
+      "label": "Umweltausschuss",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/committees/6809",
+      "abgeordnetenwatch_url": "https://www.abgeordnetenwatch.de/mecklenburg-vorpommern/9/ausschuesse/umweltausschuss",
+      "field_legislature": {
+        "id": 177,
+        "entity_type": "parliament_period",
+        "label": "Mecklenburg-Vorpommern 2026 - 2031",
+        "api_url": "https://api.abgeordnetenwatch.de/api/v2/parliament-periods/177"
+      },
+      "field_topics": [
+        {
+          "id": 9,
+          "entity_type": "taxonomy_term",
+          "label": "Umwelt",
+          "api_url": "https://api.abgeordnetenwatch.de/api/v2/topics/9"
+        }
+      ]
+    },
+    {
+      "id": 6806,
+      "entity_type": "node",
+      "label": "Haushaltsausschuss",
+      "api_url": "https://api.abgeordnetenwatch.de/api/v2/committees/6806",
+      "abgeordnetenwatch_url": null,
+      "field_legislature": null,
+      "field_topics": null
+    }
+  ]
+}
