@@ -37,17 +37,14 @@ export interface ExchangeRatesResponseData {
 }
 
 function createCurrencyCodeSchema(fieldName: string) {
-  return z.string().transform((raw, ctx) => {
-    const normalized = raw.trim().toUpperCase();
-    if (!CURRENCY_CODE_REGEX.test(normalized)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `${fieldName} must be a 3-letter ISO-4217 currency code (e.g. 'EUR', 'USD', 'CHF').`,
-      });
-      return z.NEVER;
-    }
-    return normalized;
-  });
+  return z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(
+      CURRENCY_CODE_REGEX,
+      `${fieldName} must be a 3-letter ISO-4217 currency code (e.g. 'EUR', 'USD', 'CHF').`,
+    );
 }
 
 const validatedHistoricalDateSchema = isoCalendarDateSchema.pipe(
@@ -124,8 +121,7 @@ function roundConvertedAmount(value: number): number {
   if (!Number.isFinite(value)) {
     throw new RangeError("Converted currency amount overflowed finite numeric bounds.");
   }
-  const rounded = Number(value.toFixed(6));
-  return rounded === 0 ? 0 : rounded;
+  return Number(value.toFixed(6));
 }
 
 function normalizeUnitRate(rawRate: number, upstreamAmount: number): number {
@@ -143,7 +139,7 @@ function getCurrencyName(
   currencies: Readonly<Record<string, string>> | undefined,
   code: string,
 ): string | undefined {
-  if (currencies === undefined || !Object.prototype.hasOwnProperty.call(currencies, code)) {
+  if (currencies === undefined || !Object.hasOwn(currencies, code)) {
     return undefined;
   }
   return currencies[code];
@@ -188,9 +184,7 @@ function buildNormalizedRates(options: {
     if (code === base) {
       rate = 1;
     } else {
-      const rawRate = Object.prototype.hasOwnProperty.call(upstreamRates, code)
-        ? upstreamRates[code]
-        : undefined;
+      const rawRate = Object.hasOwn(upstreamRates, code) ? upstreamRates[code] : undefined;
       if (rawRate === undefined) {
         continue;
       }
@@ -218,7 +212,7 @@ function buildNotFoundHint(
   if (currencies !== undefined) {
     const requestedCodes = [...new Set([base, ...(symbols ?? [])])];
     const unsupported = requestedCodes
-      .filter((code) => !Object.prototype.hasOwnProperty.call(currencies, code))
+      .filter((code) => !Object.hasOwn(currencies, code))
       .sort(compareCodeUnits);
     if (unsupported.length > 0) {
       return `Unsupported currency code(s): ${unsupported.join(", ")}. Frankfurter only publishes official European Central Bank (ECB) reference currencies (for example EUR, USD, CHF, GBP, JPY).`;
@@ -255,8 +249,9 @@ export const exchangeRatesTool = defineTool({
       }),
     ]);
 
-    const currencies =
-      currenciesOutcome.status === "fulfilled" ? currenciesOutcome.value.data : undefined;
+    const currenciesResponse =
+      currenciesOutcome.status === "fulfilled" ? currenciesOutcome.value : undefined;
+    const currencies = currenciesResponse?.data;
 
     if (ratesOutcome.status === "rejected") {
       if (ratesOutcome.reason instanceof UpstreamHttpError && ratesOutcome.reason.status === 404) {
@@ -273,13 +268,10 @@ export const exchangeRatesTool = defineTool({
     }
 
     const ratesResponse = ratesOutcome.value;
-    const cached =
-      ratesResponse.cached &&
-      currenciesOutcome.status === "fulfilled" &&
-      currenciesOutcome.value.cached;
+    const cached = ratesResponse.cached && currenciesResponse?.cached === true;
     const retrievedAt = latestIsoTimestamp(
       ratesResponse.retrievedAt,
-      currenciesOutcome.status === "fulfilled" ? currenciesOutcome.value.retrievedAt : undefined,
+      currenciesResponse?.retrievedAt,
     );
 
     const rates = buildNormalizedRates({
