@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
 import {
   FRANKFURTER_API_BASE_URL,
+  FRANKFURTER_MIN_DATE,
   FRANKFURTER_SOURCE,
+  MAX_CONVERSION_AMOUNT,
   exchangeRatesTool,
   type ExchangeRatesResponseData,
 } from "../../../src/packs/business-civic/frankfurter.js";
@@ -40,6 +42,12 @@ function createFrankfurterHarness() {
     tools: [exchangeRatesTool],
     serverName: "test-business-frankfurter",
   });
+}
+
+function requireRequestedUrl(requestedUrls: readonly string[], fragment: string): URL {
+  const match = requestedUrls.find((url) => url.includes(fragment));
+  expect(match, `Expected a requested URL containing "${fragment}"`).toBeDefined();
+  return new URL(match as string);
 }
 
 function createFixtureFetchMock(overrides?: {
@@ -110,70 +118,69 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
     }
   });
 
-  it("rejects malformed currency codes, empty/oversized symbols, and invalid amounts pre-network", async () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["too-short base code", { base: "US" }],
+    ["too-long base code", { base: "EURO" }],
+    ["numeric base code", { base: "123" }],
+    ["blank base code", { base: "   " }],
+    ["empty symbols array", { symbols: [] }],
+    ["malformed symbol item", { symbols: ["USD", "12"] }],
+    ["overlong symbol item", { symbols: ["EURO"] }],
+    ["more than 50 symbols", { symbols: Array.from({ length: 51 }, () => "USD") }],
+    ["zero amount", { amount: 0 }],
+    ["negative amount", { amount: -5 }],
+    ["amount above MAX_CONVERSION_AMOUNT", { amount: MAX_CONVERSION_AMOUNT + 1 }],
+    ["huge float amount 1e308", { amount: 1e308 }],
+  ])("rejects invalid input (%s) pre-network", async (_label, args) => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createFrankfurterHarness();
     try {
-      const mcpInvalidCases: Array<Record<string, unknown>> = [
-        { base: "US" },
-        { base: "EURO" },
-        { base: "123" },
-        { base: "   " },
-        { symbols: [] },
-        { symbols: ["USD", "12"] },
-        { symbols: ["EURO"] },
-        { symbols: Array.from({ length: 51 }, () => "USD") },
-        { amount: 0 },
-        { amount: -5 },
-      ];
-
-      for (const args of mcpInvalidCases) {
-        const result = await harness.client.callTool({
-          name: "eu_exchange_rates",
-          arguments: args,
-        });
-        expect(result.isError).toBe(true);
-        const payload = parseToolPayload<ErrorEnvelope>(result);
-        expect(payload.source).toBe(FRANKFURTER_SOURCE);
-        expect(payload.error.code).toBe("INVALID_INPUT");
-        expect(payload.error.hint.length).toBeGreaterThan(0);
-      }
-
-      // Non-JSON-serializable values (NaN, Infinity) validated directly on tool.execute
-      for (const badAmount of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-        const result = await exchangeRatesTool.execute({ amount: badAmount }, harness.ctx);
-        expect(result.isError).toBe(true);
-        const payload = parseToolPayload<ErrorEnvelope>(result);
-        expect(payload.source).toBe(FRANKFURTER_SOURCE);
-        expect(payload.error.code).toBe("INVALID_INPUT");
-      }
-
+      const result = await harness.client.callTool({
+        name: "eu_exchange_rates",
+        arguments: args,
+      });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<ErrorEnvelope>(result);
+      expect(payload.source).toBe(FRANKFURTER_SOURCE);
+      expect(payload.error.code).toBe("INVALID_INPUT");
+      expect(payload.error.hint.length).toBeGreaterThan(0);
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       await harness.close();
     }
   });
 
-  it("rejects impossible calendar dates and pre-Euro dates before 1999-01-04 pre-network", async () => {
+  it.each<[string, number]>([
+    ["NaN", Number.NaN],
+    ["+Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+  ])("rejects non-finite amount (%s) pre-network", async (_label, badAmount) => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createFrankfurterHarness();
     try {
-      const invalidDates = [
-        "2026-02-30",
-        "2025-02-29",
-        "2026-13-01",
-        "2026-00-10",
-        "2026-6-1",
-        "not-a-date",
-        "1999-01-03",
-        "1998-12-31",
-      ];
+      const result = await exchangeRatesTool.execute({ amount: badAmount }, harness.ctx);
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<ErrorEnvelope>(result);
+      expect(payload.source).toBe(FRANKFURTER_SOURCE);
+      expect(payload.error.code).toBe("INVALID_INPUT");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await harness.close();
+    }
+  });
 
-      for (const date of invalidDates) {
+  it.each(["2026-02-30", "2025-02-29", "2026-13-01", "2026-00-10", "2026-6-1", "not-a-date"])(
+    "rejects invalid calendar date %s pre-network without duplicate min-date issue",
+    async (date) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const harness = await createFrankfurterHarness();
+      try {
         const result = await harness.client.callTool({
           name: "eu_exchange_rates",
           arguments: { date },
@@ -182,17 +189,75 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
         const payload = parseToolPayload<ErrorEnvelope>(result);
         expect(payload.source).toBe(FRANKFURTER_SOURCE);
         expect(payload.error.code).toBe("INVALID_INPUT");
-        if (date < "1999-01-04" && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-          const issuesText = payload.error.issues?.map((i) => i.message).join(" ") ?? "";
-          expect(issuesText).toContain("1999-01-04");
-        }
+        expect(payload.error.issues).toHaveLength(1);
+        expect(payload.error.issues?.[0]?.message).not.toContain(FRANKFURTER_MIN_DATE);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        await harness.close();
       }
+    },
+  );
 
-      expect(fetchMock).not.toHaveBeenCalled();
-    } finally {
-      await harness.close();
-    }
-  });
+  it.each(["1999-01-03", "1998-12-31"])(
+    "rejects pre-Euro date %s pre-network with 1999-01-04 boundary message",
+    async (date) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const harness = await createFrankfurterHarness();
+      try {
+        const result = await harness.client.callTool({
+          name: "eu_exchange_rates",
+          arguments: { date },
+        });
+        expect(result.isError).toBe(true);
+        const payload = parseToolPayload<ErrorEnvelope>(result);
+        expect(payload.source).toBe(FRANKFURTER_SOURCE);
+        expect(payload.error.code).toBe("INVALID_INPUT");
+        const issuesText = payload.error.issues?.map((i) => i.message).join(" ") ?? "";
+        expect(issuesText).toContain(FRANKFURTER_MIN_DATE);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  it.each([FRANKFURTER_MIN_DATE, "2024-02-29"])(
+    "accepts valid boundary historical date %s",
+    async (date) => {
+      const { fetchMock, requestedUrls } = createFixtureFetchMock({
+        rates: () =>
+          Promise.resolve(
+            jsonResponse({
+              amount: 1,
+              base: "EUR",
+              date,
+              rates: { USD: 1.1789 },
+            }),
+          ),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const harness = await createFrankfurterHarness();
+      try {
+        const result = await harness.client.callTool({
+          name: "eu_exchange_rates",
+          arguments: { date, symbols: ["USD"] },
+        });
+        expect(result.isError).toBeUndefined();
+        const historicalUrl = requireRequestedUrl(requestedUrls, `/v1/${date}`);
+        expect(historicalUrl.pathname).toBe(`/v1/${date}`);
+
+        const payload = parseToolPayload<ExchangeRatesEnvelope>(result);
+        expect(payload.data.requestedDate).toBe(date);
+        expect(payload.data.effectiveDate).toBe(date);
+        expect(payload.data).not.toHaveProperty("note");
+      } finally {
+        await harness.close();
+      }
+    },
+  );
 
   it("queries /v1/latest?base=EUR and /v1/currencies with {} and returns alphabetically sorted enriched rates", async () => {
     const { fetchMock, requestedUrls } = createFixtureFetchMock();
@@ -295,7 +360,7 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       expect(first.cached).toBe(false);
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
-      const ratesRequestUrl = new URL(requestedUrls.find((u) => u.includes("/v1/latest"))!);
+      const ratesRequestUrl = requireRequestedUrl(requestedUrls, "/v1/latest");
       expect(ratesRequestUrl.searchParams.get("base")).toBe("USD");
       expect(ratesRequestUrl.searchParams.get("symbols")).toBe("CHF,EUR,GBP");
       expect(ratesRequestUrl.searchParams.has("amount")).toBe(false);
@@ -327,13 +392,33 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       );
       expect(second.cached).toBe(true);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      // 0.86818 * 100 = 86.818 without float noise; 0.93423 * 100 = 93.423; 0.78146 * 100 = 78.146
       expect(second.data.amount).toBe(100);
       expect(second.data.rates).toEqual([
         { code: "CHF", name: "Swiss Franc", rate: 0.86818, convertedAmount: 86.818 },
         { code: "EUR", name: "Euro", rate: 0.93423, convertedAmount: 93.423 },
         { code: "GBP", name: "British Pound", rate: 0.78146, convertedAmount: 78.146 },
       ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("supports MAX_CONVERSION_AMOUNT without overflowing convertedAmount", async () => {
+    const { fetchMock } = createFixtureFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createFrankfurterHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "eu_exchange_rates",
+        arguments: { base: "EUR", amount: MAX_CONVERSION_AMOUNT },
+      });
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload<ExchangeRatesEnvelope>(result);
+      for (const entry of payload.data.rates) {
+        expect(typeof entry.convertedAmount).toBe("number");
+        expect(Number.isFinite(entry.convertedAmount)).toBe(true);
+      }
     } finally {
       await harness.close();
     }
@@ -373,6 +458,46 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
     }
   });
 
+  it.each<[string, Record<string, unknown>, number]>([
+    [
+      "unit rate overflows to Infinity",
+      { amount: 0.1, base: "EUR", date: "2026-12-18", rates: { USD: 1e308 } },
+      1,
+    ],
+    [
+      "unit rate underflows to 0",
+      { amount: 1e10, base: "EUR", date: "2026-12-18", rates: { USD: 1e-320 } },
+      1,
+    ],
+    [
+      "convertedAmount overflows to Infinity",
+      { amount: 1, base: "EUR", date: "2026-12-18", rates: { USD: 1e308 } },
+      100,
+    ],
+  ])(
+    "returns structured isError instead of null when %s",
+    async (_label, upstreamPayload, amount) => {
+      const { fetchMock } = createFixtureFetchMock({
+        rates: () => Promise.resolve(jsonResponse(upstreamPayload)),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const harness = await createFrankfurterHarness();
+      try {
+        const result = await harness.client.callTool({
+          name: "eu_exchange_rates",
+          arguments: { base: "EUR", symbols: ["USD"], amount },
+        });
+        expect(result.isError).toBe(true);
+        const payload = parseToolPayload<ErrorEnvelope>(result);
+        expect(payload.source).toBe(FRANKFURTER_SOURCE);
+        expect(payload.error.code).toBe("TOOL_EXECUTION_ERROR");
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
   it("handles mixed self-conversion (symbols includes base plus others) without upstream 404", async () => {
     const { fetchMock, requestedUrls } = createFixtureFetchMock({
       rates: (url) => {
@@ -399,7 +524,7 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       });
       expect(result.isError).toBeUndefined();
 
-      const ratesUrl = new URL(requestedUrls.find((u) => u.includes("/v1/latest"))!);
+      const ratesUrl = requireRequestedUrl(requestedUrls, "/v1/latest");
       expect(ratesUrl.searchParams.get("base")).toBe("EUR");
       expect(ratesUrl.searchParams.get("symbols")).toBe("USD");
 
@@ -433,7 +558,7 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       });
       expect(result.isError).toBeUndefined();
 
-      const ratesUrl = new URL(requestedUrls.find((u) => u.includes("/v1/latest"))!);
+      const ratesUrl = requireRequestedUrl(requestedUrls, "/v1/latest");
       expect(ratesUrl.searchParams.get("base")).toBe("EUR");
       expect(ratesUrl.searchParams.has("symbols")).toBe(false);
 
@@ -452,6 +577,66 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
     }
   });
 
+  it("handles historical base-only self-conversion with weekend rollback note", async () => {
+    const { fetchMock, requestedUrls } = createFixtureFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createFrankfurterHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "eu_exchange_rates",
+        arguments: { base: "EUR", symbols: ["EUR"], date: "2024-06-15", amount: 75 },
+      });
+      expect(result.isError).toBeUndefined();
+
+      const historicalUrl = requireRequestedUrl(requestedUrls, "/v1/2024-06-15");
+      expect(historicalUrl.searchParams.get("base")).toBe("EUR");
+      expect(historicalUrl.searchParams.has("symbols")).toBe(false);
+
+      const payload = parseToolPayload<ExchangeRatesEnvelope>(result);
+      expect(payload.data.requestedDate).toBe("2024-06-15");
+      expect(payload.data.effectiveDate).toBe("2024-06-14");
+      expect(payload.data.note).toContain("2024-06-14");
+      expect(payload.data.count).toBe(1);
+      expect(payload.data.rates).toEqual([
+        { code: "EUR", name: "Euro", rate: 1, convertedAmount: 75 },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("skips requested symbols omitted by upstream in partial historical responses", async () => {
+    const { fetchMock } = createFixtureFetchMock({
+      rates: () =>
+        Promise.resolve(
+          jsonResponse({
+            amount: 1,
+            base: "EUR",
+            date: "1999-01-04",
+            rates: { USD: 1.1789 },
+          }),
+        ),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createFrankfurterHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "eu_exchange_rates",
+        arguments: { base: "EUR", symbols: ["ILS", "USD"], date: "1999-01-04", amount: 10 },
+      });
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload<ExchangeRatesEnvelope>(result);
+      expect(payload.data.count).toBe(1);
+      expect(payload.data.rates).toEqual([
+        { code: "USD", name: "United States Dollar", rate: 1.1789, convertedAmount: 11.789 },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("queries /v1/{date} for historical dates, attaches a rollback note on weekend/holiday dates, and omits note when dates match", async () => {
     const { fetchMock, requestedUrls } = createFixtureFetchMock();
     vi.stubGlobal("fetch", fetchMock);
@@ -465,7 +650,7 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
           arguments: { date: "2024-06-15", symbols: ["USD", "CHF", "GBP"], amount: 10 },
         }),
       );
-      const historicalUrl = new URL(requestedUrls.find((u) => u.includes("/v1/2024-06-15"))!);
+      const historicalUrl = requireRequestedUrl(requestedUrls, "/v1/2024-06-15");
       expect(historicalUrl.pathname).toBe("/v1/2024-06-15");
       expect(historicalUrl.searchParams.get("base")).toBe("EUR");
       expect(historicalUrl.searchParams.get("symbols")).toBe("CHF,GBP,USD");
@@ -582,7 +767,57 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
     }
   });
 
-  it("returns actionable ECB-currency hints on HTTP 404 when base or symbols are absent from /v1/currencies", async () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["empty object", {}],
+    ["200-status error object", { message: "temporarily unavailable" }],
+    ["blank currency name", { EUR: "   " }],
+  ])(
+    "rejects degenerate /v1/currencies payload (%s) without poisoning cache or producing false 404 hints",
+    async (_label, badCurrenciesPayload) => {
+      let currenciesCalls = 0;
+      let shouldReturn404 = false;
+      const { fetchMock } = createFixtureFetchMock({
+        currencies: () => {
+          currenciesCalls += 1;
+          return Promise.resolve(jsonResponse(badCurrenciesPayload));
+        },
+        rates: () =>
+          shouldReturn404
+            ? Promise.resolve(jsonResponse({ message: "not found" }, 404))
+            : Promise.resolve(
+                jsonResponse(loadJsonFixture("business-civic/frankfurter-latest-eur.json")),
+              ),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const harness = await createFrankfurterHarness();
+      try {
+        const okResult = parseToolPayload<ExchangeRatesEnvelope>(
+          await harness.client.callTool({ name: "eu_exchange_rates", arguments: {} }),
+        );
+        expect(okResult.cached).toBe(false);
+        expect(okResult.data).not.toHaveProperty("baseName");
+        expect(currenciesCalls).toBe(1);
+
+        // Degenerate /v1/currencies payload must not be cached; subsequent 404 must not emit false unsupported-currency hint
+        shouldReturn404 = true;
+        const notFoundResult = await harness.client.callTool({
+          name: "eu_exchange_rates",
+          arguments: { base: "EUR", symbols: ["USD"] },
+        });
+        expect(currenciesCalls).toBe(2);
+        expect(notFoundResult.isError).toBe(true);
+        const errorPayload = parseToolPayload<ErrorEnvelope>(notFoundResult);
+        expect(errorPayload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
+        expect(errorPayload.error.status).toBe(404);
+        expect(errorPayload.error.hint).not.toContain("Unsupported currency code(s)");
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  it("returns actionable, deterministically sorted ECB-currency hints on HTTP 404 when base or symbols are absent from /v1/currencies", async () => {
     const { fetchMock } = createFixtureFetchMock({
       rates: () => Promise.resolve(jsonResponse({ message: "not found" }, 404)),
     });
@@ -599,19 +834,19 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       expect(badBasePayload.source).toBe(FRANKFURTER_SOURCE);
       expect(badBasePayload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
       expect(badBasePayload.error.status).toBe(404);
-      expect(badBasePayload.error.hint).toContain("XYZ");
+      expect(badBasePayload.error.hint).toContain("Unsupported currency code(s): XYZ.");
       expect(badBasePayload.error.hint).toContain("ECB");
 
-      const badSymbols = await harness.client.callTool({
+      const badBoth = await harness.client.callTool({
         name: "eu_exchange_rates",
-        arguments: { base: "EUR", symbols: ["USD", "XYZ", "ABC"] },
+        arguments: { base: "ZZZ", symbols: ["USD", "AAA"] },
       });
-      expect(badSymbols.isError).toBe(true);
-      const badSymbolsPayload = parseToolPayload<ErrorEnvelope>(badSymbols);
-      expect(badSymbolsPayload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
-      expect(badSymbolsPayload.error.status).toBe(404);
-      expect(badSymbolsPayload.error.hint).toContain("Unsupported currency code(s): ABC, XYZ.");
-      expect(badSymbolsPayload.error.hint).toContain("ECB");
+      expect(badBoth.isError).toBe(true);
+      const badBothPayload = parseToolPayload<ErrorEnvelope>(badBoth);
+      expect(badBothPayload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
+      expect(badBothPayload.error.status).toBe(404);
+      expect(badBothPayload.error.hint).toContain("Unsupported currency code(s): AAA, ZZZ.");
+      expect(badBothPayload.error.hint).toContain("ECB");
     } finally {
       await harness.close();
     }
@@ -639,58 +874,103 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
     }
   });
 
-  it("maps upstream 429 rate limits, 5xx failures, timeouts, malformed JSON, and schema mismatches to structured isError codes", async () => {
-    const scenarios: Array<[() => Promise<Response>, string, number | undefined]> = [
-      [
-        () =>
-          Promise.resolve(
-            new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "30" } }),
-          ),
-        "UPSTREAM_RATE_LIMITED",
-        30,
-      ],
-      [
-        () => Promise.resolve(new Response("Bad Gateway", { status: 502 })),
-        "UPSTREAM_SERVER_ERROR",
-        undefined,
-      ],
-      [
-        () => {
-          const err = new Error("Aborted due to timeout");
-          err.name = "TimeoutError";
-          return Promise.reject(err);
-        },
-        "UPSTREAM_TIMEOUT",
-        undefined,
-      ],
-      [
-        () =>
-          Promise.resolve(
-            new Response("<html>not json</html>", {
-              status: 200,
-              headers: { "Content-Type": "text/html" },
-            }),
-          ),
-        "UPSTREAM_SERVER_ERROR",
-        undefined,
-      ],
-      [
-        () =>
-          Promise.resolve(jsonResponse({ amount: 1, base: "EUR", date: "2026-12-18", rates: {} })),
-        "UPSTREAM_SCHEMA_ERROR",
-        undefined,
-      ],
-      [
-        () =>
-          Promise.resolve(
-            jsonResponse({ amount: 1, base: "EUR", date: "2026-12-18", rates: { USD: -1 } }),
-          ),
-        "UPSTREAM_SCHEMA_ERROR",
-        undefined,
-      ],
-    ];
+  it("falls back to standard UPSTREAM_CLIENT_ERROR on /v1/latest HTTP 404 when /v1/currencies also fails", async () => {
+    const { fetchMock } = createFixtureFetchMock({
+      rates: () => Promise.resolve(jsonResponse({ message: "not found" }, 404)),
+      currencies: () => Promise.resolve(new Response("Service Unavailable", { status: 503 })),
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
-    for (const [ratesResponder, expectedCode, expectedRetryAfter] of scenarios) {
+    const harness = await createFrankfurterHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "eu_exchange_rates",
+        arguments: { base: "XYZ" },
+      });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<ErrorEnvelope>(result);
+      expect(payload.source).toBe(FRANKFURTER_SOURCE);
+      expect(payload.error.code).toBe("UPSTREAM_CLIENT_ERROR");
+      expect(payload.error.status).toBe(404);
+      expect(payload.error.hint).not.toContain("Unsupported currency code(s)");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it.each<[string, Record<string, unknown>, () => Promise<Response>, string, number | undefined]>([
+    [
+      "HTTP 429 rate limit with Retry-After",
+      {},
+      () =>
+        Promise.resolve(
+          new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "30" } }),
+        ),
+      "UPSTREAM_RATE_LIMITED",
+      30,
+    ],
+    [
+      "HTTP 502 server failure",
+      {},
+      () => Promise.resolve(new Response("Bad Gateway", { status: 502 })),
+      "UPSTREAM_SERVER_ERROR",
+      undefined,
+    ],
+    [
+      "upstream timeout",
+      {},
+      () => {
+        const err = new Error("Aborted due to timeout");
+        err.name = "TimeoutError";
+        return Promise.reject(err);
+      },
+      "UPSTREAM_TIMEOUT",
+      undefined,
+    ],
+    [
+      "malformed non-JSON HTML payload",
+      {},
+      () =>
+        Promise.resolve(
+          new Response("<html>not json</html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          }),
+        ),
+      "UPSTREAM_SERVER_ERROR",
+      undefined,
+    ],
+    [
+      "empty upstream rates map",
+      {},
+      () =>
+        Promise.resolve(jsonResponse({ amount: 1, base: "EUR", date: "2026-12-18", rates: {} })),
+      "UPSTREAM_SCHEMA_ERROR",
+      undefined,
+    ],
+    [
+      "negative upstream exchange rate",
+      {},
+      () =>
+        Promise.resolve(
+          jsonResponse({ amount: 1, base: "EUR", date: "2026-12-18", rates: { USD: -1 } }),
+        ),
+      "UPSTREAM_SCHEMA_ERROR",
+      undefined,
+    ],
+    [
+      "upstream base currency mismatch",
+      { base: "USD" },
+      () =>
+        Promise.resolve(
+          jsonResponse({ amount: 1, base: "EUR", date: "2026-12-18", rates: { GBP: 0.84 } }),
+        ),
+      "UPSTREAM_SCHEMA_ERROR",
+      undefined,
+    ],
+  ])(
+    "maps %s to structured %s error",
+    async (_label, args, ratesResponder, expectedCode, expectedRetryAfter) => {
       const { fetchMock } = createFixtureFetchMock({ rates: ratesResponder });
       vi.stubGlobal("fetch", fetchMock);
 
@@ -698,7 +978,7 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       try {
         const result = await harness.client.callTool({
           name: "eu_exchange_rates",
-          arguments: {},
+          arguments: args,
         });
         expect(result.isError).toBe(true);
         const payload = parseToolPayload<ErrorEnvelope>(result);
@@ -710,8 +990,8 @@ describe("eu_exchange_rates via real McpServer + InMemoryTransport + createHttpC
       } finally {
         await harness.close();
       }
-    }
-  });
+    },
+  );
 
   it("respects maxResponseChars by truncating rates and keeping count synchronized", async () => {
     const { fetchMock } = createFixtureFetchMock();

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidCalendarDate, isoCalendarDateSchema } from "../../core/dates.js";
 import { UpstreamHttpError } from "../../core/errors.js";
 import { formatToolError, formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
@@ -12,10 +13,10 @@ export const FRANKFURTER_CURRENCIES_TTL_SECONDS = 86_400;
 export const FRANKFURTER_MIN_DATE = "1999-01-04";
 export const DEFAULT_BASE_CURRENCY = "EUR";
 export const DEFAULT_CONVERSION_AMOUNT = 1;
+export const MAX_CONVERSION_AMOUNT = 1e15;
 export const MAX_SYMBOLS_COUNT = 50;
 
 const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
-const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export interface ExchangeRateEntry {
   code: string;
@@ -35,20 +36,6 @@ export interface ExchangeRatesResponseData {
   rates: ExchangeRateEntry[];
 }
 
-function isValidCalendarDate(value: string): boolean {
-  const match = ISO_DATE_REGEX.exec(value);
-  if (!match) {
-    return false;
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const utc = new Date(Date.UTC(year, month - 1, day));
-  return (
-    utc.getUTCFullYear() === year && utc.getUTCMonth() + 1 === month && utc.getUTCDate() === day
-  );
-}
-
 function createCurrencyCodeSchema(fieldName: string) {
   return z.string().transform((raw, ctx) => {
     const normalized = raw.trim().toUpperCase();
@@ -63,24 +50,14 @@ function createCurrencyCodeSchema(fieldName: string) {
   });
 }
 
-const validatedHistoricalDateSchema = z.string().transform((raw, ctx) => {
-  const trimmed = raw.trim();
-  if (!isValidCalendarDate(trimmed)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "date must be a valid Gregorian calendar date in YYYY-MM-DD format.",
-    });
-    return z.NEVER;
-  }
-  if (trimmed < FRANKFURTER_MIN_DATE) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: `date must be on or after ${FRANKFURTER_MIN_DATE}, when ECB euro reference rates begin.`,
-    });
-    return z.NEVER;
-  }
-  return trimmed;
-});
+const validatedHistoricalDateSchema = isoCalendarDateSchema.pipe(
+  z
+    .string()
+    .refine(
+      (date) => date >= FRANKFURTER_MIN_DATE,
+      `date must be on or after ${FRANKFURTER_MIN_DATE}, when ECB euro reference rates begin.`,
+    ),
+);
 
 const exchangeRatesInputShape = {
   base: z
@@ -94,7 +71,9 @@ const exchangeRatesInputShape = {
   amount: z
     .number()
     .optional()
-    .describe("Finite positive amount of the base currency to convert (default 1)."),
+    .describe(
+      `Finite positive amount of the base currency to convert (default 1, max ${MAX_CONVERSION_AMOUNT}).`,
+    ),
   date: z
     .string()
     .optional()
@@ -115,23 +94,36 @@ const validatedExchangeRatesInputSchema = z.object({
     .number({ invalid_type_error: "amount must be a finite positive number." })
     .finite("amount must be a finite positive number.")
     .positive("amount must be greater than 0.")
+    .max(MAX_CONVERSION_AMOUNT, `amount must be less than or equal to ${MAX_CONVERSION_AMOUNT}.`)
     .optional()
     .default(DEFAULT_CONVERSION_AMOUNT),
   date: validatedHistoricalDateSchema.optional(),
 });
 
-const frankfurterRatesResponseSchema = z.object({
-  amount: z.number().finite().positive(),
-  base: z.string().regex(CURRENCY_CODE_REGEX),
-  date: z.string().refine(isValidCalendarDate, "Upstream date must be a valid YYYY-MM-DD date."),
-  rates: z
-    .record(z.string().regex(CURRENCY_CODE_REGEX), z.number().finite().positive())
-    .refine((rates) => Object.keys(rates).length > 0, "Upstream rates map must not be empty."),
-});
+type ValidatedExchangeRatesInput = z.infer<typeof validatedExchangeRatesInputSchema>;
 
-const frankfurterCurrenciesSchema = z.record(z.string(), z.string());
+function createFrankfurterRatesResponseSchema(expectedBase: string) {
+  return z.object({
+    amount: z.number().finite().positive(),
+    base: z.literal(expectedBase),
+    date: z.string().refine(isValidCalendarDate, "Upstream date must be a valid YYYY-MM-DD date."),
+    rates: z
+      .record(z.string().regex(CURRENCY_CODE_REGEX), z.number().finite().positive())
+      .refine((rates) => Object.keys(rates).length > 0, "Upstream rates map must not be empty."),
+  });
+}
+
+const frankfurterCurrenciesSchema = z
+  .record(z.string().regex(CURRENCY_CODE_REGEX), z.string().trim().min(1))
+  .refine(
+    (currencies) => Object.keys(currencies).length > 0,
+    "Upstream currencies map must not be empty.",
+  );
 
 function roundConvertedAmount(value: number): number {
+  if (!Number.isFinite(value)) {
+    throw new RangeError("Converted currency amount overflowed finite numeric bounds.");
+  }
   const rounded = Number(value.toFixed(6));
   return rounded === 0 ? 0 : rounded;
 }
@@ -140,7 +132,11 @@ function normalizeUnitRate(rawRate: number, upstreamAmount: number): number {
   if (upstreamAmount === 1) {
     return rawRate;
   }
-  return Number((rawRate / upstreamAmount).toPrecision(12));
+  const unitRate = Number((rawRate / upstreamAmount).toPrecision(12));
+  if (!Number.isFinite(unitRate) || unitRate <= 0) {
+    throw new RangeError("Computed unit exchange rate must be a finite positive number.");
+  }
+  return unitRate;
 }
 
 function getCurrencyName(
@@ -150,28 +146,18 @@ function getCurrencyName(
   if (currencies === undefined || !Object.prototype.hasOwnProperty.call(currencies, code)) {
     return undefined;
   }
-  const trimmed = currencies[code]?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  return currencies[code];
 }
 
-function buildRatesRequestPlan(input: {
-  base: string;
-  symbols?: readonly string[] | undefined;
-  date?: string | undefined;
-}): {
+function buildRatesRequestPlan(input: ValidatedExchangeRatesInput): {
   url: string;
   ttlSeconds: number;
-  includeSelf: boolean;
-  baseOnlySelfConversion: boolean;
 } {
-  const endpoint = input.date !== undefined ? input.date : "latest";
+  const endpoint = input.date ?? "latest";
   const url = new URL(`${FRANKFURTER_API_BASE_URL}/${endpoint}`);
   url.searchParams.set("base", input.base);
 
-  const includeSelf = input.symbols?.includes(input.base) ?? false;
   const upstreamSymbols = input.symbols?.filter((code) => code !== input.base);
-  const baseOnlySelfConversion = includeSelf && (upstreamSymbols?.length ?? 0) === 0;
-
   if (upstreamSymbols !== undefined && upstreamSymbols.length > 0) {
     url.searchParams.set("symbols", upstreamSymbols.join(","));
   }
@@ -182,59 +168,44 @@ function buildRatesRequestPlan(input: {
       input.date !== undefined
         ? FRANKFURTER_HISTORICAL_TTL_SECONDS
         : FRANKFURTER_LATEST_TTL_SECONDS,
-    includeSelf,
-    baseOnlySelfConversion,
   };
 }
 
 function buildNormalizedRates(options: {
   base: string;
   amount: number;
+  requestedSymbols: readonly string[] | undefined;
   upstreamAmount: number;
   upstreamRates: Readonly<Record<string, number>>;
   currencies: Readonly<Record<string, string>> | undefined;
-  includeSelf: boolean;
-  baseOnlySelfConversion: boolean;
 }): ExchangeRateEntry[] {
-  const {
-    base,
-    amount,
-    upstreamAmount,
-    upstreamRates,
-    currencies,
-    includeSelf,
-    baseOnlySelfConversion,
-  } = options;
+  const { base, amount, requestedSymbols, upstreamAmount, upstreamRates, currencies } = options;
+  const targetCodes = requestedSymbols ?? Object.keys(upstreamRates).sort(compareCodeUnits);
 
   const entries: ExchangeRateEntry[] = [];
-
-  if (!baseOnlySelfConversion) {
-    for (const [code, rawRate] of Object.entries(upstreamRates)) {
-      if (includeSelf && code === base) {
+  for (const code of targetCodes) {
+    let rate: number;
+    if (code === base) {
+      rate = 1;
+    } else {
+      const rawRate = Object.prototype.hasOwnProperty.call(upstreamRates, code)
+        ? upstreamRates[code]
+        : undefined;
+      if (rawRate === undefined) {
         continue;
       }
-      const rate = normalizeUnitRate(rawRate, upstreamAmount);
-      const name = getCurrencyName(currencies, code);
-      entries.push({
-        code,
-        ...(name !== undefined ? { name } : {}),
-        rate,
-        convertedAmount: roundConvertedAmount(rate * amount),
-      });
+      rate = normalizeUnitRate(rawRate, upstreamAmount);
     }
-  }
 
-  if (includeSelf) {
-    const baseName = getCurrencyName(currencies, base);
+    const name = getCurrencyName(currencies, code);
     entries.push({
-      code: base,
-      ...(baseName !== undefined ? { name: baseName } : {}),
-      rate: 1,
-      convertedAmount: roundConvertedAmount(amount),
+      code,
+      ...(name !== undefined ? { name } : {}),
+      rate,
+      convertedAmount: roundConvertedAmount(rate * amount),
     });
   }
 
-  entries.sort((a, b) => compareCodeUnits(a.code, b.code));
   return entries;
 }
 
@@ -246,9 +217,9 @@ function buildNotFoundHint(
 ): string | undefined {
   if (currencies !== undefined) {
     const requestedCodes = [...new Set([base, ...(symbols ?? [])])];
-    const unsupported = requestedCodes.filter(
-      (code) => !Object.prototype.hasOwnProperty.call(currencies, code),
-    );
+    const unsupported = requestedCodes
+      .filter((code) => !Object.prototype.hasOwnProperty.call(currencies, code))
+      .sort(compareCodeUnits);
     if (unsupported.length > 0) {
       return `Unsupported currency code(s): ${unsupported.join(", ")}. Frankfurter only publishes official European Central Bank (ECB) reference currencies (for example EUR, USD, CHF, GBP, JPY).`;
     }
@@ -275,7 +246,7 @@ export const exchangeRatesTool = defineTool({
 
     const [ratesOutcome, currenciesOutcome] = await Promise.allSettled([
       ctx.http.fetchJson(plan.url, {
-        schema: frankfurterRatesResponseSchema,
+        schema: createFrankfurterRatesResponseSchema(input.base),
         ttlSeconds: plan.ttlSeconds,
       }),
       ctx.http.fetchJson(currenciesUrl, {
@@ -314,11 +285,10 @@ export const exchangeRatesTool = defineTool({
     const rates = buildNormalizedRates({
       base: input.base,
       amount: input.amount,
+      requestedSymbols: input.symbols,
       upstreamAmount: ratesResponse.data.amount,
       upstreamRates: ratesResponse.data.rates,
       currencies,
-      includeSelf: plan.includeSelf,
-      baseOnlySelfConversion: plan.baseOnlySelfConversion,
     });
 
     const baseName = getCurrencyName(currencies, input.base);
@@ -331,7 +301,7 @@ export const exchangeRatesTool = defineTool({
 
     return formatToolResult({
       source: FRANKFURTER_SOURCE,
-      retrievedAt: retrievedAt || new Date().toISOString(),
+      retrievedAt,
       cached,
       maxResponseChars: ctx.config.maxResponseChars,
       data: {
