@@ -1,0 +1,106 @@
+{
+  "numFound": 18,
+  "cursor": "AoJ4+9aW4pIDNzg5MDEy",
+  "documents": [
+    {
+      "id": "279812",
+      "dokumentart": "Drucksache",
+      "typ": "Dokument",
+      "dokumentnummer": "21/1045",
+      "wahlperiode": 21,
+      "herausgeber": "BT",
+      "datum": "2025-10-08",
+      "aktualisiert": "2025-10-09T11:15:30+02:00",
+      "titel": "Entwurf eines Gesetzes zur Stärkung der Cybersicherheit",
+      "drucksachetyp": "Gesetzentwurf",
+      "abstract": "<p>Umsetzung der <em>NIS-2-Richtlinie</em> f&uuml;r kritische Infrastrukturen.</p>",
+      "autoren_anzeige": [
+        {
+          "id": "101",
+          "titel": "Dr. Anna Beispiel, MdB, SPD",
+          "autor_titel": "Dr. Anna Beispiel, Berichterstattung"
+        },
+        {
+          "id": "102",
+          "titel": "Max Muster, MdB, CDU/CSU"
+        }
+      ],
+      "fundstelle": {
+        "id": "279812",
+        "dokumentart": "Drucksache",
+        "pdf_url": "https://dserver.bundestag.de/btd/21/010/2101045.pdf",
+        "xml_url": "https://dserver.bundestag.de/btd/21/010/2101045.xml",
+        "dokumentnummer": "21/1045",
+        "datum": "2025-10-08",
+        "herausgeber": "BT",
+        "hash": "sha256-drucksache111"
+      },
+      "vorgangsbezug": [
+        {
+          "id": "321500",
+          "titel": "Gesetz zur Stärkung der Cybersicherheit",
+          "vorgangstyp": "Gesetzgebung"
+        }
+      ],
+      "deskriptor": [
+        { "name": "Cybersicherheit", "typ": "Sachbegriffe" },
+        { "name": "KRITIS", "typ": "Sachbegriffe" }
+      ],
+      "pdf_hash": "md5-should-be-dropped",
+      "text": "Full verbose XML/plain text body that must never leak into compact summary."
+    },
+    {
+      "id": "280104",
+      "dokumentart": "Drucksache",
+      "typ": "Dokument",
+      "dokumentnummer": "412/25",
+      "wahlperiode": 21,
+      "herausgeber": "BR",
+      "datum": "2025-10-21",
+      "aktualisiert": "2025-10-22T08:00:00+02:00",
+      "titel": "Stellungnahme des Bundesrates zum Entwurf eines Steuerfortentwicklungsgesetzes",
+      "drucksachetyp": "Stellungnahme",
+      "urheber": [
+        {
+          "einbringer": true,
+          "bezeichnung": "BR",
+          "titel": "Bundesrat"
+        }
+      ],
+      "fundstelle": {
+        "pdf_url": "https://dserver.bundestag.de/brd/2025/0412-25.pdf",
+        "xml_url": "https://dserver.bundestag.de/brd/2025/0412-25.xml",
+        "dokumentnummer": "412/25",
+        "datum": "2025-10-21",
+        "herausgeber": "BR"
+      },
+      "vorgangsbezug": [
+        {
+          "id": "319800",
+          "titel": "Steuerfortentwicklungsgesetz",
+          "vorgangstyp": "Gesetzgebung"
+        },
+        {
+          "id": "319801",
+          "titel": "Begleitbeschluss Finanzreform",
+          "vorgangstyp": "Antrag"
+        }
+      ]
+    },
+    {
+      "id": "280299",
+      "dokumentart": "Drucksache",
+      "typ": "Dokument",
+      "dokumentnummer": "21/1190",
+      "wahlperiode": 21,
+      "herausgeber": "BT",
+      "datum": "2025-11-03",
+      "titel": "Kleine Anfrage zur Bahn-Pünktlichkeit",
+      "drucksachetyp": "Kleine Anfrage",
+      "fundstelle": {
+        "pdf_url": "ftp://insecure.example.invalid/doc.pdf"
+      },
+      "vorgangsbezug": []
+    }
+  ]
+}
