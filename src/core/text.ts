@@ -54,6 +54,14 @@ export function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+export function normalizeText(value: string | null | undefined): string | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+  const collapsed = value.replace(/\s+/g, " ").trim();
+  return collapsed.length > 0 ? collapsed : undefined;
+}
+
 export function normalizeHttpUrl(raw: string | null | undefined): string | undefined {
   if (raw === null || raw === undefined) {
     return undefined;

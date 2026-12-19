@@ -1,7 +1,5 @@
 import { z } from "zod";
-import { KEY_ENV_VARS, KEY_HEADERS } from "../../core/config.js";
-import { UpstreamHttpError } from "../../core/errors.js";
-import { formatToolError, formatToolResult } from "../../core/format.js";
+import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
 import { latestIsoTimestamp } from "../../core/text.js";
 import {
@@ -91,21 +89,6 @@ export const fuelPricesTool = defineTool({
   validateInput: fuelPricesValidatedInputSchema,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input, ctx) {
-    const resolvedKey = ctx.config.keys.tankerkoenig?.trim();
-    if (!resolvedKey) {
-      return formatToolError(
-        new UpstreamHttpError(
-          401,
-          `Tankerkönig API key is required for de_fuel_prices. Provide it via HTTP header ${KEY_HEADERS.tankerkoenig} or environment variable ${KEY_ENV_VARS.tankerkoenig}.`,
-        ),
-        {
-          source: TANKERKOENIG_SOURCE,
-          hint: `Obtain a free personal API key at ${TANKERKOENIG_DOCS_URL} and pass it via ${KEY_HEADERS.tankerkoenig} (HTTP header) or ${KEY_ENV_VARS.tankerkoenig} (env var).`,
-          maxResponseChars: ctx.config.maxResponseChars,
-        },
-      );
-    }
-
     const resolvedLocation = await resolveGermanLocation(input.location, ctx);
     const roundedLat = roundCoord2(resolvedLocation.lat);
     const roundedLon = roundCoord2(resolvedLocation.lon);
@@ -114,13 +97,13 @@ export const fuelPricesTool = defineTool({
       lon: roundedLon,
       radiusKm: input.radiusKm,
       fuelType: input.fuelType,
-      apiKey: resolvedKey,
+      apiKey: ctx.apiKey,
     });
 
     const response = await ctx.http.fetchJson(requestUrl, {
-      schema: createTankerkoenigResponseSchema(resolvedKey),
+      schema: createTankerkoenigResponseSchema(ctx.apiKey),
       ttlSeconds: TANKERKOENIG_TTL_SECONDS,
-      apiKey: resolvedKey,
+      apiKey: ctx.apiKey,
       keyed: true,
     });
 

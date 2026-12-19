@@ -9,7 +9,7 @@ import {
   type PackName,
   type ServerConfig,
 } from "./config.js";
-import { collectErrorMessages } from "./errors.js";
+import { UpstreamHttpError, collectErrorMessages } from "./errors.js";
 import { formatToolError } from "./format.js";
 import { createHttpClient, type HttpClient } from "./http.js";
 import { createStderrLogger, type Logger } from "./logger.js";
@@ -32,6 +32,14 @@ export interface ToolContext {
   http: HttpClient;
 }
 
+export interface KeyedToolContext extends ToolContext {
+  apiKey: string;
+}
+
+export type ToolContextFor<TKey extends ApiKeySlot | undefined> = TKey extends ApiKeySlot
+  ? KeyedToolContext
+  : ToolContext;
+
 export type ToolInputShape = Record<string, z.ZodTypeAny>;
 
 export type InferToolInput<TShape extends ToolInputShape> = z.output<z.ZodObject<TShape>>;
@@ -39,6 +47,7 @@ export type InferToolInput<TShape extends ToolInputShape> = z.output<z.ZodObject
 export interface ToolDefinition<
   TShape extends ToolInputShape = ToolInputShape,
   TValidated = InferToolInput<TShape>,
+  TContext extends ToolContext = ToolContext,
 > {
   readonly name: string;
   readonly pack: PackName;
@@ -50,7 +59,7 @@ export interface ToolDefinition<
   readonly annotations?: ReadOnlyToolAnnotations;
   readonly requiredKey?: ApiKeySlot;
   readonly docsUrl?: string;
-  execute(input: TValidated, ctx: ToolContext): Promise<CallToolResult>;
+  execute(input: TValidated, ctx: TContext): Promise<CallToolResult>;
 }
 
 export interface AnyToolDefinition {
@@ -66,22 +75,37 @@ export interface AnyToolDefinition {
   execute(input: Record<string, unknown>, ctx: ToolContext): Promise<CallToolResult>;
 }
 
-export function defineTool<TShape extends ToolInputShape, TValidated>(
-  definition: ToolDefinition<TShape, TValidated> & {
+export function defineTool<
+  TShape extends ToolInputShape,
+  TValidated,
+  TKey extends ApiKeySlot | undefined = undefined,
+>(
+  definition: ToolDefinition<TShape, TValidated, ToolContextFor<TKey>> & {
     readonly validateInput: z.ZodType<TValidated, z.ZodTypeDef, unknown>;
+    readonly requiredKey?: TKey;
   },
 ): AnyToolDefinition;
-export function defineTool<TShape extends ToolInputShape>(
-  definition: ToolDefinition<TShape, InferToolInput<TShape>> & {
+export function defineTool<
+  TShape extends ToolInputShape,
+  TKey extends ApiKeySlot | undefined = undefined,
+>(
+  definition: ToolDefinition<TShape, InferToolInput<TShape>, ToolContextFor<TKey>> & {
     readonly validateInput?: undefined;
+    readonly requiredKey?: TKey;
   },
 ): AnyToolDefinition;
-export function defineTool<TShape extends ToolInputShape, TValidated = InferToolInput<TShape>>(
-  definition: ToolDefinition<TShape, TValidated>,
-): AnyToolDefinition {
+export function defineTool<
+  TShape extends ToolInputShape,
+  TValidated = InferToolInput<TShape>,
+  TKey extends ApiKeySlot | undefined = undefined,
+>(definition: ToolDefinition<TShape, TValidated, ToolContextFor<TKey>>): AnyToolDefinition {
   const validator =
     definition.validateInput ??
     (z.object(definition.inputSchema) as unknown as z.ZodType<TValidated, z.ZodTypeDef, unknown>);
+  const executeImpl = definition.execute as (
+    input: TValidated,
+    ctx: ToolContext | KeyedToolContext,
+  ) => Promise<CallToolResult>;
   return {
     name: definition.name,
     pack: definition.pack,
@@ -101,7 +125,29 @@ export function defineTool<TShape extends ToolInputShape, TValidated = InferTool
           maxResponseChars: ctx.config.maxResponseChars,
         });
       }
-      return definition.execute(parsed.data, ctx);
+      if (definition.requiredKey !== undefined) {
+        const apiKey = ctx.config.keys[definition.requiredKey]?.trim();
+        if (!apiKey) {
+          const header = KEY_HEADERS[definition.requiredKey];
+          const envVar = KEY_ENV_VARS[definition.requiredKey];
+          const hint = definition.docsUrl
+            ? `Obtain an API key at ${definition.docsUrl} and pass it via ${header} (HTTP header) or ${envVar} (env var).`
+            : `Provide an API key via ${header} (HTTP header) or ${envVar} (env var).`;
+          return formatToolError(
+            new UpstreamHttpError(
+              401,
+              `API key is required for ${definition.name}. Provide it via HTTP header ${header} or environment variable ${envVar}.`,
+            ),
+            {
+              ...(definition.source !== undefined ? { source: definition.source } : {}),
+              hint,
+              maxResponseChars: ctx.config.maxResponseChars,
+            },
+          );
+        }
+        return executeImpl(parsed.data, { ...ctx, apiKey });
+      }
+      return executeImpl(parsed.data, ctx);
     },
   };
 }

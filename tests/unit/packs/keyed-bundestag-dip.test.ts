@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "../../../src/core/cache.js";
+import { TtlLruCache, type CachedJsonEnvelope } from "../../../src/core/cache.js";
 import { KEY_ENV_VARS, KEY_HEADERS } from "../../../src/core/config.js";
 import { READ_ONLY_TOOL_ANNOTATIONS } from "../../../src/core/registry.js";
 import {
@@ -8,6 +8,7 @@ import {
   bundestagBillsTool,
 } from "../../../src/packs/keyed-optional/bundestag-dip.js";
 import {
+  createMockEdgeCache,
   createToolTestHarness,
   getToolText,
   jsonResponse,
@@ -58,15 +59,6 @@ function withKeyedDipHarness(
 
 function callDip(harness: DipHarness, args: Record<string, unknown> = {}) {
   return harness.client.callTool({ name: "de_bundestag_bills", arguments: args });
-}
-
-function createMockEdgeCache() {
-  const store = new Map<string, Response>();
-  const match = vi.fn(async (request: Request) => store.get(request.url)?.clone());
-  const put = vi.fn(async (request: Request, response: Response) => {
-    store.set(request.url, response.clone());
-  });
-  return { cache: { match, put } satisfies EdgeCache, match, put };
 }
 
 afterEach(() => {

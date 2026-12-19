@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import type { CachedJsonEnvelope, EdgeCache, TtlLruCache } from "../../src/core/cache.js";
 import {
   resolveRequestConfig,
@@ -31,6 +31,15 @@ export function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+export function createMockEdgeCache() {
+  const store = new Map<string, Response>();
+  const match = vi.fn(async (request: Request) => store.get(request.url)?.clone());
+  const put = vi.fn(async (request: Request, response: Response) => {
+    store.set(request.url, response.clone());
+  });
+  return { cache: { match, put } satisfies EdgeCache, match, put };
 }
 
 export type ToolCallOutput =

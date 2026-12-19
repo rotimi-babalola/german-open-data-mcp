@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { normalizeHttpUrl, stripHtmlToText, truncatePlainText } from "../../core/text.js";
+import {
+  normalizeHttpUrl,
+  normalizeText,
+  stripHtmlToText,
+  truncatePlainText,
+} from "../../core/text.js";
 
 export const DIP_ENTITIES = ["vorgang", "drucksache"] as const;
 export type DipEntity = (typeof DIP_ENTITIES)[number];
@@ -144,14 +149,6 @@ export type BundestagBillsResponseData =
       hasMore: boolean;
       items: NormalizedDrucksacheItem[];
     };
-
-function normalizeText(value: string | null | undefined): string | undefined {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-  const collapsed = value.replace(/\s+/g, " ").trim();
-  return collapsed.length > 0 ? collapsed : undefined;
-}
 
 function normalizeAbstract(raw: string | null | undefined): string | undefined {
   const plain = stripHtmlToText(raw, { singleLine: true });

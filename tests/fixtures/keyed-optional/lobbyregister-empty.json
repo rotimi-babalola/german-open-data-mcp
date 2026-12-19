@@ -1,0 +1,15 @@
+{
+  "$schema": "https://api.lobbyregister.bundestag.de/rest/v2/json-schemas/R2.27/API-Suche-Registereintrag-schema-R2.27.json",
+  "source": "Deutscher Bundestag, Lobbyregister für die Interessenvertretung gegenüber dem Deutschen Bundestag und der Bundesregierung",
+  "sourceUrl": "https://www.lobbyregister.bundestag.de",
+  "sourceDate": "2026-12-19T21:50:07.051+01:00",
+  "jsonDocumentationUrl": "https://www.lobbyregister.bundestag.de/informationen-und-hilfe/open-data-1049716",
+  "searchParameters": {
+    "pointInTime": "2026-12-19T21:50:07+01:00",
+    "queryString": "UnbekannteOrganisation999",
+    "sortOrder": "RELEVANCE_DESC"
+  },
+  "resultCount": 0,
+  "totalResultCount": 0,
+  "results": []
+}
