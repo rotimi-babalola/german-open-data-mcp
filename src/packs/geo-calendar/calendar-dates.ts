@@ -1,6 +1,7 @@
-import { z } from "zod";
+import { isoCalendarDateSchema, parseCalendarDateUtcMs } from "../../core/dates.js";
 
-const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+export { isoCalendarDateSchema };
+
 const MS_PER_DAY = 86_400_000;
 
 const BERLIN_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -20,35 +21,6 @@ export interface BerlinCalendarDate {
 export interface BerlinDateHour extends BerlinCalendarDate {
   readonly hour: number;
 }
-
-function parseCalendarDateUtcMs(value: string): number | undefined {
-  const match = ISO_DATE_REGEX.exec(value);
-  if (!match) {
-    return undefined;
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const utcMs = Date.UTC(year, month - 1, day);
-  const utc = new Date(utcMs);
-  if (
-    utc.getUTCFullYear() !== year ||
-    utc.getUTCMonth() + 1 !== month ||
-    utc.getUTCDate() !== day
-  ) {
-    return undefined;
-  }
-  return utcMs;
-}
-
-function isValidCalendarDate(value: string): boolean {
-  return parseCalendarDateUtcMs(value) !== undefined;
-}
-
-export const isoCalendarDateSchema = z
-  .string()
-  .trim()
-  .refine(isValidCalendarDate, "Date must be a valid calendar date in YYYY-MM-DD format.");
 
 export function getBerlinDateHour(now: Date = new Date()): BerlinDateHour {
   const parts = BERLIN_DATETIME_FORMATTER.formatToParts(now);
