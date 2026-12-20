@@ -1,0 +1,119 @@
+name: Deploy Cloudflare Worker
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      worker_url:
+        description: Optional https:// Worker base URL override for post-deploy smoke verification
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Quality Gate
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy & Verify Cloudflare Worker
+    needs: quality
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify required Cloudflare secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          api_token="${CLOUDFLARE_API_TOKEN:-}"
+          account_id="${CLOUDFLARE_ACCOUNT_ID:-}"
+          missing=()
+          [ -z "${api_token//[[:space:]]/}" ] && missing+=("CLOUDFLARE_API_TOKEN")
+          [ -z "${account_id//[[:space:]]/}" ] && missing+=("CLOUDFLARE_ACCOUNT_ID")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secret(s): ${missing[*]}. Configure them under Settings -> Secrets and variables -> Actions. See DEPLOYMENT.md." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy Worker to Cloudflare
+        id: wrangler-deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Resolve live Worker URL
+        id: resolve-url
+        env:
+          INPUT_WORKER_URL: ${{ inputs.worker_url }}
+          VAR_WORKER_URL: ${{ vars.WORKER_URL }}
+          WRANGLER_DEPLOYMENT_URL: ${{ steps.wrangler-deploy.outputs.deployment-url }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync } from "node:fs";
+
+          const fail = (message) => {
+            console.error(`::error::${message}`);
+            process.exit(1);
+          };
+
+          const selected = [
+            { source: "workflow_dispatch input worker_url", value: (process.env.INPUT_WORKER_URL ?? "").trim() },
+            { source: "repository variable WORKER_URL", value: (process.env.VAR_WORKER_URL ?? "").trim() },
+            { source: "wrangler-action deployment-url output", value: (process.env.WRANGLER_DEPLOYMENT_URL ?? "").trim() },
+          ].find((candidate) => candidate.value.length > 0);
+
+          if (!selected) {
+            fail("Unable to resolve live Worker URL for post-deploy smoke verification. Provide worker_url, set WORKER_URL, or ensure wrangler-action emits deployment-url. See DEPLOYMENT.md.");
+          }
+
+          const raw = selected.value;
+          const lower = raw.toLowerCase();
+          if (!lower.startsWith("https://") || lower.startsWith("https:///") || /[\x00-\x1f\x7f\s\\]/.test(raw)) {
+            fail(`Resolved Worker URL from ${selected.source} must be a valid https:// base URL. See DEPLOYMENT.md.`);
+          }
+
+          let parsed;
+          try {
+            parsed = new URL(raw);
+          } catch {
+            fail(`Resolved Worker URL from ${selected.source} is not a valid https:// base URL. See DEPLOYMENT.md.`);
+          }
+
+          if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
+            fail(`Resolved Worker URL from ${selected.source} must be a valid https:// base URL without credentials, query parameters, or hash fragments. See DEPLOYMENT.md.`);
+          }
+
+          const normalized = `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+          if (!process.env.GITHUB_OUTPUT) {
+            fail("GITHUB_OUTPUT is not set.");
+          }
+          console.log(`Resolved live Worker URL (${selected.source}): ${normalized}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `worker_url=${normalized}\n`, "utf8");
+          EOF
+
+      - name: Run post-deploy live smoke verification
+        env:
+          SMOKE_TARGET_URL: ${{ steps.resolve-url.outputs.worker_url }}
+        run: npm run smoke:worker -- --url "$SMOKE_TARGET_URL"
