@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { formatHelpText } from "../../src/cli.js";
@@ -9,11 +11,11 @@ import {
   KEY_ENV_VARS,
   KEY_HEADERS,
   PACKS_HEADER,
-  parsePacksList,
+  parseCliConfig,
   resolveRequestConfig,
 } from "../../src/core/config.js";
 import { PROJECT_REPO_URL } from "../../src/core/http.js";
-import { DEFAULT_HOST_RATE_LIMITS } from "../../src/core/rate-limiter.js";
+import { DEFAULT_HOST_RATE_LIMIT, DEFAULT_HOST_RATE_LIMITS } from "../../src/core/rate-limiter.js";
 import {
   BUNDESTAG_DIP_DOCS_URL,
   LOBBYREGISTER_DOCS_URL,
@@ -25,138 +27,176 @@ import {
   STATUS_RESOURCE_URI,
   assembleMcpServer,
 } from "../../src/server.js";
+import { readStatusResource } from "../helpers/mcp-tool-harness.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const README_PATH = resolve(REPO_ROOT, "README.md");
-const PACKAGE_JSON_PATH = resolve(REPO_ROOT, "package.json");
+const CANONICAL_RAW_PREFIX = `${PROJECT_REPO_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/`;
+const ENTRY_KEY = "german-open-data";
 
-const CANONICAL_RAW_PREFIX = `${PROJECT_REPO_URL.replace(
-  "https://github.com/",
-  "https://raw.githubusercontent.com/",
-)}/main/`;
+const StrMap = z.record(z.string(), z.string());
+const ManifestSchema = z.object({ files: z.array(z.string()), scripts: StrMap });
+const EntrySchema = z.union([
+  z
+    .object({
+      url: z.string().min(1),
+      type: z.literal("http").optional(),
+      headers: StrMap.optional(),
+    })
+    .strict(),
+  z.object({ serverUrl: z.string().min(1), headers: StrMap.optional() }).strict(),
+  z
+    .object({
+      command: z.string().min(1),
+      args: z.array(z.string()).min(1),
+      env: StrMap.optional(),
+    })
+    .strict(),
+]);
+const ClientConfigSchema = z.union([
+  z.object({ mcpServers: z.object({ [ENTRY_KEY]: EntrySchema }).strict() }).strict(),
+  z.object({ servers: z.object({ [ENTRY_KEY]: EntrySchema }).strict() }).strict(),
+]);
 
-const MAX_DEMO_ASSET_BYTES = 50_000;
-const MCP_SERVER_ENTRY_KEY = "german-open-data";
-
-const PackageManifestSubsetSchema = z.object({
-  files: z.array(z.string()),
-  scripts: z.record(z.string(), z.string()),
-});
-
-const McpServerEntrySchema = z
-  .object({
-    url: z.string().min(1).optional(),
-    serverUrl: z.string().min(1).optional(),
-    type: z.string().min(1).optional(),
-    command: z.string().min(1).optional(),
-    args: z.array(z.string()).optional(),
-    headers: z.record(z.string(), z.string()).optional(),
-    env: z.record(z.string(), z.string()).optional(),
-  })
-  .refine(
-    (entry) =>
-      entry.url !== undefined ||
-      entry.serverUrl !== undefined ||
-      (entry.command !== undefined && entry.args !== undefined),
-    { message: "MCP server config must specify url, serverUrl, or command + args." },
+const readReadme = () => readFileSync(resolve(REPO_ROOT, "README.md"), "utf8");
+const readManifest = () =>
+  ManifestSchema.parse(
+    JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as unknown,
   );
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const McpClientConfigSchema = z
-  .object({
-    mcpServers: z.record(z.string(), McpServerEntrySchema).optional(),
-    servers: z.record(z.string(), McpServerEntrySchema).optional(),
-  })
-  .refine((doc) => doc.mcpServers !== undefined || doc.servers !== undefined, {
-    message: "MCP client config must define top-level mcpServers or servers.",
-  });
-
-type McpServerEntry = z.infer<typeof McpServerEntrySchema>;
-
-interface ParsedClientConfigEntry {
-  isVsCode: boolean;
-  config: McpServerEntry;
+function sliceSection(text: string, start: string, end?: string): string {
+  const i = text.indexOf(start);
+  if (i === -1) throw new Error(`Missing section start: "${start}"`);
+  const body = i + start.length;
+  if (end === undefined) return text.slice(body);
+  const j = text.indexOf(end, body);
+  if (j === -1) throw new Error(`Missing section end "${end}" after "${start}"`);
+  return text.slice(body, j);
 }
 
-function extractParsedClientConfigs(markdown: string): ParsedClientConfigEntry[] {
-  const regex = /```json[ \t]*\r?\n([\s\S]*?)```/g;
-  const entries: ParsedClientConfigEntry[] = [];
-  let match: RegExpExecArray | null;
-  let blockNumber = 0;
+function extractFencedJsonBlocks(md: string) {
+  return [...md.matchAll(/```json[ \t]*\r?\n([\s\S]*?)```/g)].map((m, i) => ({
+    index: i + 1,
+    raw: m[1] ?? "",
+  }));
+}
 
-  while ((match = regex.exec(markdown)) !== null) {
-    blockNumber += 1;
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(match[1] ?? "") as unknown;
-    } catch (error: unknown) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `Invalid JSON in README fenced json block #${String(blockNumber)}: ${detail}`,
-      );
-    }
-
-    const doc = McpClientConfigSchema.parse(parsedJson);
-    const isVsCode = doc.servers !== undefined;
-    const container = doc.mcpServers ?? doc.servers;
-    const entry = container?.[MCP_SERVER_ENTRY_KEY];
-
-    if (entry === undefined) {
-      throw new Error(
-        `README fenced json block #${String(blockNumber)} is missing "${MCP_SERVER_ENTRY_KEY}" entry.`,
-      );
-    }
-
-    entries.push({ isVsCode, config: entry });
+function parseJsonBlock(block: { index: number; raw: string }): unknown {
+  try {
+    return JSON.parse(block.raw) as unknown;
+  } catch (err: unknown) {
+    throw new Error(
+      `Invalid JSON in block #${String(block.index)}: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
+}
 
-  return entries;
+function parseMcpUrl(rawUrl: string): URL {
+  expect(rawUrl.startsWith("https://")).toBe(true);
+  const url = new URL(rawUrl.replace("<your-subdomain>", "example"));
+  expect(url.pathname).toBe("/mcp");
+  return url;
+}
+
+function evaluateSetupSnippets(readme: string) {
+  const setup = sliceSection(
+    readme,
+    "## Quick Start: Zero-Install Remote Cloud Setup",
+    "## Tool Packs & Complete Tool Reference",
+  );
+  return extractFencedJsonBlocks(setup).map((block) => {
+    const doc = ClientConfigSchema.parse(parseJsonBlock(block));
+    const entry = "servers" in doc ? doc.servers[ENTRY_KEY] : doc.mcpServers[ENTRY_KEY];
+
+    if ("url" in entry || "serverUrl" in entry) {
+      const url = parseMcpUrl("url" in entry ? entry.url : entry.serverUrl);
+      const config = resolveRequestConfig({
+        url,
+        ...(entry.headers ? { headers: entry.headers } : {}),
+      });
+      return {
+        doc,
+        entry,
+        mode: "remote" as const,
+        url,
+        headers: entry.headers,
+        config,
+        summary: assembleMcpServer(config).summary,
+      };
+    }
+    if (entry.args.includes("mcp-remote")) {
+      const rawUrl = entry.args.find((a) => a.startsWith("https://"));
+      if (!rawUrl) throw new Error(`mcp-remote snippet #${String(block.index)} missing URL`);
+      const url = parseMcpUrl(rawUrl);
+      const config = resolveRequestConfig({ url });
+      return {
+        doc,
+        entry,
+        mode: "mcp-remote" as const,
+        url,
+        config,
+        summary: assembleMcpServer(config).summary,
+      };
+    }
+    const pkgIdx = entry.args.indexOf(SERVER_NAME);
+    if (entry.command !== "npx" || pkgIdx === -1)
+      throw new Error(`Unexpected stdio snippet #${String(block.index)}`);
+    const cliArgs = entry.args.slice(pkgIdx + 1);
+    const parsed = parseCliConfig(cliArgs, entry.env ?? {});
+    if (parsed.action !== "run")
+      throw new Error(`CLI snippet #${String(block.index)} did not resolve to run`);
+    return {
+      doc,
+      entry,
+      mode: "local-cli" as const,
+      cliArgs,
+      env: entry.env,
+      config: parsed.config,
+      summary: assembleMcpServer(parsed.config).summary,
+    };
+  });
 }
 
 function extractCliFlagsFromHelp(helpText: string): string[] {
-  const optionsSection = helpText.split("Options:")[1]?.split("Environment variables:")[0] ?? "";
-  const matches = optionsSection.match(/(?:^|\s)(--[a-z][a-z0-9-]*|-[a-z])\b/gm) ?? [];
-  return [...new Set(matches.map((token) => token.trim()))].sort();
+  const sec = sliceSection(helpText, "Options:", "Environment variables:");
+  const flags = sec
+    .split(/\r?\n/)
+    .flatMap((l) => (l.trim().split(/\s{2,}/)[0] ?? "").match(/--[a-z][a-z0-9-]*|-[a-z]\b/g) ?? []);
+  return [...new Set(flags)].sort();
 }
 
 function extractEnvVarsFromHelp(helpText: string): string[] {
-  const envSection = helpText.split("Environment variables:")[1]?.split("Examples:")[0] ?? "";
-  const matches = [...envSection.matchAll(/^\s+([A-Z][A-Z0-9_]+)\s/gm)].map(
-    (match) => match[1] ?? "",
-  );
-  return [...new Set(matches.filter((name) => name.length > 0))].sort();
+  const sec = sliceSection(helpText, "Environment variables:", "Examples:");
+  return [
+    ...new Set(
+      [...sec.matchAll(/^\s+([A-Z][A-Z0-9_]+)\s/gm)].map((m) => m[1] ?? "").filter(Boolean),
+    ),
+  ].sort();
 }
 
 describe("README documentation contract", () => {
-  const readme = readFileSync(README_PATH, "utf8");
-  const helpText = formatHelpText();
-  const packageManifest = PackageManifestSubsetSchema.parse(
-    JSON.parse(readFileSync(PACKAGE_JSON_PATH, "utf8")) as unknown,
-  );
-  const parsedConfigs = extractParsedClientConfigs(readme);
-
   describe("outcome-first positioning, bilingual summary, and workflow showcase", () => {
-    it("removes the temporary work-in-progress banner", () => {
-      expect(readme).not.toMatch(/actively being built/i);
-      expect(readme).not.toMatch(/Project status & specs/i);
-    });
-
-    it("leads with outcome-first framing, attribution envelope, and all four target audiences near the top", () => {
-      const topSection = readme.slice(0, 4_500);
-
-      expect(topSection).toContain("16 zero-key");
-      expect(topSection).toContain("{ source, retrievedAt, cached }");
-      expect(topSection).toMatch(/Who It['’]s For/i);
-      expect(topSection).toMatch(/living in or traveling through Germany/i);
-      expect(topSection).toMatch(/freelancers/i);
-      expect(topSection).toMatch(/journalists/i);
-      expect(topSection).toMatch(/AI agent builders/i);
+    it("removes WIP banners and leads with outcome-first framing, attribution envelope, and all four audiences", () => {
+      const readme = readReadme();
+      const top = readme.slice(0, 4_500);
+      expect(readme).not.toMatch(/actively being built|Project status & specs/i);
+      expect(top).toContain("16 zero-key");
+      expect(top).toContain("{ source, retrievedAt, cached }");
+      for (const re of [
+        /Who It['’]s For/i,
+        /living in or traveling through Germany/i,
+        /freelancers/i,
+        /journalists/i,
+        /AI agent builders/i,
+      ]) {
+        expect(top).toMatch(re);
+      }
     });
 
     it("includes a concise German (DE) summary with high-signal DACH discovery keywords near the top", () => {
-      const topSection = readme.slice(0, 4_500);
-
-      expect(topSection).toMatch(/Deutsch|Kurzüberblick/i);
-      for (const keyword of [
+      const top = readReadme().slice(0, 4_500);
+      expect(top).toMatch(/Deutsch|Kurzüberblick/i);
+      for (const kw of [
         "DWD",
         "NINA",
         "Autobahn",
@@ -167,18 +207,16 @@ describe("README documentation contract", () => {
         "Tagesschau",
         "Abgeordnetenwatch",
       ]) {
-        expect(topSection).toContain(keyword);
+        expect(top).toContain(kw);
       }
     });
 
     it("includes a 'Try asking your AI...' section near the top with all 6 multi-tool workflow prompts", () => {
-      const showcaseIndex = readme.search(/##\s+Try asking your AI/i);
-      const localSetupIndex = readme.search(/##\s+.*Local `npx`/i);
-
-      expect(showcaseIndex).toBeGreaterThan(-1);
-      expect(localSetupIndex).toBeGreaterThan(showcaseIndex);
-
-      for (const workflow of [
+      const readme = readReadme();
+      const showcaseIdx = readme.search(/##\s+Try asking your AI/i);
+      expect(showcaseIdx).toBeGreaterThan(-1);
+      expect(readme.search(/##\s+.*Local `npx`/i)).toBeGreaterThan(showcaseIdx);
+      for (const wf of [
         "Road-Trip Co-Pilot",
         "EU Invoice & VAT Check",
         "Daily City Morning Briefing",
@@ -186,228 +224,206 @@ describe("README documentation contract", () => {
         "Civic & Policy Research Desk",
         "Pre-Trip Check",
       ]) {
-        expect(readme).toContain(workflow);
+        expect(readme).toContain(wf);
       }
     });
 
     it("embeds a lightweight visual demo asset via canonical GitHub raw URL excluded from the npm tarball allowlist", () => {
-      const imageMatches = [...readme.matchAll(/!\[[^\]]+\]\((https:\/\/[^)\s]+)\)/g)];
-      const rawDemoMatch = imageMatches.find((match) =>
-        (match[1] ?? "").startsWith(CANONICAL_RAW_PREFIX),
+      const readme = readReadme();
+      const { files } = readManifest();
+      const rawMatch = [...readme.matchAll(/!\[[^\]]+\]\((https:\/\/[^)\s]+)\)/g)].find((m) =>
+        (m[1] ?? "").startsWith(CANONICAL_RAW_PREFIX),
       );
+      expect(rawMatch).toBeDefined();
 
-      expect(rawDemoMatch).toBeDefined();
-      const relativeAssetPath = (rawDemoMatch?.[1] ?? "").slice(CANONICAL_RAW_PREFIX.length);
-      const assetPath = resolve(REPO_ROOT, relativeAssetPath);
-
-      expect(relativeAssetPath.length).toBeGreaterThan(0);
+      const relPath = (rawMatch?.[1] ?? "").slice(CANONICAL_RAW_PREFIX.length);
+      const assetPath = resolve(REPO_ROOT, relPath);
+      expect(relPath.length).toBeGreaterThan(0);
       expect(existsSync(assetPath)).toBe(true);
+      expect(files).not.toContain(relPath.split("/")[0] ?? "");
+      expect(files).not.toContain(relPath);
 
-      const topLevelAssetDir = relativeAssetPath.split("/")[0] ?? "";
-      expect(packageManifest.files).not.toContain(topLevelAssetDir);
-      expect(packageManifest.files).not.toContain(relativeAssetPath);
-
-      const stats = statSync(assetPath);
-      expect(stats.size).toBeGreaterThan(200);
-      expect(stats.size).toBeLessThan(MAX_DEMO_ASSET_BYTES);
-
-      if (relativeAssetPath.endsWith(".svg")) {
-        const svgContent = readFileSync(assetPath, "utf8");
-        expect(svgContent).toContain("<svg");
-        expect(svgContent).toContain("</svg>");
+      const { size } = statSync(assetPath);
+      expect(size).toBeGreaterThan(200);
+      expect(size).toBeLessThan(50_000);
+      if (relPath.endsWith(".svg")) {
+        const svg = readFileSync(assetPath, "utf8");
+        expect(svg).toContain("<svg");
+        expect(svg).toContain("</svg>");
       }
     });
   });
 
   describe("setup ordering and fenced JSON client config snippets", () => {
     it("places Zero-Install Remote Cloud setup before local npx setup", () => {
-      const cloudSetupIndex = readme.search(/##\s+.*Zero-Install.*Cloud/i);
-      const localSetupIndex = readme.search(/##\s+.*Local `npx`/i);
-
-      expect(cloudSetupIndex).toBeGreaterThan(-1);
-      expect(localSetupIndex).toBeGreaterThan(cloudSetupIndex);
+      const readme = readReadme();
+      const cloudIdx = readme.search(/##\s+.*Zero-Install.*Cloud/i);
+      expect(cloudIdx).toBeGreaterThan(-1);
+      expect(readme.search(/##\s+.*Local `npx`/i)).toBeGreaterThan(cloudIdx);
     });
 
-    it("parses every fenced json block cleanly with valid MCP client schema and valid pack filter syntax", () => {
-      expect(parsedConfigs.length).toBeGreaterThanOrEqual(10);
+    it("parses every fenced json block in README as valid JSON", () => {
+      const blocks = extractFencedJsonBlocks(readReadme());
+      expect(blocks.length).toBeGreaterThanOrEqual(11);
+      for (const block of blocks) expect(() => parseJsonBlock(block)).not.toThrow();
+    });
 
-      for (const { config } of parsedConfigs) {
-        const remoteUrl = config.url ?? config.serverUrl;
-        if (remoteUrl !== undefined) {
-          expect(remoteUrl.startsWith("https://")).toBe(true);
-          const parsedUrl = new URL(remoteUrl.replace("<your-subdomain>", "example"));
-          expect(parsedUrl.pathname).toBe("/mcp");
-
-          const packsParam = parsedUrl.searchParams.get("packs");
-          if (packsParam !== null) {
-            expect(parsePacksList(packsParam).size).toBeGreaterThan(0);
-          }
-        }
-
-        const headerPacks = config.headers?.[PACKS_HEADER];
-        if (headerPacks !== undefined) {
-          expect(parsePacksList(headerPacks).size).toBeGreaterThan(0);
-        }
-
-        const envPacks = config.env?.["DE_MCP_PACKS"];
-        if (envPacks !== undefined) {
-          expect(parsePacksList(envPacks).size).toBeGreaterThan(0);
-        }
+    it("validates every setup snippet with strict schemas and canonical resolveRequestConfig/parseCliConfig parsers", () => {
+      const snippets = evaluateSetupSnippets(readReadme());
+      expect(snippets.length).toBeGreaterThanOrEqual(11);
+      for (const s of snippets) {
+        expect(s.config.enabledPacks.size).toBeGreaterThan(0);
+        expect(s.summary.registeredTools.length).toBeGreaterThan(0);
       }
+
+      const byQuery = snippets.find((s) => s.mode === "remote" && s.url.searchParams.has("packs"));
+      const byHeader = snippets.find(
+        (s) => s.mode === "remote" && s.headers?.[PACKS_HEADER] !== undefined,
+      );
+      const byCli = snippets.find((s) => s.mode === "local-cli" && s.cliArgs.includes("--packs"));
+      expect(byQuery?.config.enabledPacks.size).toBeLessThan(ALL_PACK_NAMES.length);
+      expect(byQuery?.summary.registeredTools.length).toBeLessThan(16);
+      expect(byHeader?.config.enabledPacks.size).toBeLessThan(ALL_PACK_NAMES.length);
+      expect(byHeader?.summary.registeredTools.length).toBeLessThan(16);
+      expect(byCli?.config.enabledPacks.has("keyed")).toBe(false);
+      expect(byCli?.summary.registeredTools).toHaveLength(16);
     });
 
-    it("provides remote JSON snippets for Antigravity, Claude Desktop (plus native connectors note), Cursor, VS Code, and Windsurf", () => {
-      const serverUrlConfigs = parsedConfigs.filter(
-        ({ config }) => config.serverUrl?.includes("/mcp") === true,
-      );
-      expect(serverUrlConfigs.length).toBeGreaterThanOrEqual(2);
+    it("covers Antigravity, Claude Desktop, Cursor, VS Code, Windsurf, and unlocks all 19 tools via keyed snippets", () => {
+      const readme = readReadme();
+      const snippets = evaluateSetupSnippets(readme);
+
+      expect(snippets.filter((s) => "serverUrl" in s.entry).length).toBeGreaterThanOrEqual(2);
       expect(readme).toMatch(/###\s+Antigravity/i);
       expect(readme).toMatch(/Windsurf/i);
-
-      expect(
-        parsedConfigs.some(
-          ({ config }) => config.command === "npx" && config.args?.includes("mcp-remote") === true,
-        ),
-      ).toBe(true);
+      expect(snippets.find((s) => s.mode === "mcp-remote")?.summary.registeredTools).toHaveLength(
+        16,
+      );
       expect(readme).toMatch(/native remote MCP connectors/i);
-
+      expect(snippets.some((s) => "mcpServers" in s.doc && "url" in s.entry)).toBe(true);
       expect(
-        parsedConfigs.some(
-          ({ isVsCode, config }) => !isVsCode && config.url?.includes("/mcp") === true,
-        ),
+        snippets.some((s) => "servers" in s.doc && "url" in s.entry && s.entry.type === "http"),
+      ).toBe(true);
+      expect(
+        snippets.some((s) => s.mode === "local-cli" && s.env?.["DE_MCP_PACKS"] !== undefined),
       ).toBe(true);
 
-      expect(
-        parsedConfigs.some(
-          ({ isVsCode, config }) =>
-            isVsCode && config.type === "http" && config.url?.includes("/mcp") === true,
-        ),
-      ).toBe(true);
-    });
-
-    it("includes JSON snippets for ?packs= URL filtering, X-Mcp-Packs header filtering, and all 3 X-*-Api-Key headers", () => {
-      expect(parsedConfigs.some(({ config }) => config.url?.includes("?packs=") === true)).toBe(
-        true,
+      const remoteKeyed = snippets.find(
+        (s) => s.mode === "remote" && Object.values(KEY_HEADERS).every((h) => s.headers?.[h]),
       );
-      expect(parsedConfigs.some(({ config }) => config.headers?.[PACKS_HEADER] !== undefined)).toBe(
-        true,
+      const localKeyed = snippets.find(
+        (s) => s.mode === "local-cli" && Object.values(KEY_ENV_VARS).every((v) => s.env?.[v]),
       );
-
-      for (const headerName of Object.values(KEY_HEADERS)) {
-        expect(parsedConfigs.some(({ config }) => config.headers?.[headerName] !== undefined)).toBe(
-          true,
-        );
-      }
-    });
-
-    it("includes local npx JSON snippets covering DE_MCP_PACKS and all 3 keyed environment variables", () => {
-      expect(
-        parsedConfigs.some(
-          ({ config }) => config.command === "npx" && config.args?.includes(SERVER_NAME) === true,
-        ),
-      ).toBe(true);
-
-      for (const envVar of ["DE_MCP_PACKS", ...Object.values(KEY_ENV_VARS)]) {
-        expect(parsedConfigs.some(({ config }) => config.env?.[envVar] !== undefined)).toBe(true);
-      }
+      expect(remoteKeyed?.summary.registeredTools).toHaveLength(19);
+      expect(remoteKeyed?.summary.availableWithKey).toHaveLength(0);
+      expect(localKeyed?.summary.registeredTools).toHaveLength(19);
+      expect(localKeyed?.summary.availableWithKey).toHaveLength(0);
     });
   });
 
   describe("live server, config, CLI, and documentation synchronization", () => {
     it("documents all 6 pack IDs and all 19 tool names exported by ALL_TOOL_PACKS", () => {
-      const exportedPackIds = ALL_TOOL_PACKS.map((pack) => pack.id);
-      expect(exportedPackIds).toEqual([...ALL_PACK_NAMES]);
+      const readme = readReadme();
+      expect(ALL_TOOL_PACKS.map((p) => p.id)).toEqual([...ALL_PACK_NAMES]);
+      const tools = ALL_TOOL_PACKS.flatMap((p) => p.tools.map((t) => t.name));
+      expect(tools).toHaveLength(19);
+      for (const token of [...ALL_PACK_NAMES, ...tools]) expect(readme).toContain(`\`${token}\``);
+    });
 
-      const exportedToolNames = ALL_TOOL_PACKS.flatMap((pack) =>
-        pack.tools.map((tool) => tool.name),
+    it("synchronizes de://status documentation with live ServerStatusPayload, CacheStats, and availableWithKey metadata", async () => {
+      const readme = readReadme();
+      const statusSec = sliceSection(
+        readme,
+        `### \`${STATUS_RESOURCE_URI}\` Resource`,
+        "### HTTP Endpoints",
       );
-      expect(exportedToolNames).toHaveLength(19);
-
-      for (const packId of exportedPackIds) {
-        expect(readme).toContain(`\`${packId}\``);
-      }
-      for (const toolName of exportedToolNames) {
-        expect(readme).toContain(`\`${toolName}\``);
-      }
-    });
-
-    it("documents de://status, X-Mcp-Packs, and all 3 X-*-Api-Key HTTP headers", () => {
-      expect(readme).toContain(`\`${STATUS_RESOURCE_URI}\``);
-      expect(readme).toContain(`\`${PACKS_HEADER}\``);
-
-      for (const headerName of Object.values(KEY_HEADERS)) {
-        expect(readme).toContain(`\`${headerName}\``);
-      }
-    });
-
-    it("documents every CLI flag and environment variable reported by live CLI help output", () => {
-      const cliFlags = extractCliFlagsFromHelp(helpText);
-      expect(cliFlags.length).toBeGreaterThanOrEqual(6);
-      for (const flag of cliFlags) {
-        expect(readme).toContain(flag);
-      }
-
-      const envVars = extractEnvVarsFromHelp(helpText);
-      expect(envVars).toEqual(expect.arrayContaining([...Object.values(KEY_ENV_VARS)]));
-      expect(envVars.length).toBeGreaterThanOrEqual(6);
-      for (const envVar of envVars) {
-        expect(readme).toContain(`\`${envVar}\``);
-      }
-    });
-
-    it("documents the exact canonical API key registration docsUrl values reported by live server assembly without drifted URLs", () => {
-      const keyedPack = ALL_TOOL_PACKS.find((pack) => pack.id === "keyed");
-      expect(keyedPack?.tools.map((tool) => tool.docsUrl)).toEqual([
+      expect(ALL_TOOL_PACKS.find((p) => p.id === "keyed")?.tools.map((t) => t.docsUrl)).toEqual([
         TANKERKOENIG_DOCS_URL,
         BUNDESTAG_DIP_DOCS_URL,
         LOBBYREGISTER_DOCS_URL,
       ]);
 
-      const { summary } = assembleMcpServer(resolveRequestConfig());
-      expect(summary.registeredTools).toHaveLength(16);
-      expect(summary.availableWithKey).toHaveLength(3);
-
-      for (const item of summary.availableWithKey) {
-        expect(readme).toContain(`\`${item.tool}\``);
-        expect(readme).toContain(`\`${item.headerName}\``);
-        expect(readme).toContain(`\`${item.envVar}\``);
-        expect(readme).toContain(item.docsUrl);
+      const { server } = assembleMcpServer(resolveRequestConfig());
+      const [ct, st] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "readme-contract-test", version: "1.0.0" });
+      await server.connect(st);
+      await client.connect(ct);
+      try {
+        const { payload } = await readStatusResource(client);
+        expect(payload.cache).not.toBeNull();
+        for (const f of [...Object.keys(payload), ...Object.keys(payload.cache ?? {})])
+          expect(statusSec).toContain(`\`${f}\``);
+        expect(statusSec).not.toMatch(/evictions/i);
+        expect(payload.registeredTools).toHaveLength(16);
+        expect(payload.availableWithKey).toHaveLength(3);
+        expect(readme).toContain(`\`${PACKS_HEADER}\``);
+        for (const item of payload.availableWithKey) {
+          for (const k of Object.keys(item)) expect(statusSec).toContain(k);
+          for (const tok of [
+            `\`${item.tool}\``,
+            `\`${item.headerName}\``,
+            `\`${item.envVar}\``,
+            item.docsUrl,
+          ])
+            expect(readme).toContain(tok);
+        }
+        expect(readme).not.toContain("informationen-und-hilfe/api-dokumentation");
+      } finally {
+        await client.close();
+        await server.close();
       }
+    });
 
-      // Guard against the previously drifted Lobbyregister documentation URL
-      expect(readme).not.toContain("informationen-und-hilfe/api-dokumentation");
+    it("documents every CLI flag and environment variable from live CLI help inside inline code spans", () => {
+      const readme = readReadme();
+      const helpText = formatHelpText();
+      const flagsSec = sliceSection(readme, "### CLI Flags", "### Environment Variables");
+      const envSec = sliceSection(readme, "### Environment Variables", "## Architecture");
+
+      const cliFlags = extractCliFlagsFromHelp(helpText);
+      expect(cliFlags).toEqual([
+        "--help",
+        "--host",
+        "--packs",
+        "--port",
+        "--transport",
+        "--version",
+        "-h",
+        "-v",
+      ]);
+      for (const flag of cliFlags)
+        expect(flagsSec).toMatch(new RegExp(`\`${escapeRe(flag)}(?:\\s|\`)`));
+
+      const envVars = extractEnvVarsFromHelp(helpText);
+      expect(envVars).toEqual(expect.arrayContaining([...Object.values(KEY_ENV_VARS)]));
+      expect(envVars.length).toBeGreaterThanOrEqual(6);
+      for (const envVar of envVars) expect(envSec).toContain(`\`${envVar}\``);
     });
 
     it("documents every package.json script and accurately describes dual Worker + Node typecheck targets", () => {
-      expect(packageManifest.scripts["typecheck"]).toContain("tsconfig.worker.json");
-      expect(packageManifest.scripts["typecheck"]).toContain("tsconfig.node.json");
-
-      for (const scriptName of Object.keys(packageManifest.scripts)) {
-        const expectedCommand = scriptName === "test" ? "`npm test`" : `\`npm run ${scriptName}\``;
-        expect(readme).toContain(expectedCommand);
-      }
-
-      const typecheckLine = readme
-        .split(/\r?\n/)
-        .find((line) => line.includes("`npm run typecheck`"));
-      expect(typecheckLine).toBeDefined();
-      expect(typecheckLine).toContain("tsconfig.worker.json");
-      expect(typecheckLine).toContain("tsconfig.node.json");
-      expect(typecheckLine).not.toContain("`tsconfig.json`");
+      const readme = readReadme();
+      const { scripts } = readManifest();
+      expect(scripts["typecheck"]).toContain("tsconfig.worker.json");
+      expect(scripts["typecheck"]).toContain("tsconfig.node.json");
+      for (const name of Object.keys(scripts))
+        expect(readme).toContain(name === "test" ? "`npm test`" : `\`npm run ${name}\``);
+      const line = readme.split(/\r?\n/).find((l) => l.includes("`npm run typecheck`"));
+      expect(line).toContain("tsconfig.worker.json");
+      expect(line).toContain("tsconfig.node.json");
+      expect(line).not.toContain("`tsconfig.json`");
     });
 
-    it("documents upstream fair-use rate limits, cache isolation guarantees, and HTTP endpoints", () => {
-      const tagesschauLimit = DEFAULT_HOST_RATE_LIMITS["www.tagesschau.de"];
-      const abgeordnetenwatchLimit = DEFAULT_HOST_RATE_LIMITS["www.abgeordnetenwatch.de"];
-
-      expect(tagesschauLimit).toBeDefined();
-      expect(abgeordnetenwatchLimit).toBeDefined();
-      expect(readme).toContain(String(tagesschauLimit?.maxRequests));
-      expect(readme).toContain(String(abgeordnetenwatchLimit?.maxRequests));
-      expect(readme).toContain("SHA-256");
-      expect(readme).toContain("caches.default");
-      expect(readme).toContain("/mcp");
-      expect(readme).toContain("/healthz");
+    it("documents exact host rate limits, cache isolation guarantees, and HTTP endpoints", () => {
+      const readme = readReadme();
+      for (const [host, limit] of Object.entries(DEFAULT_HOST_RATE_LIMITS)) {
+        const rate = `${String(limit.maxRequests)}\\s*req\\s*/\\s*${String(limit.windowMs / 60_000)}\\s*min`;
+        expect(readme).toMatch(new RegExp(`\`${escapeRe(host)}\`[^\\n]*${rate}`));
+        expect(readme).toMatch(new RegExp(`https://${escapeRe(host)}/[^\\n]*${rate}`));
+      }
+      const defRate = `${String(DEFAULT_HOST_RATE_LIMIT.maxRequests)}\\s*req\\s*/\\s*${String(DEFAULT_HOST_RATE_LIMIT.windowMs / 60_000)}\\s*min`;
+      expect(readme).toMatch(new RegExp(`default\\s+${defRate}`));
+      for (const token of ["SHA-256", "caches.default", "/mcp", "/healthz"])
+        expect(readme).toContain(token);
     });
   });
 });

@@ -42,6 +42,7 @@ Once connected, your assistant can chain multiple official data sources in a sin
    > "Find recent Bundestag polls and roll-call votes on energy or climate policy in Abgeordnetenwatch, cross-check related Tagesschau coverage, and if my Bundestag keys are enabled, list matching DIP bills and Lobbyregister organizations."
 
 6. **Pre-Trip Check** (`de_travel_advisory` + `de_school_holidays` + `de_public_holidays` + `eu_exchange_rates`)
+
    > "I'm planning a family trip from Bavaria (`BY`) to Japan next month. Check the German Foreign Office travel advisory for Japan, verify Bavarian school holidays and public holidays in that window, and convert EUR 2,000 to JPY at the current ECB rate."
 
 ---
@@ -270,9 +271,9 @@ Every tool is read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempo
 | `de_weather`           | Current weather, hourly summaries, and active DWD weather alerts by `lat`/`lon` or `city` (auto-geocoded via Photon), plus optional `date` and `includeAlerts`.                          | [Bright Sky (DWD)](https://brightsky.dev/)                 | 10m (weather) / 3m (alerts)   |
 | `de_official_warnings` | Civil protection alerts across `mowas`, `dwd`, `lhp`, `police`, and `katwarn` by 12-digit district `ars`, `source`, `severity`, `query`, and `limit`.                                    | [NINA (`warnung.bund.de`)](https://warnung.bund.de/)       | 3m                            |
 | `de_river_levels`      | Real-time federal waterway and river gauge water levels (`W`, cm), state (`normal`/`low`/`high`), and trend filtered by `river` (e.g. `RHEIN`, `ELBE`, `DONAU`), `station`, and `limit`. | [PEGELONLINE (WSV)](https://www.pegelonline.wsv.de/)       | 10m                           |
-| `de_air_quality`       | Air quality index ratings and latest hourly pollutant measurements (`PM2.5`, `PM10`, `NO2`, `O3`, or `all`) filtered by `city` or `state`.                                               | [Umweltbundesamt (UBA)](https://www.umweltbundesamt.de/)   | 15m (1h station/ref metadata) |
+| `de_air_quality`       | Air quality index ratings and latest hourly pollutant measurements (`pollutant`: `PM2.5`, `PM10`, `NO2`, `O3`, or `all`) filtered by `city`, `state`, and `limit`.                       | [Umweltbundesamt (UBA)](https://www.umweltbundesamt.de/)   | 15m (1h station/ref metadata) |
 | `de_food_recalls`      | Official German food, cosmetics, and consumer product recalls (`category`, `state`, `query`, `limit`) with HTML stripped to clean text.                                                  | [Lebensmittelwarnung](https://www.lebensmittelwarnung.de/) | 15m                           |
-| `de_travel_advisory`   | German Foreign Office travel & safety warnings by ISO-2 `country` code or country name, with optional `includeDetails` plain-text sections.                                              | [Auswärtiges Amt](https://www.auswaertiges-amt.de/)        | 1h                            |
+| `de_travel_advisory`   | German Foreign Office travel & safety warnings by ISO-2/ISO-3 `country` code or country name, with optional `includeDetails` plain-text sections.                                        | [Auswärtiges Amt](https://www.auswaertiges-amt.de/)        | 1h                            |
 
 ### `mobility` — Transport & Energy Grid (2 zero-key tools)
 
@@ -314,7 +315,7 @@ Each tool registers **only** when the `keyed` pack is enabled **and** the caller
 Inspect live server capabilities at any time by reading the `de://status` MCP resource. It returns:
 
 - `name`, `version`, `activePacks`, `skippedPacks`, `toolCount`, and `registeredTools`
-- Live `cache` statistics (hits, misses, evictions, size)
+- Live `cache` statistics (`size`, `maxEntries`, `hits`, `misses`)
 - `availableWithKey`: unconfigured optional keyed tools with `{ tool, headerName, envVar, docsUrl }`—never any secret values
 
 ### HTTP Endpoints (Cloudflare Workers & `--transport http`)
