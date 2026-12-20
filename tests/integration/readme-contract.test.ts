@@ -52,9 +52,34 @@ const EntrySchema = z.union([
     })
     .strict(),
 ]);
+const OpenCodeEntrySchema = z.union([
+  z
+    .object({
+      type: z.literal("remote"),
+      url: z.string().min(1),
+      headers: StrMap.optional(),
+      oauth: z.boolean().optional(),
+      disabled: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("local"),
+      command: z.array(z.string().min(1)).min(1),
+      environment: StrMap.optional(),
+      disabled: z.boolean().optional(),
+    })
+    .strict(),
+]);
 const ClientConfigSchema = z.union([
   z.object({ mcpServers: z.object({ [ENTRY_KEY]: EntrySchema }).strict() }).strict(),
   z.object({ servers: z.object({ [ENTRY_KEY]: EntrySchema }).strict() }).strict(),
+  z
+    .object({
+      $schema: z.string().url().optional(),
+      mcp: z.object({ servers: z.object({ [ENTRY_KEY]: OpenCodeEntrySchema }).strict() }).strict(),
+    })
+    .strict(),
 ]);
 
 const readReadme = () => readFileSync(resolve(REPO_ROOT, "README.md"), "utf8");
@@ -108,7 +133,12 @@ function evaluateSetupSnippets(readme: string) {
   );
   return extractFencedJsonBlocks(setup).map((block) => {
     const doc = ClientConfigSchema.parse(parseJsonBlock(block));
-    const entry = "servers" in doc ? doc.servers[ENTRY_KEY] : doc.mcpServers[ENTRY_KEY];
+    const entry =
+      "servers" in doc
+        ? doc.servers[ENTRY_KEY]
+        : "mcp" in doc
+          ? doc.mcp.servers[ENTRY_KEY]
+          : doc.mcpServers[ENTRY_KEY];
 
     if ("url" in entry || "serverUrl" in entry) {
       const url = parseMcpUrl("url" in entry ? entry.url : entry.serverUrl);
@@ -126,8 +156,13 @@ function evaluateSetupSnippets(readme: string) {
         summary: assembleMcpServer(config).summary,
       };
     }
-    if (entry.args.includes("mcp-remote")) {
-      const rawUrl = entry.args.find((a) => a.startsWith("https://"));
+    const [command, args, env]: [string, string[], Record<string, string> | undefined] =
+      "args" in entry
+        ? [entry.command, entry.args, entry.env]
+        : [entry.command[0] ?? "", entry.command.slice(1), entry.environment];
+
+    if (args.includes("mcp-remote")) {
+      const rawUrl = args.find((a) => a.startsWith("https://"));
       if (!rawUrl) throw new Error(`mcp-remote snippet #${String(block.index)} missing URL`);
       const url = parseMcpUrl(rawUrl);
       const config = resolveRequestConfig({ url });
@@ -140,11 +175,11 @@ function evaluateSetupSnippets(readme: string) {
         summary: assembleMcpServer(config).summary,
       };
     }
-    const pkgIdx = entry.args.indexOf(SERVER_NAME);
-    if (entry.command !== "npx" || pkgIdx === -1)
+    const pkgIdx = args.indexOf(SERVER_NAME);
+    if (command !== "npx" || pkgIdx === -1)
       throw new Error(`Unexpected stdio snippet #${String(block.index)}`);
-    const cliArgs = entry.args.slice(pkgIdx + 1);
-    const parsed = parseCliConfig(cliArgs, entry.env ?? {});
+    const cliArgs = args.slice(pkgIdx + 1);
+    const parsed = parseCliConfig(cliArgs, env ?? {});
     if (parsed.action !== "run")
       throw new Error(`CLI snippet #${String(block.index)} did not resolve to run`);
     return {
@@ -152,7 +187,7 @@ function evaluateSetupSnippets(readme: string) {
       entry,
       mode: "local-cli" as const,
       cliArgs,
-      env: entry.env,
+      env,
       config: parsed.config,
       summary: assembleMcpServer(parsed.config).summary,
     };
@@ -266,13 +301,13 @@ describe("README documentation contract", () => {
 
     it("parses every fenced json block in README as valid JSON", () => {
       const blocks = extractFencedJsonBlocks(readReadme());
-      expect(blocks.length).toBeGreaterThanOrEqual(11);
+      expect(blocks.length).toBeGreaterThanOrEqual(13);
       for (const block of blocks) expect(() => parseJsonBlock(block)).not.toThrow();
     });
 
     it("validates every setup snippet with strict schemas and canonical resolveRequestConfig/parseCliConfig parsers", () => {
       const snippets = evaluateSetupSnippets(readReadme());
-      expect(snippets.length).toBeGreaterThanOrEqual(11);
+      expect(snippets.length).toBeGreaterThanOrEqual(13);
       for (const s of snippets) {
         expect(s.config.enabledPacks.size).toBeGreaterThan(0);
         expect(s.summary.registeredTools.length).toBeGreaterThan(0);
@@ -291,13 +326,32 @@ describe("README documentation contract", () => {
       expect(byCli?.summary.registeredTools).toHaveLength(16);
     });
 
-    it("covers Antigravity, Claude Desktop, Cursor, VS Code, Windsurf, and unlocks all 19 tools via keyed snippets", () => {
+    it("covers Antigravity, Claude Desktop, Cursor, VS Code, Windsurf, OpenCode, and unlocks all 19 tools via keyed snippets", () => {
       const readme = readReadme();
       const snippets = evaluateSetupSnippets(readme);
 
       expect(snippets.filter((s) => "serverUrl" in s.entry).length).toBeGreaterThanOrEqual(2);
       expect(readme).toMatch(/###\s+Antigravity/i);
       expect(readme).toMatch(/Windsurf/i);
+      expect(readme).toMatch(/###\s+OpenCode/i);
+      expect(readme).toContain(
+        "opencode mcp add german-open-data --url https://german-open-data-mcp.tolurotimi.workers.dev/mcp",
+      );
+      expect(
+        snippets.find(
+          (s) =>
+            "mcp" in s.doc && s.mode === "remote" && "type" in s.entry && s.entry.type === "remote",
+        )?.summary.registeredTools,
+      ).toHaveLength(16);
+      expect(
+        snippets.find(
+          (s) =>
+            "mcp" in s.doc &&
+            s.mode === "local-cli" &&
+            "type" in s.entry &&
+            s.entry.type === "local",
+        )?.summary.registeredTools,
+      ).toHaveLength(16);
       expect(snippets.find((s) => s.mode === "mcp-remote")?.summary.registeredTools).toHaveLength(
         16,
       );

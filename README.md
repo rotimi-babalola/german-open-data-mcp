@@ -119,6 +119,36 @@ Use the hosted endpoint `https://german-open-data-mcp.tolurotimi.workers.dev/mcp
 }
 ```
 
+### OpenCode (`opencode.json` / `~/.config/opencode/opencode.json`)
+
+Add via the OpenCode CLI:
+
+```bash
+# Project-local config
+opencode mcp add german-open-data --url https://german-open-data-mcp.tolurotimi.workers.dev/mcp
+
+# Or globally across all projects
+opencode mcp add german-open-data --global --url https://german-open-data-mcp.tolurotimi.workers.dev/mcp
+```
+
+Or add it manually to `opencode.json` (`opencode.jsonc`):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "german-open-data": {
+        "type": "remote",
+        "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
+      }
+    }
+  }
+}
+```
+
+> **OpenCode 1.x:** Place `"german-open-data"` directly under `"mcp"` (without the `"servers"` wrapper).
+
 ### Filtering Packs for Lower Token Overhead
 
 Expose only the tool packs your workflow needs to keep tool definitions lean in your model's context window. Pass a `?packs=` URL query parameter:
@@ -232,6 +262,22 @@ npx -y german-open-data-mcp --transport http --port 3333
         "TANKERKOENIG_API_KEY": "optional-tankerkoenig-key",
         "BUNDESTAG_DIP_API_KEY": "optional-bundestag-dip-key",
         "LOBBYREGISTER_API_KEY": "optional-lobbyregister-key"
+      }
+    }
+  }
+}
+```
+
+### OpenCode (`opencode.json`)
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "german-open-data": {
+        "type": "local",
+        "command": ["npx", "-y", "german-open-data-mcp"]
       }
     }
   }
