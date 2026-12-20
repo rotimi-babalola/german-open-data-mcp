@@ -10,8 +10,8 @@ import {
 import {
   compareCodeUnits,
   compareIsoTimestamps,
-  latestIsoTimestamp,
   nullableString,
+  settleFeedFetches,
   trimNonEmpty,
 } from "./shared.js";
 
@@ -356,48 +356,22 @@ async function executeFeedsMode(input: WarningsInput, ctx: ToolContext): Promise
   const feedSources: readonly NinaFeedSource[] =
     input.source === "all" ? NINA_FEED_SOURCES : [input.source];
 
-  const settled = await Promise.allSettled(
-    feedSources.map(async (feedSource) => {
-      const response = await ctx.http.fetchJson(`${NINA_API_BASE_URL}/${feedSource}/mapData.json`, {
+  const { successes, failures, allCached, latestRetrievedAt } = await settleFeedFetches(
+    feedSources,
+    (feedSource) =>
+      ctx.http.fetchJson(`${NINA_API_BASE_URL}/${feedSource}/mapData.json`, {
         schema: ninaMapDataResponseSchema,
         ttlSeconds: NINA_TTL_SECONDS,
-      });
-      return { feedSource, response };
-    }),
+      }),
   );
 
   const ranked: RankedWarning[] = [];
-  const failedSources: FailedWarningSource[] = [];
-  let firstError: unknown;
-  let successCount = 0;
-  let allCached = true;
-  let latestRetrievedAt = "";
-
-  for (const [index, outcome] of settled.entries()) {
-    const feedSource = feedSources[index]!;
-    if (outcome.status === "rejected") {
-      allCached = false;
-      if (firstError === undefined) {
-        firstError = outcome.reason;
-      }
-      failedSources.push(classifyFeedFailure(feedSource, outcome.reason));
-      continue;
-    }
-
-    successCount += 1;
-    const { response } = outcome.value;
-    if (!response.cached) {
-      allCached = false;
-    }
-    latestRetrievedAt = latestIsoTimestamp(latestRetrievedAt, response.retrievedAt);
-    for (const item of response.data) {
+  for (const { feed: feedSource, data } of successes) {
+    for (const item of data) {
       ranked.push(toRankedFeedWarning(item, feedSource));
     }
   }
-
-  if (successCount === 0) {
-    throw firstError;
-  }
+  const failedSources = failures.map(({ feed, reason }) => classifyFeedFailure(feed, reason));
 
   const { totalMatched, warnings } = filterAndRankWarnings(ranked, {
     ...(input.severity !== undefined ? { severity: input.severity } : {}),

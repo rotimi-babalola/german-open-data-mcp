@@ -341,9 +341,9 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
           retrievedAt: "2026-12-12T10:00:00.000Z",
         };
       },
-      async fetchText() {
+      async fetchText(_url: string, options?: { schema?: { parse(input: unknown): unknown } }) {
         return {
-          data: "",
+          data: (options?.schema ? options.schema.parse("") : "") as never,
           cached: false,
           retrievedAt: "2026-12-12T10:00:00.000Z",
         };

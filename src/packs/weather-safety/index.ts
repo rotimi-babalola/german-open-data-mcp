@@ -56,9 +56,11 @@ export {
   RECALLS_TTL_SECONDS,
   RECALL_CATEGORIES,
   foodRecallsTool,
+  type FailedRecallFeed,
   type NormalizedFoodRecall,
   type NormalizedRecallCategory,
   type RecallCategoryFilter,
+  type RecallUpstreamFeedType,
 } from "./recalls.js";
 export {
   TRAVEL_ADVISORY_INDEX_URL,

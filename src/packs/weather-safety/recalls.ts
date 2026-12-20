@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatToolResult } from "../../core/format.js";
+import { classifyToolError, formatToolResult } from "../../core/format.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
   defineTool,
@@ -13,7 +13,7 @@ import {
   RECALL_CATEGORIES,
   buildRecallFeedUrl,
   compareRecalls,
-  parseRecallsRssFeed,
+  createRecallsRssSchema,
   recallDedupeKey,
   selectRecallFeeds,
   type NormalizedFoodRecall,
@@ -21,7 +21,7 @@ import {
   type RecallCategoryFilter,
   type RecallUpstreamFeedType,
 } from "./recalls-normalize.js";
-import { latestIsoTimestamp, matchesCaseInsensitive, omitUndefined } from "./shared.js";
+import { matchesCaseInsensitive, omitUndefined, settleFeedFetches } from "./shared.js";
 
 export {
   RECALLS_ENDPOINT_URL,
@@ -34,6 +34,12 @@ export {
   type RecallCategoryFilter,
   type RecallUpstreamFeedType,
 };
+
+export interface FailedRecallFeed {
+  feed: RecallUpstreamFeedType;
+  code: string;
+  message: string;
+}
 
 const RSS_ACCEPT_HEADER = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8";
 
@@ -64,6 +70,16 @@ const recallsInputShape = {
 
 type RecallsInput = InferToolInput<typeof recallsInputShape>;
 
+function reconcileTruncatedRecallsCount(data: unknown): void {
+  if (data === null || typeof data !== "object") {
+    return;
+  }
+  const record = data as Record<string, unknown>;
+  if (Array.isArray(record["recalls"])) {
+    record["count"] = record["recalls"].length;
+  }
+}
+
 export const foodRecallsTool = defineTool({
   name: "de_food_recalls",
   pack: "weather",
@@ -76,52 +92,38 @@ export const foodRecallsTool = defineTool({
   async execute(input: RecallsInput, ctx) {
     const feeds = selectRecallFeeds(input.category);
 
-    const settled = await Promise.allSettled(
-      feeds.map(async (feed) => {
-        const response = await ctx.http.fetchText(buildRecallFeedUrl(feed.type), {
+    const { successes, failures, allCached, latestRetrievedAt } = await settleFeedFetches(
+      feeds,
+      (feed) =>
+        ctx.http.fetchText(buildRecallFeedUrl(feed.type), {
           headers: { Accept: RSS_ACCEPT_HEADER },
+          schema: createRecallsRssSchema(feed.category),
           ttlSeconds: RECALLS_TTL_SECONDS,
-        });
-        const items = parseRecallsRssFeed(response.data, feed.category);
-        return { feed, response, items };
-      }),
+        }),
     );
 
+    const failedFeeds: FailedRecallFeed[] = failures.map(({ feed, reason }) => {
+      const classified = classifyToolError(reason);
+      ctx.logger.warn("Food recalls sub-feed failed; continuing with remaining feeds", {
+        feed: feed.type,
+        code: classified.code,
+        message: classified.message,
+      });
+      return {
+        feed: feed.type,
+        code: classified.code,
+        message: classified.message,
+      };
+    });
+
     const deduped = new Map<string, NormalizedFoodRecall>();
-    const degradedFeeds: RecallUpstreamFeedType[] = [];
-    let firstError: unknown;
-    let successCount = 0;
-    let allCached = true;
-    let latestRetrievedAt = "";
-
-    for (const [index, outcome] of settled.entries()) {
-      const feed = feeds[index]!;
-      if (outcome.status === "rejected") {
-        allCached = false;
-        if (firstError === undefined) {
-          firstError = outcome.reason;
-        }
-        degradedFeeds.push(feed.type);
-        continue;
-      }
-
-      successCount += 1;
-      const { response, items } = outcome.value;
-      if (!response.cached) {
-        allCached = false;
-      }
-      latestRetrievedAt = latestIsoTimestamp(latestRetrievedAt, response.retrievedAt);
-
+    for (const { data: items } of successes) {
       for (const item of items) {
         const key = recallDedupeKey(item);
         if (!deduped.has(key)) {
           deduped.set(key, item);
         }
       }
-    }
-
-    if (successCount === 0) {
-      throw firstError;
     }
 
     const filtered: NormalizedFoodRecall[] = [];
@@ -149,11 +151,12 @@ export const foodRecallsTool = defineTool({
       retrievedAt: latestRetrievedAt || new Date().toISOString(),
       cached: allCached,
       maxResponseChars: ctx.config.maxResponseChars,
+      onTruncate: reconcileTruncatedRecallsCount,
       data: {
         filters,
         count: limited.length,
         totalMatched: filtered.length,
-        ...(degradedFeeds.length > 0 ? { degradedFeeds } : {}),
+        ...(failedFeeds.length > 0 ? { failedFeeds } : {}),
         recalls: limited,
       },
     });

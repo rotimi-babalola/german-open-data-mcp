@@ -1,7 +1,72 @@
 import { z } from "zod";
+import type { FetchResult } from "../../core/http.js";
 import { compareCodeUnits, latestIsoTimestamp } from "../../core/text.js";
 
 export { compareCodeUnits, latestIsoTimestamp };
+
+export interface FeedFetchSuccess<TFeed, TData> {
+  feed: TFeed;
+  data: TData;
+  cached: boolean;
+  retrievedAt: string;
+}
+
+export interface FeedFetchFailure<TFeed> {
+  feed: TFeed;
+  reason: unknown;
+}
+
+export interface SettledFeedFetches<TFeed, TData> {
+  successes: Array<FeedFetchSuccess<TFeed, TData>>;
+  failures: Array<FeedFetchFailure<TFeed>>;
+  allCached: boolean;
+  latestRetrievedAt: string;
+}
+
+export async function settleFeedFetches<TFeed, TData>(
+  feeds: readonly TFeed[],
+  fetchFeed: (feed: TFeed) => Promise<FetchResult<TData>>,
+): Promise<SettledFeedFetches<TFeed, TData>> {
+  const outcomes = await Promise.allSettled(feeds.map((feed) => fetchFeed(feed)));
+  const successes: Array<FeedFetchSuccess<TFeed, TData>> = [];
+  const failures: Array<FeedFetchFailure<TFeed>> = [];
+  let firstError: unknown;
+  let allCached = true;
+  let latestRetrievedAt = "";
+
+  for (const [index, outcome] of outcomes.entries()) {
+    const feed = feeds[index];
+    if (feed === undefined) {
+      continue;
+    }
+    if (outcome.status === "rejected") {
+      allCached = false;
+      if (firstError === undefined) {
+        firstError = outcome.reason;
+      }
+      failures.push({ feed, reason: outcome.reason });
+      continue;
+    }
+
+    const { data, cached, retrievedAt } = outcome.value;
+    if (!cached) {
+      allCached = false;
+    }
+    latestRetrievedAt = latestIsoTimestamp(latestRetrievedAt, retrievedAt);
+    successes.push({ feed, data, cached, retrievedAt });
+  }
+
+  if (successes.length === 0) {
+    throw firstError;
+  }
+
+  return {
+    successes,
+    failures,
+    allCached,
+    latestRetrievedAt,
+  };
+}
 
 export const nullableString = z.string().nullish();
 export const nullableFiniteNumber = z.number().finite().nullish();

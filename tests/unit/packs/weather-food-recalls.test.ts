@@ -4,9 +4,11 @@ import {
   RECALLS_SOURCE,
   buildRecallFeedUrl,
   foodRecallsTool,
+  type FailedRecallFeed,
   type RecallUpstreamFeedType,
 } from "../../../src/packs/weather-safety/recalls.js";
 import {
+  createMockEdgeCache,
   createToolTestHarness,
   loadTextFixture,
   parseToolPayload,
@@ -22,7 +24,7 @@ interface RecallsEnvelope {
     filters: Record<string, unknown>;
     count: number;
     totalMatched: number;
-    degradedFeeds?: RecallUpstreamFeedType[];
+    failedFeeds?: FailedRecallFeed[];
     recalls: Array<{
       title: string;
       category: string;
@@ -35,11 +37,14 @@ interface RecallsEnvelope {
   };
 }
 
-function createRecallsHarness() {
+function createRecallsHarness(
+  options: Pick<Parameters<typeof createToolTestHarness>[0], "edgeCache" | "logger"> = {},
+) {
   return createToolTestHarness({
     packId: "weather",
     tools: [foodRecallsTool],
     serverName: "test-food-recalls",
+    ...options,
   });
 }
 
@@ -280,20 +285,172 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
     }
   });
 
-  it("degrades gracefully when one sub-feed fails during multi-feed queries", async () => {
+  it("degrades gracefully with classified failedFeeds and warning log when one sub-feed fails", async () => {
     vi.stubGlobal(
       "fetch",
       createRecallsFetchMock({
         mittelzumtaetowieren: () => Promise.resolve(new Response("Unavailable", { status: 503 })),
       }),
     );
-    const harness = await createRecallsHarness();
+    const warn = vi.fn();
+    const harness = await createRecallsHarness({
+      logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
+    });
     try {
       const result = await harness.client.callTool({ name: "de_food_recalls", arguments: {} });
       expect(result.isError).toBeUndefined();
       const payload = parseToolPayload<RecallsEnvelope>(result);
+      expect(payload.cached).toBe(false);
       expect(payload.data.count).toBe(6);
-      expect(payload.data.degradedFeeds).toEqual(["mittelzumtaetowieren"]);
+      expect(payload.data.failedFeeds).toHaveLength(1);
+      expect(payload.data.failedFeeds?.[0]).toMatchObject({
+        feed: "mittelzumtaetowieren",
+        code: "UPSTREAM_SERVER_ERROR",
+      });
+      expect(warn).toHaveBeenCalledWith(
+        "Food recalls sub-feed failed; continuing with remaining feeds",
+        expect.objectContaining({
+          feed: "mittelzumtaetowieren",
+          code: "UPSTREAM_SERVER_ERROR",
+        }),
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("shares public GET RSS responses across cold isolates via Cloudflare Edge Cache", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-20T08:00:00.000Z"));
+    const fetchMock = createRecallsFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+    const edge = createMockEdgeCache();
+
+    const firstHarness = await createRecallsHarness({ edgeCache: edge.cache });
+    try {
+      const first = await firstHarness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "food" },
+      });
+      expect(parseToolPayload<RecallsEnvelope>(first).cached).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(edge.put).toHaveBeenCalledTimes(1);
+    } finally {
+      await firstHarness.close();
+    }
+
+    vi.advanceTimersByTime(60_000);
+    const secondHarness = await createRecallsHarness({ edgeCache: edge.cache });
+    try {
+      const second = await secondHarness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "food" },
+      });
+      const payload = parseToolPayload<RecallsEnvelope>(second);
+      expect(payload.cached).toBe(true);
+      expect(payload.data.count).toBe(4);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      await secondHarness.close();
+    }
+  });
+
+  it("does not cache non-RSS 200 OK payloads and recovers immediately on the next retry", async () => {
+    const foodXml = loadTextFixture("weather-safety/lebensmittelwarnung-rss-food.xml");
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("<html><body>Maintenance</body></html>", { status: 200 }))
+      .mockResolvedValueOnce(xmlResponse(foodXml));
+    vi.stubGlobal("fetch", fetchMock);
+    const edge = createMockEdgeCache();
+
+    const harness = await createRecallsHarness({ edgeCache: edge.cache });
+    try {
+      const failed = await harness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "food" },
+      });
+      expect(failed.isError).toBe(true);
+      const errorPayload = parseToolPayload<{
+        error: { code: string; issues?: Array<{ message: string }> };
+      }>(failed);
+      expect(errorPayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
+      expect(errorPayload.error.issues?.[0]?.message).toContain("RSS 2.0");
+      expect(edge.put).not.toHaveBeenCalled();
+
+      const recovered = await harness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "food" },
+      });
+      expect(recovered.isError).toBeUndefined();
+      const okPayload = parseToolPayload<RecallsEnvelope>(recovered);
+      expect(okPayload.cached).toBe(false);
+      expect(okPayload.data.count).toBe(4);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("preserves inline bold text, parses XML-escaped descriptions, handles <br/>-separated states, and falls back cleanly on missing tags", async () => {
+    const edgeCaseFeed = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+<item>
+<title></title>
+<link/>
+<pubDate/>
+<description><![CDATA[<b>Grund der Meldung:</b> Verdacht auf <b>Listerien</b> &mdash; bitte <b>nicht verzehren</b>!<br/><b>Hersteller / Inverkehrbringer:</b> Muster AG<br/><b>Produktbezeichnung/ -beschreibung:</b> Fallback Produktname<br/><b>Betroffene Bundesländer nach derzeitigem Stand:</b> Bayern<br/>Baden-Württemberg<br/>]]></description>
+<guid>https://www.lebensmittelwarnung.de/Meldungen/fallback-guid.html</guid>
+</item>
+<item>
+<title>XML-Escaped Rückruf</title>
+<link>javascript:alert(1)</link>
+<pubDate>Fri, 18 Dec 2026 12:00:00 +0100</pubDate>
+<description>&lt;b&gt;Grund der Meldung:&lt;/b&gt; Salmonellen &amp;amp; Listerien&lt;br/&gt;&lt;b&gt;Betroffene Bundesländer:&lt;/b&gt; Hessen, Berlin</description>
+</item>
+<item>
+<title>Unlabelled Notice</title>
+<pubDate>Thu, 17 Dec 2026 12:00:00 +0100</pubDate>
+<description><![CDATA[<b>Hinweis:</b> Rückruf wegen Glasbruch in Charge 9]]></description>
+</item>
+<item>
+<title>Plain Text Notice</title>
+<pubDate>Wed, 16 Dec 2026 12:00:00 +0100</pubDate>
+<description>Lagerung &lt; 4 °C nicht eingehalten</description>
+</item>
+</channel></rss>`;
+
+    vi.stubGlobal("fetch", createRecallsFetchMock({ lebensmittel: edgeCaseFeed }));
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "food" },
+      });
+      expect(result.isError).toBeUndefined();
+      const { recalls } = parseToolPayload<RecallsEnvelope>(result).data;
+
+      const xmlEscaped = recalls.find((r) => r.title === "XML-Escaped Rückruf");
+      expect(xmlEscaped).toMatchObject({
+        reason: "Salmonellen & Listerien",
+        affectedStates: ["BE", "HE"],
+      });
+      expect(xmlEscaped).not.toHaveProperty("url");
+
+      const inlineBold = recalls.find((r) => r.title === "Fallback Produktname");
+      expect(inlineBold).toMatchObject({
+        publishedDate: null,
+        reason: "Verdacht auf Listerien — bitte nicht verzehren!",
+        manufacturer: "Muster AG",
+        affectedStates: ["BW", "BY"],
+        url: "https://www.lebensmittelwarnung.de/Meldungen/fallback-guid.html",
+      });
+
+      const unlabelled = recalls.find((r) => r.title === "Unlabelled Notice");
+      expect(unlabelled?.reason).toBe("Hinweis: Rückruf wegen Glasbruch in Charge 9");
+
+      const plain = recalls.find((r) => r.title === "Plain Text Notice");
+      expect(plain?.reason).toBe("Lagerung < 4 °C nicht eingehalten");
     } finally {
       await harness.close();
     }
@@ -482,7 +639,67 @@ describe("de_food_recalls via real McpServer + InMemoryTransport + createHttpCli
         harness.ctx.config.maxResponseChars,
       );
       expect(payload.truncated).toBe(true);
+      expect(payload.data.count).toBe(payload.data.recalls.length);
       expect(payload.data.recalls[0]?.reason?.length ?? 0).toBeLessThanOrEqual(500);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("keeps data.count synchronized with data.recalls.length when a degraded response is truncated", async () => {
+    const verboseReason = "Gesundheitsgefahr durch Fremdkörper in Chargennummer 2026-DE. ".repeat(
+      12,
+    );
+    const largeItems = Array.from(
+      { length: 50 },
+      (_, idx) => `<item>
+<title>Rückruf Produkt Nr. ${idx} mit sehr langem Produktnamen</title>
+<link>https://www.lebensmittelwarnung.de/Meldungen/2026/12/item-${idx}.html</link>
+<pubDate>Fri, 18 Dec 2026 15:${String(idx % 60).padStart(2, "0")}:00 +0100</pubDate>
+<description><![CDATA[<b>Grund der Meldung:</b> ${verboseReason}<br/><b>Hersteller / Inverkehrbringer:</b> Beispiel GmbH Werk ${idx}<br/><b>Betroffene Bundesländer nach derzeitigem Stand:</b> Bayern, Berlin<br/>]]></description>
+</item>`,
+    ).join("\n");
+    const largeFeed = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Large</title>${largeItems}</channel></rss>`;
+
+    vi.stubGlobal(
+      "fetch",
+      createRecallsFetchMock({
+        lebensmittel: largeFeed,
+        mittelzumtaetowieren: () => Promise.resolve(new Response("Unavailable", { status: 503 })),
+      }),
+    );
+
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "all", limit: 50 },
+      });
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload<RecallsEnvelope>(result);
+      expect(payload.truncated).toBe(true);
+      expect(payload.data.failedFeeds).toHaveLength(1);
+      expect(payload.data.recalls.length).toBeLessThan(50);
+      expect(payload.data.count).toBe(payload.data.recalls.length);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("returns a structured error when every feed fails for category 'all'", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("Service Unavailable", { status: 503 })),
+    );
+    const harness = await createRecallsHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_food_recalls",
+        arguments: { category: "all" },
+      });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{ error: { code: string } }>(result);
+      expect(payload.error.code).toBe("UPSTREAM_SERVER_ERROR");
     } finally {
       await harness.close();
     }

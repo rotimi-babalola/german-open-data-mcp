@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { ZodError, z } from "zod";
 import { UpstreamHttpError } from "../../../src/core/errors.js";
 import { createHttpClient } from "../../../src/core/http.js";
+import { createMockEdgeCache } from "../../helpers/mcp-tool-harness.js";
 
 function jsonResponse(body: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(body), {
@@ -393,5 +394,56 @@ describe("createHttpClient (transport, timeouts, errors, and secret redaction)",
     await expect(client.fetchText("https://www.lebensmittelwarnung.de/other.xml")).rejects.toThrow(
       UpstreamHttpError,
     );
+  });
+
+  it("validates fetchText schema before caching so invalid 200 OK payloads never poison memory or edge cache", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-20T08:00:00.000Z"));
+    const stderrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const validXml = "<rss><channel><title>OK</title></channel></rss>";
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("<html><body>Maintenance</body></html>", { status: 200 }))
+      .mockResolvedValueOnce(new Response(validXml, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const edge = createMockEdgeCache();
+    const rssTitleSchema = z.string().transform((xml, ctx) => {
+      const match = /<rss>[\s\S]*?<title>([^<]+)<\/title>/.exec(xml);
+      if (!match?.[1]) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Expected RSS feed" });
+        return z.NEVER;
+      }
+      return match[1];
+    });
+
+    const client = createHttpClient({ edgeCache: edge.cache });
+    const url = "https://www.lebensmittelwarnung.de/validated.xml";
+
+    await expect(
+      client.fetchText(url, { schema: rssTitleSchema, ttlSeconds: 900 }),
+    ).rejects.toThrow(ZodError);
+    expect(edge.put).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join(" ")).toContain("Expected RSS feed");
+
+    const recovered = await client.fetchText(url, { schema: rssTitleSchema, ttlSeconds: 900 });
+    expect(recovered).toEqual({
+      data: "OK",
+      cached: false,
+      retrievedAt: "2026-12-20T08:00:00.000Z",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(edge.put).toHaveBeenCalledTimes(1);
+
+    // Cold isolate hydrates transformed result from shared Edge Cache without refetching
+    const coldClient = createHttpClient({ edgeCache: edge.cache });
+    const fromEdge = await coldClient.fetchText(url, { schema: rssTitleSchema, ttlSeconds: 900 });
+    expect(fromEdge).toEqual({
+      data: "OK",
+      cached: true,
+      retrievedAt: "2026-12-20T08:00:00.000Z",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

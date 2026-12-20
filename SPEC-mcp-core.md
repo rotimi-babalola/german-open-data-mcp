@@ -42,8 +42,7 @@ export interface ServerConfig {
 
 ### 2. HTTP Client, TTL Cache & Per-Host Rate Limiter (`src/core/http.ts`, `cache.ts`, `rate-limiter.ts`)
 ```ts
-export interface FetchJsonOptions<T> {
-  schema: z.ZodType<T>;
+export interface FetchOptions {
   ttlSeconds?: number;            // default 300; 0 disables cache
   timeoutMs?: number;             // default config.requestTimeoutMs
   headers?: Record<string, string>;
@@ -52,7 +51,15 @@ export interface FetchJsonOptions<T> {
   cacheKey?: string;
 }
 
-export interface FetchJsonResult<T> {
+export interface FetchJsonOptions<T> extends FetchOptions {
+  schema: z.ZodType<T>;
+}
+
+export interface FetchTextOptions<T = string> extends FetchOptions {
+  schema?: z.ZodType<T>;          // optional transform/validator run before caching
+}
+
+export interface FetchResult<T> {
   data: T;
   cached: boolean;
   retrievedAt: string;
@@ -60,7 +67,7 @@ export interface FetchJsonResult<T> {
 ```
 - **Web-Standard Runtime Compatibility:** `src/core/**` uses strictly Web-Standard APIs (`fetch`, `URL`, `Headers`, `AbortSignal.timeout`, `crypto.subtle`) with zero `node:*` imports so it runs identically on Cloudflare Workers and Node.js 20+.
 - **User-Agent:** Sends descriptive `german-open-data-mcp/<version> (+https://github.com/...)` header so public German APIs can identify traffic politely.
-- **In-memory LRU + TTL Cache & Optional Cloudflare Edge Cache:** Bounded (max 500 entries) with automatic expiry; caches GET responses and opt-in POST responses (e.g., `lebensmittelwarnung.de`, VIES). When running on Cloudflare Workers, public **zero-key** GET requests also consult Cloudflare `caches.default` (respecting `ttlSeconds`) to survive cold starts and shield upstream APIs across isolates.
+- **In-memory LRU + TTL Cache & Optional Cloudflare Edge Cache:** Bounded (max 500 entries) with automatic expiry; caches GET responses (JSON via `fetchJson` and XML/text via `fetchText`, always validated against the provided schema before writing to cache) and opt-in POST responses (e.g., VIES). When running on Cloudflare Workers, public **zero-key** GET requests also consult Cloudflare `caches.default` (respecting `ttlSeconds`) to survive cold starts and shield upstream APIs across isolates.
 - **Keyed Cache Isolation:** When a request uses an API key (from env or user HTTP header), `cacheKey` MUST incorporate a non-reversible Web Crypto SHA-256 fingerprint of the key (never the raw key), and keyed responses MUST NEVER be read from or written to shared Cloudflare `caches.default`—preventing cross-user cache leakage.
 - **Per-Host Token Bucket Rate Limiter:** Protects upstream fair-use ceilings:
   - `www.tagesschau.de`: max 50 req / 60 min (safely below 60/hr limit)
