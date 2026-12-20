@@ -11,6 +11,7 @@
     "scripts/worker-smoke.ts",
     "tests/helpers/web-test-helpers.ts",
     "tests/helpers/worker-test-harness.ts",
+    "tests/types/raw-imports.d.ts",
     "tests/integration/worker*.test.ts"
   ],
   "exclude": ["src/cli.ts", "src/cli/**/*.ts"]

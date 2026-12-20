@@ -43,6 +43,44 @@ export const WorkflowJobSchema = z
   })
   .strict();
 
+export const DispatchInputSchema = z
+  .object({
+    description: z.string().min(1).optional(),
+    required: z.boolean().optional(),
+    default: z.string().optional(),
+    type: z.enum(["string", "boolean", "choice", "environment"]).optional(),
+  })
+  .strict();
+
+export const DeployWorkflowSchema = z
+  .object({
+    name: z.string().min(1),
+    on: z
+      .object({
+        push: z.object({ branches: z.array(z.string()).min(1) }),
+        workflow_dispatch: z
+          .object({
+            inputs: z.record(DispatchInputSchema).optional(),
+          })
+          .strict(),
+      })
+      .strict(),
+    permissions: z.record(z.string()),
+    concurrency: z
+      .object({
+        group: z.string().min(1),
+        "cancel-in-progress": z.boolean(),
+      })
+      .strict(),
+    jobs: z
+      .object({
+        quality: ReusableCallerJobSchema,
+        deploy: WorkflowJobSchema,
+      })
+      .strict(),
+  })
+  .strict();
+
 export const PackageManifestSchema = z.object({
   engines: z.record(z.string()).optional(),
   bin: z.record(z.string()).optional(),
@@ -51,6 +89,7 @@ export const PackageManifestSchema = z.object({
 
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 export type WorkflowJob = z.infer<typeof WorkflowJobSchema>;
+export type DeployWorkflow = z.infer<typeof DeployWorkflowSchema>;
 
 export function normalizeNeeds(needs: string | string[] | undefined): string[] {
   if (needs === undefined) return [];

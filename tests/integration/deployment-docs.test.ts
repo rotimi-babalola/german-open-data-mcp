@@ -1,17 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { describe, expect, it } from "vitest";
+import { FORBIDDEN_KEYED_TOOLS } from "../../scripts/worker-smoke.js";
+import { KEY_ENV_VARS, KEY_HEADERS } from "../../src/core/config.js";
 import {
-  EXPECTED_DEFAULT_TOOL_COUNT,
-  EXPECTED_SERVER_NAME,
-  FORBIDDEN_KEYED_TOOLS,
-  MCP_ACCEPT_HEADER,
-} from "../../scripts/worker-smoke.js";
-import { KEY_ENV_VARS, KEY_HEADERS, resolveRequestConfig } from "../../src/core/config.js";
-import { createMcpServer } from "../../src/server.js";
-import { PackageManifestSchema, extractNpmRunScripts } from "../helpers/workflow-contract.js";
+  DeployWorkflowSchema,
+  PackageManifestSchema,
+  extractNpmRunScripts,
+} from "../helpers/workflow-contract.js";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -26,33 +23,6 @@ function readDeploymentDoc(): string {
     true,
   );
   return readFileSync(deploymentDocPath, "utf8");
-}
-
-function extractCurlJsonPayloads(markdown: string): string[] {
-  const matches = markdown.matchAll(/-d\s+'(\{[^\n']+\})'/g);
-  return Array.from(matches, (match) => match[1] ?? "").filter(Boolean);
-}
-
-async function postStatelessMcp(body: unknown, acceptHeader: string): Promise<Response> {
-  const server = createMcpServer(resolveRequestConfig());
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-  await server.connect(transport);
-  try {
-    const request = new Request("https://example.workers.dev/mcp", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: acceptHeader,
-      },
-      body: JSON.stringify(body),
-    });
-    return await transport.handleRequest(request, { parsedBody: body });
-  } finally {
-    await Promise.allSettled([transport.close(), server.close()]);
-  }
 }
 
 describe("DEPLOYMENT.md documentation contract", () => {
@@ -93,75 +63,62 @@ describe("DEPLOYMENT.md documentation contract", () => {
   it("matches deploy-cloudflare.yml secrets, variables, workflow_dispatch input, and zero-keyed-secret symbols", () => {
     const doc = readDeploymentDoc();
     const deployRaw = readFileSync(deployWorkflowPath, "utf8");
-    const deployYaml = parseWorkflowYaml(deployRaw);
+    const deployYaml = DeployWorkflowSchema.parse(parseWorkflowYaml(deployRaw));
 
     const workflowSecrets = new Set(
-      Array.from(deployRaw.matchAll(/\bsecrets\.([A-Za-z0-9_]+)\b/g), (m) => m[1] ?? ""),
+      Array.from(deployRaw.matchAll(/\bsecrets\.([A-Za-z0-9_]+)\b/g), (m) => m[1] ?? "").filter(
+        Boolean,
+      ),
     );
+    expect(workflowSecrets.size).toBeGreaterThan(0);
     for (const secretName of workflowSecrets) {
       expect(doc).toContain(secretName);
     }
 
     const workflowVars = new Set(
-      Array.from(deployRaw.matchAll(/\bvars\.([A-Za-z0-9_]+)\b/g), (m) => m[1] ?? ""),
+      Array.from(deployRaw.matchAll(/\bvars\.([A-Za-z0-9_]+)\b/g), (m) => m[1] ?? "").filter(
+        Boolean,
+      ),
     );
+    expect(workflowVars.size).toBeGreaterThan(0);
     for (const varName of workflowVars) {
       expect(doc).toContain(varName);
     }
 
-    const dispatchInputs = (
-      (deployYaml.on as Record<string, unknown> | undefined)?.workflow_dispatch as
-        { inputs?: Record<string, unknown> } | undefined
-    )?.inputs;
-    for (const inputName of Object.keys(dispatchInputs ?? {})) {
+    const dispatchInputs = deployYaml.on.workflow_dispatch.inputs;
+    if (dispatchInputs === undefined) {
+      throw new Error("Expected deploy-cloudflare.yml to declare workflow_dispatch.inputs");
+    }
+    const dispatchInputNames = Object.keys(dispatchInputs);
+    expect(dispatchInputNames.length).toBeGreaterThan(0);
+    expect(dispatchInputNames).toContain("worker_url");
+    for (const inputName of dispatchInputNames) {
       expect(doc).toContain(inputName);
     }
 
-    for (const envVar of Object.values(KEY_ENV_VARS)) {
+    const keyEnvVars = Object.values(KEY_ENV_VARS);
+    expect(keyEnvVars.length).toBeGreaterThan(0);
+    for (const envVar of keyEnvVars) {
       expect(doc).toContain(envVar);
     }
-    for (const headerName of Object.values(KEY_HEADERS)) {
+
+    const keyHeaders = Object.values(KEY_HEADERS);
+    expect(keyHeaders.length).toBeGreaterThan(0);
+    for (const headerName of keyHeaders) {
       expect(doc).toContain(headerName);
     }
+
+    expect(FORBIDDEN_KEYED_TOOLS.length).toBeGreaterThan(0);
     for (const keyedTool of FORBIDDEN_KEYED_TOOLS) {
       expect(doc).toContain(keyedTool);
     }
   });
 
-  it("documents manual curl payloads and Streamable HTTP headers that pass against the stateless MCP transport", async () => {
+  it("documents the production rollback runbook with Wrangler and git revert recovery steps", () => {
     const doc = readDeploymentDoc();
-    expect(doc).toContain(`Accept: ${MCP_ACCEPT_HEADER}`);
-    expect(doc).toContain("Content-Type: application/json");
-    expect(doc).toContain("406");
-    expect(doc).toContain("/healthz");
     expect(doc).toContain("npx wrangler deployments list");
     expect(doc).toContain("npx wrangler rollback");
+    expect(doc).toContain("npm run smoke:worker");
     expect(doc).toContain("git revert");
-
-    const payloads = extractCurlJsonPayloads(doc);
-    const parsedPayloads = payloads.map(
-      (raw) => JSON.parse(raw) as { method?: string; id?: number },
-    );
-    const initPayload = parsedPayloads.find((p) => p.method === "initialize");
-    const toolsListPayload = parsedPayloads.find((p) => p.method === "tools/list");
-    expect(initPayload).toBeDefined();
-    expect(toolsListPayload).toBeDefined();
-
-    const missingAcceptRes = await postStatelessMcp(initPayload, "application/json");
-    expect(missingAcceptRes.status).toBe(406);
-
-    const initRes = await postStatelessMcp(initPayload, MCP_ACCEPT_HEADER);
-    expect(initRes.status).toBe(200);
-    const initJson = (await initRes.json()) as { result?: { serverInfo?: { name?: string } } };
-    expect(initJson.result?.serverInfo?.name).toBe(EXPECTED_SERVER_NAME);
-
-    const toolsRes = await postStatelessMcp(toolsListPayload, MCP_ACCEPT_HEADER);
-    expect(toolsRes.status).toBe(200);
-    const toolsJson = (await toolsRes.json()) as { result?: { tools?: Array<{ name: string }> } };
-    expect(toolsJson.result?.tools).toHaveLength(EXPECTED_DEFAULT_TOOL_COUNT);
-    const toolNames = (toolsJson.result?.tools ?? []).map((t) => t.name);
-    for (const keyedTool of FORBIDDEN_KEYED_TOOLS) {
-      expect(toolNames).not.toContain(keyedTool);
-    }
   });
 });

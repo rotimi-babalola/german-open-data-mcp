@@ -3,13 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 import {
+  DeployWorkflowSchema,
   PackageManifestSchema,
-  ReusableCallerJobSchema,
-  WorkflowJobSchema,
   extractNpmRunScripts,
   normalizeNeeds,
+  type DeployWorkflow,
   type WorkflowStep,
 } from "../helpers/workflow-contract.js";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
@@ -19,46 +18,6 @@ const repoRoot = resolve(currentDir, "../..");
 const deployWorkflowPath = resolve(repoRoot, ".github/workflows/deploy-cloudflare.yml");
 const resolveUrlScriptPath = resolve(repoRoot, "scripts/resolve-worker-url.ts");
 const packageJsonPath = resolve(repoRoot, "package.json");
-
-const DispatchInputSchema = z
-  .object({
-    description: z.string().min(1).optional(),
-    required: z.boolean().optional(),
-    default: z.string().optional(),
-    type: z.enum(["string", "boolean", "choice", "environment"]).optional(),
-  })
-  .strict();
-
-const DeployWorkflowSchema = z
-  .object({
-    name: z.string().min(1),
-    on: z
-      .object({
-        push: z.object({ branches: z.array(z.string()).min(1) }),
-        workflow_dispatch: z
-          .object({
-            inputs: z.record(DispatchInputSchema).optional(),
-          })
-          .strict(),
-      })
-      .strict(),
-    permissions: z.record(z.string()),
-    concurrency: z
-      .object({
-        group: z.string().min(1),
-        "cancel-in-progress": z.boolean(),
-      })
-      .strict(),
-    jobs: z
-      .object({
-        quality: ReusableCallerJobSchema,
-        deploy: WorkflowJobSchema,
-      })
-      .strict(),
-  })
-  .strict();
-
-type DeployWorkflow = z.infer<typeof DeployWorkflowSchema>;
 
 function loadDeployWorkflow(): { raw: string; doc: DeployWorkflow } {
   const raw = readFileSync(deployWorkflowPath, "utf8");
