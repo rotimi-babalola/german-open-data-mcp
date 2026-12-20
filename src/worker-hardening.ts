@@ -1,4 +1,12 @@
-import { normalizeRetryAfterSeconds } from "./core/errors.js";
+import {
+  computeRefilledTokens,
+  normalizePositiveInt,
+  normalizeRateLimitConfig,
+  tryConsumeToken,
+  type RateLimitConfig,
+  type TokenBucketDecision,
+  type TokenBucketState,
+} from "./core/rate-limiter.js";
 
 export const DEFAULT_MAX_WORKER_BODY_BYTES = 65_536;
 export const ANONYMOUS_CLIENT_IP = "unknown";
@@ -8,6 +16,8 @@ export const DEFAULT_IP_RATE_LIMIT = {
 } as const;
 export const DEFAULT_MAX_IP_BUCKETS = 10_000;
 
+const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+
 export interface IpRateLimiterOptions {
   maxRequests?: number;
   windowMs?: number;
@@ -15,12 +25,7 @@ export interface IpRateLimiterOptions {
   now?: () => number;
 }
 
-export type IpRateLimitDecision = { allowed: true } | { allowed: false; retryAfterSeconds: number };
-
-interface IpTokenBucket {
-  tokens: number;
-  lastRefillMs: number;
-}
+export type IpRateLimitDecision = TokenBucketDecision;
 
 interface CancelableStream {
   cancel(): Promise<unknown>;
@@ -33,20 +38,6 @@ export function resolveClientIp(headers: Headers): string {
   }
   const normalized = raw.trim().toLowerCase();
   return normalized.length > 0 ? normalized : ANONYMOUS_CLIENT_IP;
-}
-
-function normalizePositiveInt(value: number | undefined, fallback: number): number {
-  if (value !== undefined && Number.isFinite(value) && value >= 1) {
-    return Math.floor(value);
-  }
-  return fallback;
-}
-
-function normalizePositiveNumber(value: number | undefined, fallback: number): number {
-  if (value !== undefined && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-  return fallback;
 }
 
 export async function cancelStreamQuietly(
@@ -63,19 +54,17 @@ export async function cancelStreamQuietly(
 }
 
 export class IpRateLimiter {
-  private readonly buckets = new Map<string, IpTokenBucket>();
-  private readonly maxRequests: number;
-  private readonly windowMs: number;
+  private readonly buckets = new Map<string, TokenBucketState>();
+  private readonly limit: RateLimitConfig;
   private readonly maxBuckets: number;
   private readonly minPruneIntervalMs: number;
   private readonly now: () => number;
   private lastPruneMs = Number.NEGATIVE_INFINITY;
 
   constructor(options: IpRateLimiterOptions = {}) {
-    this.maxRequests = normalizePositiveInt(options.maxRequests, DEFAULT_IP_RATE_LIMIT.maxRequests);
-    this.windowMs = normalizePositiveNumber(options.windowMs, DEFAULT_IP_RATE_LIMIT.windowMs);
+    this.limit = normalizeRateLimitConfig(options, DEFAULT_IP_RATE_LIMIT);
     this.maxBuckets = normalizePositiveInt(options.maxBuckets, DEFAULT_MAX_IP_BUCKETS);
-    this.minPruneIntervalMs = Math.max(1, this.windowMs / this.maxRequests);
+    this.minPruneIntervalMs = Math.max(1, this.limit.windowMs / this.limit.maxRequests);
     this.now = options.now ?? Date.now;
   }
 
@@ -89,7 +78,6 @@ export class IpRateLimiter {
 
     let bucket = this.buckets.get(key);
     if (bucket !== undefined) {
-      this.refillBucket(bucket, currentNow);
       // Refresh recency order so active/hammering IPs are not evicted before idle entries.
       this.buckets.delete(key);
       this.buckets.set(key, bucket);
@@ -97,34 +85,11 @@ export class IpRateLimiter {
       if (this.buckets.size >= this.maxBuckets) {
         this.evictToCapacity(currentNow);
       }
-      bucket = { tokens: this.maxRequests, lastRefillMs: currentNow };
+      bucket = { tokens: this.limit.maxRequests, lastRefillMs: currentNow };
       this.buckets.set(key, bucket);
     }
 
-    if (bucket.tokens >= 1) {
-      bucket.tokens -= 1;
-      return { allowed: true };
-    }
-
-    const missingTokens = 1 - bucket.tokens;
-    const waitSeconds = (missingTokens * this.windowMs) / this.maxRequests / 1000;
-    return {
-      allowed: false,
-      retryAfterSeconds: normalizeRetryAfterSeconds(waitSeconds),
-    };
-  }
-
-  private computeRefilledTokens(bucket: IpTokenBucket, currentNow: number): number {
-    const elapsedMs = Math.max(0, currentNow - bucket.lastRefillMs);
-    const gainedTokens = (elapsedMs * this.maxRequests) / this.windowMs;
-    return Math.min(this.maxRequests, bucket.tokens + gainedTokens);
-  }
-
-  private refillBucket(bucket: IpTokenBucket, currentNow: number): void {
-    if (currentNow > bucket.lastRefillMs) {
-      bucket.tokens = this.computeRefilledTokens(bucket, currentNow);
-      bucket.lastRefillMs = currentNow;
-    }
+    return tryConsumeToken(bucket, this.limit, currentNow);
   }
 
   private evictToCapacity(currentNow: number): void {
@@ -132,7 +97,7 @@ export class IpRateLimiter {
     if (currentNow - this.lastPruneMs >= this.minPruneIntervalMs) {
       this.lastPruneMs = currentNow;
       for (const [key, bucket] of this.buckets.entries()) {
-        if (this.computeRefilledTokens(bucket, currentNow) >= this.maxRequests) {
+        if (computeRefilledTokens(bucket, this.limit, currentNow) >= this.limit.maxRequests) {
           this.buckets.delete(key);
         }
       }
@@ -155,8 +120,9 @@ export function normalizeMaxBodyBytes(value: number | undefined): number {
 }
 
 function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
-  if (chunks.length === 1) {
-    return chunks[0]!;
+  const [onlyChunk] = chunks;
+  if (chunks.length === 1 && onlyChunk !== undefined) {
+    return onlyChunk;
   }
   const combined = new Uint8Array(totalBytes);
   let offset = 0;
@@ -216,9 +182,7 @@ export async function readBoundedJsonBody(
 
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-      concatChunks(chunks, totalBytes),
-    );
+    text = utf8FatalDecoder.decode(concatChunks(chunks, totalBytes));
   } catch {
     return { kind: "invalid_json" };
   }
