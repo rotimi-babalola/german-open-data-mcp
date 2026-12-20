@@ -204,6 +204,101 @@ describe("smoke-worker CLI entrypoint", () => {
     expect(badNumber.getStderr()).toContain("--max-attempts");
   });
 
+  it("supports the standard -- end-of-options delimiter for positional URLs", async () => {
+    const capture = createMemoryIo();
+    const verify = vi.fn().mockResolvedValue(makePassResult("https://worker.example.dev"));
+
+    const code = await runSmokeCli({
+      argv: ["--max-attempts", "2", "--", "https://worker.example.dev"],
+      env: {},
+      io: capture.io,
+      verify,
+    });
+
+    expect(code).toBe(0);
+    expect(verify).toHaveBeenCalledWith("https://worker.example.dev", { maxAttempts: 2 });
+  });
+
+  it.each([
+    ["following flag after --url", ["--url", "--max-attempts", "2"]],
+    ["--help immediately after --url", ["--url", "--help"]],
+    ["empty --url=", ["--url="]],
+    ["duplicate --url flags", ["--url", "https://a.test", "--url", "https://b.test"]],
+    ["both --url and positional URL", ["--url", "https://a.test", "https://b.test"]],
+    ["extra positional argument", ["https://a.test", "https://b.test"]],
+  ])("rejects malformed CLI flag usage (%s) without invoking verify", async (_label, argv) => {
+    const capture = createMemoryIo();
+    const verify = vi.fn();
+
+    const code = await runSmokeCli({
+      argv,
+      env: {},
+      io: capture.io,
+      verify,
+    });
+
+    expect(code).toBe(1);
+    expect(capture.getStdout()).toBe("");
+    expect(capture.getStderr()).toContain("check: config");
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("enforces positive integer bounds for --max-attempts/--timeout-ms and non-negative bounds for --retry-delay-ms at the CLI boundary", async () => {
+    const zeroDelayCapture = createMemoryIo();
+    const verify = vi.fn().mockResolvedValue(makePassResult());
+    expect(
+      await runSmokeCli({
+        argv: ["https://mcp.example.dev", "--retry-delay-ms", "0"],
+        env: {},
+        io: zeroDelayCapture.io,
+        verify,
+      }),
+    ).toBe(0);
+    expect(verify).toHaveBeenCalledWith("https://mcp.example.dev", { retryDelayMs: 0 });
+
+    const invalidCases: Array<{ argv: string[]; expectedFragment: string }> = [
+      {
+        argv: ["https://mcp.example.dev", "--max-attempts", "0"],
+        expectedFragment: ">= 1",
+      },
+      {
+        argv: ["https://mcp.example.dev", "--max-attempts=-1"],
+        expectedFragment: ">= 1",
+      },
+      {
+        argv: ["https://mcp.example.dev", "--timeout-ms", "0"],
+        expectedFragment: "between 1 and 2147483647",
+      },
+      {
+        argv: ["https://mcp.example.dev", "--timeout-ms=-5"],
+        expectedFragment: ">= 1",
+      },
+      {
+        argv: ["https://mcp.example.dev", "--timeout-ms", "2147483648"],
+        expectedFragment: "between 1 and 2147483647",
+      },
+      {
+        argv: ["https://mcp.example.dev", "--retry-delay-ms=-1"],
+        expectedFragment: "non-negative integer",
+      },
+    ];
+
+    for (const { argv, expectedFragment } of invalidCases) {
+      const capture = createMemoryIo();
+      const rejectVerify = vi.fn();
+      const code = await runSmokeCli({
+        argv,
+        env: {},
+        io: capture.io,
+        verify: rejectVerify,
+      });
+      expect(code).toBe(1);
+      expect(capture.getStderr()).toContain("check: config");
+      expect(capture.getStderr()).toContain(expectedFragment);
+      expect(rejectVerify).not.toHaveBeenCalled();
+    }
+  });
+
   it("executes cleanly via tsx for --help and exits non-zero on invalid URL", () => {
     const helpRun = spawnSync(process.execPath, [tsxCliPath, smokeCliScriptPath, "--help"], {
       cwd: repoRoot,

@@ -1,7 +1,4 @@
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   ALL_PACK_NAMES,
@@ -22,6 +19,7 @@ import {
   type StartHttpServerOptions,
   type StartedHttpServer,
 } from "./cli/http-server.js";
+import { isMainModule } from "./cli/main-module.js";
 import { SERVER_NAME, createMcpServer } from "./server.js";
 
 export {
@@ -29,8 +27,7 @@ export {
   type StartHttpServerOptions,
   type StartedHttpServer,
 } from "./cli/http-server.js";
-
-const EXTENSION_CANDIDATES = ["", ".js", ".mjs", ".cjs", ".ts"] as const;
+export { isMainModule } from "./cli/main-module.js";
 
 export interface SignalTarget {
   on(event: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -68,35 +65,6 @@ export interface RunCliOptions {
   version?: string;
   createServer?: CliServerFactory;
   startHttp?: CliHttpServerLauncher;
-}
-
-function tryRealpath(filePath: string): string | null {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return null;
-  }
-}
-
-export function isMainModule(
-  argv1: string | undefined,
-  moduleUrl: string = import.meta.url,
-): boolean {
-  if (!argv1) {
-    return false;
-  }
-
-  const modulePath = fileURLToPath(moduleUrl);
-  const realModulePath = tryRealpath(modulePath) ?? resolve(modulePath);
-  const resolvedArgv = resolve(argv1);
-
-  for (const ext of EXTENSION_CANDIDATES) {
-    if (tryRealpath(`${resolvedArgv}${ext}`) === realModulePath) {
-      return true;
-    }
-  }
-
-  return false;
 }
 
 export function formatHelpText(version: string = DEFAULT_VERSION): string {

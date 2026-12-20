@@ -16,8 +16,7 @@ function createWorkerFetchAdapter(
   onRequest?: (request: Request) => void,
 ): SmokeFetch {
   return async (input, init) => {
-    const url = typeof input === "string" ? input : input.href;
-    const request = new Request(url, init);
+    const request = new Request(input, init);
     onRequest?.(request);
     return worker.fetch(request);
   };
@@ -175,6 +174,23 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["https://admin:super-secret@bad host", "super-secret"],
+      ["https://user:pass-secret@mcp.example.dev:badport", "pass-secret"],
+    ])(
+      "rejects malformed credentialed URL %s without leaking credentials",
+      async (rawUrl, leakedSecret) => {
+        const fetchMock = vi.fn<SmokeFetch>();
+        const err = await expectSmokeError(verifyWorkerSmoke(rawUrl, { fetch: fetchMock }));
+
+        expect(err.check).toBe("url");
+        expect(err.reason).toContain("Invalid Worker base URL");
+        expect(err.reason).not.toContain(leakedSecret);
+        expect(err.message).not.toContain(leakedSecret);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
     it("rejects URLs containing query strings without echoing query secrets", async () => {
       const fetchMock = vi.fn<SmokeFetch>();
       const err = await expectSmokeError(
@@ -201,10 +217,25 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       );
       expect(badDelay.check).toBe("config");
 
+      const overflowDelay = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, retryDelayMs: 2_147_483_648 }),
+      );
+      expect(overflowDelay.check).toBe("config");
+
       const badTimeout = await expectSmokeError(
         verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, timeoutMs: 0 }),
       );
       expect(badTimeout.check).toBe("config");
+
+      const fractionalTimeout = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, timeoutMs: 1.5 }),
+      );
+      expect(fractionalTimeout.check).toBe("config");
+
+      const overflowTimeout = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, timeoutMs: 2_147_483_648 }),
+      );
+      expect(overflowTimeout.check).toBe("config");
       expect(fetchMock).not.toHaveBeenCalled();
     });
   });
@@ -312,6 +343,30 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       expect(err.check).toBe("initialize");
       expect(err.httpStatus).toBe(406);
       expect(err.attempts).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it("fails immediately when /mcp initialize returns text/event-stream instead of JSON", async () => {
+      const fetchMock = vi
+        .fn<SmokeFetch>()
+        .mockResolvedValueOnce(okHealthzResponse())
+        .mockResolvedValueOnce(
+          new Response("event: message\ndata: {}\n\n", {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+        );
+      const sleep = vi.fn(async () => undefined);
+
+      const err = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, sleep, maxAttempts: 4 }),
+      );
+
+      expect(err.check).toBe("initialize");
+      expect(err.httpStatus).toBe(200);
+      expect(err.attempts).toBe(1);
+      expect(err.reason).toContain("JSON content-type");
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(sleep).not.toHaveBeenCalled();
     });
@@ -487,6 +542,42 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
+    it("fails immediately when tools/list JSON-RPC id does not match", async () => {
+      const fetchMock = vi
+        .fn<SmokeFetch>()
+        .mockResolvedValueOnce(okHealthzResponse())
+        .mockResolvedValueOnce(okInitializeResponse())
+        .mockResolvedValueOnce(okToolsListResponse(EXPECTED_DEFAULT_TOOLS, 999));
+
+      const err = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, maxAttempts: 3 }),
+      );
+
+      expect(err.check).toBe("tools/list");
+      expect(err.reason).toContain("JSON-RPC id === 2");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it("fails immediately when tools/list contains duplicate tool names even if total count is 16", async () => {
+      const duplicatedTool = EXPECTED_DEFAULT_TOOLS[0]!;
+      const duplicated16 = [...EXPECTED_DEFAULT_TOOLS.slice(0, 15), duplicatedTool];
+      const fetchMock = vi
+        .fn<SmokeFetch>()
+        .mockResolvedValueOnce(okHealthzResponse())
+        .mockResolvedValueOnce(okInitializeResponse())
+        .mockResolvedValueOnce(okToolsListResponse(duplicated16));
+
+      const err = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, maxAttempts: 3 }),
+      );
+
+      expect(err.check).toBe("tools/list");
+      expect(err.httpStatus).toBe(200);
+      expect(err.reason).toContain("Duplicate tool name");
+      expect(err.reason).toContain(duplicatedTool);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
     it("fails immediately when any tool entry has an empty name", async () => {
       const badTools = [...EXPECTED_DEFAULT_TOOLS.slice(0, 15), "   "];
       const fetchMock = vi
@@ -553,7 +644,7 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
     });
 
     it("retries transient network and timeout errors and passes an AbortSignal on every call", async () => {
-      const seenSignals: Array<AbortSignal | undefined> = [];
+      const seenSignals: Array<AbortSignal | null | undefined> = [];
       const fetchMock = vi
         .fn<SmokeFetch>()
         .mockImplementationOnce(async (_url, init) => {
@@ -616,12 +707,58 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       expect(sleep).toHaveBeenCalledTimes(2);
     });
 
-    it("redacts sensitive headers and query parameters from network failure diagnostics", async () => {
+    it("preserves nested error.cause details from Node fetch failures", async () => {
+      const fetchMock = vi.fn<SmokeFetch>().mockRejectedValue(
+        new TypeError("fetch failed", {
+          cause: new Error("connect ECONNREFUSED 127.0.0.1:8787"),
+        }),
+      );
+      const sleep = vi.fn(async () => undefined);
+
+      const err = await expectSmokeError(
+        verifyWorkerSmoke(WORKER_ORIGIN, { fetch: fetchMock, sleep, maxAttempts: 2 }),
+      );
+
+      expect(err.check).toBe("healthz");
+      expect(err.attempts).toBe(2);
+      expect(err.reason).toContain("TypeError: fetch failed");
+      expect(err.reason).toContain("connect ECONNREFUSED 127.0.0.1:8787");
+    });
+
+    it("retries transient response body stream read errors and recovers", async () => {
+      const brokenBodyResponse = new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error("socket closed mid-stream"));
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+      const fetchMock = vi
+        .fn<SmokeFetch>()
+        .mockResolvedValueOnce(brokenBodyResponse)
+        .mockResolvedValueOnce(okHealthzResponse())
+        .mockResolvedValueOnce(okInitializeResponse())
+        .mockResolvedValueOnce(okToolsListResponse());
+      const sleep = vi.fn(async () => undefined);
+
+      const result = await verifyWorkerSmoke(WORKER_ORIGIN, {
+        fetch: fetchMock,
+        sleep,
+        maxAttempts: 3,
+        retryDelayMs: 50,
+      });
+
+      expect(result.healthz.attempts).toBe(2);
+      expect(sleep).toHaveBeenCalledTimes(1);
+    });
+
+    it("redacts sensitive headers, query parameters, and URL userinfo from network failure diagnostics", async () => {
       const fetchMock = vi
         .fn<SmokeFetch>()
         .mockRejectedValue(
           new Error(
-            "Connect failed Authorization: Bearer secret-bearer-123 https://x.test?apikey=secret-query-456",
+            "Connect failed Authorization: Bearer secret-bearer-123 https://admin:top-secret-pw@x.test?apikey=secret-query-456",
           ),
         );
       const sleep = vi.fn(async () => undefined);
@@ -634,12 +771,14 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       expect(err.attempts).toBe(2);
       expect(err.reason).toContain("[REDACTED]");
       expect(err.reason).not.toContain("secret-bearer-123");
+      expect(err.reason).not.toContain("top-secret-pw");
       expect(err.reason).not.toContain("secret-query-456");
 
       const formatted = formatSmokeError(err);
       expect(formatted).toContain("check: healthz");
       expect(formatted).toContain("attempts: 2");
       expect(formatted).not.toContain("secret-bearer-123");
+      expect(formatted).not.toContain("top-secret-pw");
       expect(formatted).not.toContain("secret-query-456");
     });
 

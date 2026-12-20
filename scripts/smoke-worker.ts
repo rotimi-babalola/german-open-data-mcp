@@ -1,10 +1,10 @@
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { isMainModule } from "../src/cli/main-module.js";
 import {
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
   WorkerSmokeError,
   formatSmokeError,
   formatSmokeSuccess,
@@ -12,8 +12,6 @@ import {
   type VerifyWorkerSmokeOptions,
   type WorkerSmokeResult,
 } from "./worker-smoke.js";
-
-const EXTENSION_CANDIDATES = ["", ".ts", ".js", ".mjs", ".cjs"] as const;
 
 export interface SmokeCliStream {
   write(chunk: string): unknown;
@@ -37,35 +35,6 @@ interface ParsedCliArgs {
   options: VerifyWorkerSmokeOptions;
 }
 
-function tryRealpath(filePath: string): string | null {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return null;
-  }
-}
-
-export function isMainModule(
-  argv1: string | undefined,
-  moduleUrl: string = import.meta.url,
-): boolean {
-  if (!argv1) {
-    return false;
-  }
-
-  const modulePath = fileURLToPath(moduleUrl);
-  const realModulePath = tryRealpath(modulePath) ?? resolve(modulePath);
-  const resolvedArgv = resolve(argv1);
-
-  for (const ext of EXTENSION_CANDIDATES) {
-    if (tryRealpath(`${resolvedArgv}${ext}`) === realModulePath) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 export function formatSmokeHelpText(): string {
   return [
     "Post-deploy live smoke verifier for the german-open-data-mcp Cloudflare Worker.",
@@ -86,115 +55,93 @@ export function formatSmokeHelpText(): string {
   ].join("\n");
 }
 
-function parseNonNegativeIntegerFlag(flagName: string, rawValue: string): number {
+function parseIntOption(
+  flagName: string,
+  rawValue: string,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
   if (!/^\d+$/.test(rawValue)) {
+    const requirement = min >= 1 ? `an integer >= ${min}` : "a non-negative integer";
     throw new WorkerSmokeError({
       check: "config",
-      reason: `Option ${flagName} expects a non-negative integer, received "${rawValue}".`,
+      reason: `Option ${flagName} expects ${requirement}, received "${rawValue}".`,
     });
   }
   const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isSafeInteger(parsed)) {
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    const range = max === Number.MAX_SAFE_INTEGER ? `>= ${min}` : `between ${min} and ${max}`;
     throw new WorkerSmokeError({
       check: "config",
-      reason: `Option ${flagName} value is out of range: "${rawValue}".`,
+      reason: `Option ${flagName} must be an integer ${range}, received "${rawValue}".`,
     });
   }
   return parsed;
 }
 
+function parseRawArgs(argv: readonly string[]) {
+  try {
+    return parseArgs({
+      args: [...argv],
+      strict: true,
+      allowPositionals: true,
+      options: {
+        url: { type: "string", multiple: true },
+        "max-attempts": { type: "string" },
+        "retry-delay-ms": { type: "string" },
+        "timeout-ms": { type: "string" },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    });
+  } catch (error: unknown) {
+    throw new WorkerSmokeError({
+      check: "config",
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-  let help = false;
-  let url: string | undefined;
-  const options: VerifyWorkerSmokeOptions = {};
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i]!;
-
-    if (token === "-h" || token === "--help") {
-      help = true;
-      continue;
-    }
-
-    if (token.startsWith("--")) {
-      const eqIndex = token.indexOf("=");
-      const flagName = eqIndex === -1 ? token : token.slice(0, eqIndex);
-
-      if (
-        flagName !== "--url" &&
-        flagName !== "--max-attempts" &&
-        flagName !== "--retry-delay-ms" &&
-        flagName !== "--timeout-ms"
-      ) {
-        throw new WorkerSmokeError({
-          check: "config",
-          reason: `Unknown option "${flagName}". Run with --help for usage.`,
-        });
-      }
-
-      let rawValue: string | undefined;
-      if (eqIndex !== -1) {
-        rawValue = token.slice(eqIndex + 1);
-      } else {
-        i += 1;
-        rawValue = argv[i];
-      }
-
-      if (rawValue === undefined || rawValue.length === 0) {
-        throw new WorkerSmokeError({
-          check: "config",
-          reason: `Option ${flagName} requires a value.`,
-        });
-      }
-
-      switch (flagName) {
-        case "--url": {
-          if (url !== undefined) {
-            throw new WorkerSmokeError({
-              check: "config",
-              reason: "Target Worker URL was provided more than once.",
-            });
-          }
-          url = rawValue;
-          break;
-        }
-        case "--max-attempts": {
-          options.maxAttempts = parseNonNegativeIntegerFlag(flagName, rawValue);
-          break;
-        }
-        case "--retry-delay-ms": {
-          options.retryDelayMs = parseNonNegativeIntegerFlag(flagName, rawValue);
-          break;
-        }
-        case "--timeout-ms": {
-          options.timeoutMs = parseNonNegativeIntegerFlag(flagName, rawValue);
-          break;
-        }
-      }
-      continue;
-    }
-
-    if (token.startsWith("-")) {
-      throw new WorkerSmokeError({
-        check: "config",
-        reason: `Unknown option "${token}". Run with --help for usage.`,
-      });
-    }
-
-    if (url !== undefined) {
-      throw new WorkerSmokeError({
-        check: "config",
-        reason: "Unexpected extra positional argument. Pass a single Worker base URL.",
-      });
-    }
-    url = token;
+  const { values, positionals } = parseRawArgs(argv);
+  if (values.help) {
+    return { help: true, options: {} };
   }
 
-  return {
-    help,
-    ...(url !== undefined ? { url } : {}),
-    options,
-  };
+  const urlFlags = values.url ?? [];
+  if (urlFlags.some((val) => val.length === 0)) {
+    throw new WorkerSmokeError({ check: "config", reason: "Option --url requires a value." });
+  }
+  if (urlFlags.length > 1 || (urlFlags.length === 1 && positionals.length > 0)) {
+    throw new WorkerSmokeError({
+      check: "config",
+      reason: "Target Worker URL was provided more than once.",
+    });
+  }
+  if (positionals.length > 1) {
+    throw new WorkerSmokeError({
+      check: "config",
+      reason: "Unexpected extra positional argument. Pass a single Worker base URL.",
+    });
+  }
+
+  const options: VerifyWorkerSmokeOptions = {};
+  if (values["max-attempts"] !== undefined) {
+    options.maxAttempts = parseIntOption("--max-attempts", values["max-attempts"], 1);
+  }
+  if (values["retry-delay-ms"] !== undefined) {
+    options.retryDelayMs = parseIntOption(
+      "--retry-delay-ms",
+      values["retry-delay-ms"],
+      0,
+      MAX_TIMEOUT_MS,
+    );
+  }
+  if (values["timeout-ms"] !== undefined) {
+    options.timeoutMs = parseIntOption("--timeout-ms", values["timeout-ms"], 1, MAX_TIMEOUT_MS);
+  }
+
+  const url = urlFlags[0] ?? positionals[0];
+  return { help: false, ...(url !== undefined ? { url } : {}), options };
 }
 
 export async function runSmokeCli(options: RunSmokeCliOptions = {}): Promise<number> {
@@ -229,7 +176,7 @@ export async function runSmokeCli(options: RunSmokeCliOptions = {}): Promise<num
   }
 }
 
-if (isMainModule(process.argv[1])) {
+if (isMainModule(process.argv[1], import.meta.url)) {
   runSmokeCli()
     .then((exitCode) => {
       process.exitCode = exitCode;
