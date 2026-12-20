@@ -1,11 +1,16 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "./core/cache.js";
-import { resolveRequestConfig } from "./core/config.js";
+import {
+  ConfigValidationError,
+  KEY_HEADERS,
+  resolveRequestConfig,
+  type ServerConfig,
+} from "./core/config.js";
 import { collectErrorMessages } from "./core/errors.js";
 import { DEFAULT_VERSION } from "./core/http.js";
 import { createStderrLogger, type Logger } from "./core/logger.js";
 import { HostRateLimiter } from "./core/rate-limiter.js";
-import { redactSecrets } from "./core/redact.js";
+import { redactSecrets, serializeRedactedJson } from "./core/redact.js";
 import {
   MCP_CORS_HEADERS,
   STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE,
@@ -88,20 +93,117 @@ function parseRequestUrl(rawUrl: string): URL | null {
   }
 }
 
+function collectRequestSecrets(headers: Headers): string[] {
+  const secrets = new Set<string>();
+  for (const headerName of Object.values(KEY_HEADERS)) {
+    const raw = headers.get(headerName);
+    if (raw === null) {
+      continue;
+    }
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      secrets.add(raw);
+      secrets.add(trimmed);
+    }
+  }
+  return [...secrets];
+}
+
+function redactLogMeta(
+  meta: Record<string, unknown>,
+  secrets: readonly string[],
+): Record<string, unknown> {
+  const serialized = serializeRedactedJson(meta, secrets);
+  try {
+    const parsed: unknown = JSON.parse(serialized);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Fall through to wrapped redacted string
+  }
+  return { value: serialized };
+}
+
+function createRequestLogger(
+  baseLogger: Logger | undefined,
+  defaultLogger: Logger,
+  secrets: readonly string[],
+): Logger {
+  if (secrets.length === 0) {
+    return defaultLogger;
+  }
+  if (baseLogger === undefined) {
+    return createStderrLogger({ secrets });
+  }
+  const redactCall =
+    (method: keyof Logger): Logger[keyof Logger] =>
+    (message, meta) => {
+      const safeMessage = redactSecrets(message, secrets);
+      if (meta !== undefined) {
+        baseLogger[method](safeMessage, redactLogMeta(meta, secrets));
+        return;
+      }
+      baseLogger[method](safeMessage);
+    };
+  return {
+    debug: redactCall("debug"),
+    info: redactCall("info"),
+    warn: redactCall("warn"),
+    error: redactCall("error"),
+  };
+}
+
+function logInternalServerError(
+  logger: Logger,
+  message: string,
+  error: unknown,
+  secrets: readonly string[],
+): Response {
+  logger.error(message, {
+    error: redactSecrets(collectErrorMessages(error), secrets),
+  });
+  return jsonRpcErrorResponse(500, -32603, "Internal server error");
+}
+
 export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): WorkerHandler {
   const version = options.version ?? DEFAULT_VERSION;
   const now = options.now ?? Date.now;
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
   const rateLimiter = options.rateLimiter ?? new HostRateLimiter({ now });
-  const logger = options.logger ?? createStderrLogger();
+  const defaultLogger = options.logger ?? createStderrLogger();
 
   async function handleMcpPost(request: Request): Promise<Response> {
-    const requestConfig = resolveRequestConfig();
+    const requestSecrets = collectRequestSecrets(request.headers);
+    const requestLogger = createRequestLogger(options.logger, defaultLogger, requestSecrets);
+
+    let requestConfig: ServerConfig;
+    try {
+      requestConfig = resolveRequestConfig({
+        headers: request.headers,
+        url: request.url,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ConfigValidationError) {
+        const validationSecrets = [
+          ...requestSecrets,
+          ...requestSecrets.map((secret) => secret.toLowerCase()),
+        ];
+        return jsonRpcErrorResponse(400, -32602, redactSecrets(error.message, validationSecrets));
+      }
+      return logInternalServerError(
+        requestLogger,
+        "Unhandled error while resolving /mcp request config",
+        error,
+        requestSecrets,
+      );
+    }
+
     const mcpServer = createMcpServer(requestConfig, {
       version,
       cache,
       rateLimiter,
-      logger,
+      logger: requestLogger,
       now,
       ...(options.edgeCache !== undefined ? { edgeCache: options.edgeCache } : {}),
     });
@@ -115,10 +217,12 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
       const response = await transport.handleRequest(request);
       return withCorsHeaders(response);
     } catch (error: unknown) {
-      logger.error("Unhandled error while serving /mcp request", {
-        error: redactSecrets(collectErrorMessages(error)),
-      });
-      return jsonRpcErrorResponse(500, -32603, "Internal server error");
+      return logInternalServerError(
+        requestLogger,
+        "Unhandled error while serving /mcp request",
+        error,
+        requestSecrets,
+      );
     } finally {
       await Promise.allSettled([transport.close(), mcpServer.close()]);
     }
