@@ -7,7 +7,7 @@ import {
   type ServerConfig,
 } from "./core/config.js";
 import { collectErrorMessages } from "./core/errors.js";
-import { DEFAULT_VERSION } from "./core/http.js";
+import { DEFAULT_VERSION, PROJECT_REPO_URL } from "./core/http.js";
 import { createRedactingLogger, createStderrLogger, type Logger } from "./core/logger.js";
 import { HostRateLimiter } from "./core/rate-limiter.js";
 import { redactSecrets } from "./core/redact.js";
@@ -17,6 +17,11 @@ import {
   createMcpServer,
   summarizeServerTools,
 } from "./server.js";
+import {
+  buildDiscoveryDocument,
+  renderLandingPageHtml,
+  shouldServeHtml,
+} from "./worker-discovery.js";
 import {
   IpRateLimiter,
   cancelStreamQuietly,
@@ -32,6 +37,7 @@ export interface CreateWorkerHandlerOptions {
   edgeCache?: EdgeCache | null;
   maxBodyBytes?: number;
   version?: string;
+  docsUrl?: string;
   now?: () => number;
   logger?: Logger;
 }
@@ -77,6 +83,20 @@ function jsonResponse(
   return new Response(JSON.stringify(body), { status, headers });
 }
 
+function corsPreflightResponse(): Response {
+  return new Response(null, { status: 204, headers: buildCorsHeaders() });
+}
+
+function getOnlyGuardResponse(method: string): Response | null {
+  if (method === "OPTIONS") {
+    return corsPreflightResponse();
+  }
+  if (method !== "GET") {
+    return jsonResponse(405, { error: "Method Not Allowed" }, { Allow: "GET, OPTIONS" });
+  }
+  return null;
+}
+
 function jsonRpcErrorResponse(
   status: number,
   code: number,
@@ -115,6 +135,7 @@ type AdmittedMcpPostRequest =
 
 export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): WorkerHandler {
   const version = options.version ?? DEFAULT_VERSION;
+  const docsUrl = options.docsUrl ?? PROJECT_REPO_URL;
   const now = options.now ?? Date.now;
   const maxBodyBytes = normalizeMaxBodyBytes(options.maxBodyBytes);
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
@@ -252,12 +273,35 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
         return jsonResponse(400, { error: "Invalid request URL" });
       }
 
-      if (url.pathname === "/healthz") {
-        if (request.method === "OPTIONS") {
-          return new Response(null, { status: 204, headers: buildCorsHeaders() });
+      if (url.pathname === "/") {
+        const guard = getOnlyGuardResponse(request.method);
+        if (guard !== null) {
+          return guard;
         }
-        if (request.method !== "GET") {
-          return jsonResponse(405, { error: "Method Not Allowed" }, { Allow: "GET, OPTIONS" });
+        if (shouldServeHtml(request.headers.get("accept"))) {
+          return new Response(
+            renderLandingPageHtml({
+              origin: url.origin,
+              version,
+              docsUrl,
+              defaultTools: DEFAULT_ZERO_KEY_TOOL_COUNT,
+            }),
+            {
+              status: 200,
+              headers: buildCorsHeaders({
+                "Content-Type": "text/html; charset=utf-8",
+                Vary: "Accept",
+              }),
+            },
+          );
+        }
+        return jsonResponse(200, buildDiscoveryDocument({ version, docsUrl }), { Vary: "Accept" });
+      }
+
+      if (url.pathname === "/healthz") {
+        const guard = getOnlyGuardResponse(request.method);
+        if (guard !== null) {
+          return guard;
         }
         return jsonResponse(200, {
           status: "ok",
@@ -269,7 +313,7 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
 
       if (url.pathname === "/mcp") {
         if (request.method === "OPTIONS") {
-          return new Response(null, { status: 204, headers: buildCorsHeaders() });
+          return corsPreflightResponse();
         }
         if (request.method !== "POST") {
           return jsonRpcErrorResponse(405, -32000, STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE, {
