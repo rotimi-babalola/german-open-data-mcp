@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' && contains(github.workflow_ref, '/.github/workflows/ci.yml@') }}
 
 jobs:
   quality:
@@ -70,7 +70,7 @@ jobs:
 
   pr-hygiene:
     name: PR Size & Description Check (Advisory)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && contains(github.workflow_ref, '/.github/workflows/ci.yml@')
     runs-on: ubuntu-latest
 
     steps:

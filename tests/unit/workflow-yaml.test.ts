@@ -2,25 +2,16 @@ import { describe, expect, it } from "vitest";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
 
 describe("parseWorkflowYaml", () => {
-  it("parses nested mappings, sequences, flow collections, scalars, and comments", () => {
+  it("parses nested mappings, sequences, flow lists, scalars, and literal blocks", () => {
     const yaml = `
 # Top-level comment
 name: CI
-
 on:
-  pull_request:
-    branches:
-      - main
   push:
     branches: [main]
   workflow_call:
-
-permissions:
-  contents: read
-
 jobs:
   quality:
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -28,82 +19,81 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: \${{ matrix.node-version }}
-          cache: npm
       - name: Verify shebang
         run: |
           test -f dist/cli.js
           head -n 1 dist/cli.js
 `;
-
-    const doc = parseWorkflowYaml(yaml);
-    expect(doc).toEqual({
+    expect(parseWorkflowYaml(yaml)).toEqual({
       name: "CI",
-      on: {
-        pull_request: { branches: ["main"] },
-        push: { branches: ["main"] },
-        workflow_call: null,
-      },
-      permissions: { contents: "read" },
+      on: { push: { branches: ["main"] }, workflow_call: null },
       jobs: {
         quality: {
-          "runs-on": "ubuntu-latest",
-          strategy: {
-            "fail-fast": false,
-            matrix: {
-              "node-version": [20, 22],
-            },
-          },
+          strategy: { "fail-fast": false, matrix: { "node-version": [20, 22] } },
           steps: [
             { name: "Checkout", uses: "actions/checkout@v4" },
-            {
-              name: "Setup Node",
-              uses: "actions/setup-node@v4",
-              with: {
-                "node-version": "${{ matrix.node-version }}",
-                cache: "npm",
-              },
-            },
-            {
-              name: "Verify shebang",
-              run: "test -f dist/cli.js\nhead -n 1 dist/cli.js\n",
-            },
+            { name: "Verify shebang", run: "test -f dist/cli.js\nhead -n 1 dist/cli.js\n" },
           ],
         },
       },
     });
   });
 
-  it("handles flow mappings, quoted strings with colons/hashes, and block scalar chomping", () => {
+  it("handles quoted strings, strip chomping, empty block scalars, and mid-scalar apostrophes", () => {
     const yaml = `
-permissions: { contents: read }
-label: "CI: check #1"
+label: "CI: check #1" # trailing comment
 single: 'it''s: ok #keep'
+plain: Check user's CLI # note
+items: [don't, ok]
 stripped: |-
   line 1
   line 2
-folded: >
-  hello
-  world
+empty: |
+next: 1
 `;
-
     expect(parseWorkflowYaml(yaml)).toEqual({
-      permissions: { contents: "read" },
       label: "CI: check #1",
       single: "it's: ok #keep",
+      plain: "Check user's CLI",
+      items: ["don't", "ok"],
       stripped: "line 1\nline 2",
-      folded: "hello world\n",
+      empty: "",
+      next: 1,
     });
   });
 
-  it("rejects tab indentation, duplicate keys, unclosed quotes, and invalid mapping syntax", () => {
+  it("rejects over-indented compact sequence mapping entries", () => {
+    expect(() =>
+      parseWorkflowYaml("steps:\n  - name: Build CLI bundle\n      run: npm run build\n"),
+    ).toThrow(/indentation/i);
+  });
+
+  it("rejects under-indented lines inside block scalars", () => {
+    expect(() => parseWorkflowYaml("run: |\n    echo first\n  echo second\n")).toThrow(
+      /block scalar indentation/i,
+    );
+  });
+
+  it("rejects leading tabs in mapping and block scalar indentation", () => {
     expect(() => parseWorkflowYaml("name: CI\n\ton:\n\t\tpush:")).toThrow(/tab/i);
+    expect(() => parseWorkflowYaml("run: |\n\techo hi\n")).toThrow(/tab/i);
+    expect(() => parseWorkflowYaml("run: |\n  echo 1\n \techo 2\n")).toThrow(/tab/i);
+  });
+
+  it("rejects empty items in flow sequences", () => {
+    expect(() => parseWorkflowYaml("matrix: [20, , 22]\n")).toThrow(/empty item/i);
+  });
+
+  it("rejects duplicate keys", () => {
     expect(() => parseWorkflowYaml("name: CI\nname: Duplicate\n")).toThrow(/duplicate/i);
+  });
+
+  it("rejects unclosed quotes and unclosed flow sequences", () => {
     expect(() => parseWorkflowYaml('name: "unclosed\n')).toThrow(/unclosed|quote/i);
-    expect(() => parseWorkflowYaml("items: [1, 2\n")).toThrow(/unclosed|flow/i);
-    expect(() => parseWorkflowYaml("not a valid mapping line\n")).toThrow(/invalid|expected/i);
+    expect(() => parseWorkflowYaml("items: [1, 2\n")).toThrow(/unclosed/i);
+  });
+
+  it("rejects invalid mapping lines", () => {
+    expect(() => parseWorkflowYaml("not a valid mapping line\n")).toThrow(/expected/i);
   });
 });

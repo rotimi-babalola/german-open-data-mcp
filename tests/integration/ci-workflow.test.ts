@@ -3,285 +3,247 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as prettier from "prettier";
 import { describe, expect, it } from "vitest";
-import { parseWorkflowYaml, type YamlObject } from "../helpers/workflow-yaml.js";
+import { z } from "zod";
+import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, "../..");
 const ciWorkflowPath = resolve(repoRoot, ".github/workflows/ci.yml");
 const packageJsonPath = resolve(repoRoot, "package.json");
 
-interface PackageManifest {
-  engines?: Record<string, string>;
-  bin?: Record<string, string>;
-  scripts?: Record<string, string>;
-}
+const WorkflowStepSchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    uses: z.string().min(1).optional(),
+    run: z.string().optional(),
+    if: z.string().optional(),
+    with: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+    env: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+    "continue-on-error": z.boolean().optional(),
+  })
+  .strict();
 
-function loadPackageJson(): PackageManifest {
-  return JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest;
-}
+const WorkflowJobSchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    if: z.string().optional(),
+    "runs-on": z.string().min(1),
+    permissions: z.record(z.string()).optional(),
+    strategy: z
+      .object({
+        "fail-fast": z.boolean().optional(),
+        matrix: z.record(z.array(z.union([z.string(), z.number()]))),
+      })
+      .optional(),
+    steps: z.array(WorkflowStepSchema).min(1),
+  })
+  .strict();
 
-function extractNpmRunScripts(command: string): string[] {
-  const scripts: string[] = [];
-  const regex = /\bnpm\s+run\s+([A-Za-z0-9:_-]+)/g;
-  let match: RegExpExecArray | null = regex.exec(command);
-  while (match !== null) {
-    const scriptName = match[1];
-    if (scriptName) {
-      scripts.push(scriptName);
-    }
-    match = regex.exec(command);
-  }
-  return scripts;
-}
+const CiWorkflowSchema = z
+  .object({
+    name: z.string().min(1),
+    on: z.object({
+      pull_request: z.object({ branches: z.array(z.string()).min(1) }),
+      push: z.object({ branches: z.array(z.string()).min(1) }),
+      workflow_call: z.union([z.null(), z.record(z.unknown())]),
+    }),
+    permissions: z.record(z.string()),
+    concurrency: z.object({
+      group: z.string().min(1),
+      "cancel-in-progress": z.union([z.boolean(), z.string().min(1)]),
+    }),
+    jobs: z
+      .object({
+        quality: WorkflowJobSchema,
+        "pr-hygiene": WorkflowJobSchema,
+      })
+      .catchall(WorkflowJobSchema),
+  })
+  .strict();
 
-function loadCiWorkflow(): { raw: string; doc: YamlObject } {
+const PackageManifestSchema = z.object({
+  engines: z.record(z.string()).optional(),
+  bin: z.record(z.string()).optional(),
+  scripts: z.record(z.string()),
+});
+
+type CiWorkflow = z.infer<typeof CiWorkflowSchema>;
+
+function loadCiWorkflow(): { raw: string; doc: CiWorkflow } {
   const raw = readFileSync(ciWorkflowPath, "utf8");
-  const doc = parseWorkflowYaml(raw);
+  const doc = CiWorkflowSchema.parse(parseWorkflowYaml(raw));
   return { raw, doc };
 }
 
-function asObject(value: unknown, label: string): YamlObject {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`Expected ${label} to be a YAML mapping`);
-  }
-  return value as YamlObject;
-}
-
-function asArray(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) {
-    throw new Error(`Expected ${label} to be a YAML sequence`);
-  }
-  return value;
-}
-
-function getJobSteps(doc: YamlObject, jobId: string): YamlObject[] {
-  const jobs = asObject(doc.jobs, "jobs");
-  const job = asObject(jobs[jobId], `jobs.${jobId}`);
-  return asArray(job.steps, `jobs.${jobId}.steps`).map((step, index) =>
-    asObject(step, `jobs.${jobId}.steps[${String(index)}]`),
+function extractNpmRunScripts(command: string): string[] {
+  return Array.from(command.matchAll(/\bnpm\s+run\s+([A-Za-z0-9:_-]+)/g), (m) => m[1] ?? "").filter(
+    Boolean,
   );
 }
 
-function getStepRun(step: YamlObject): string {
-  return typeof step.run === "string" ? step.run : "";
-}
-
 describe(".github/workflows/ci.yml contract", () => {
-  it("parses cleanly and triggers on pull_request targeting main, push to main, and workflow_call", () => {
-    const { doc } = loadCiWorkflow();
-    const on = asObject(doc.on, "on");
+  it("passes Prettier YAML 1.2 syntax validation and defines PR, main push, and workflow_call triggers", async () => {
+    const { raw, doc } = loadCiWorkflow();
+    await expect(prettier.format(raw, { parser: "yaml" })).resolves.toBeTypeOf("string");
 
-    const pullRequest = asObject(on.pull_request, "on.pull_request");
-    expect(pullRequest.branches).toEqual(["main"]);
-
-    const push = asObject(on.push, "on.push");
-    expect(push.branches).toEqual(["main"]);
-
-    expect(Object.prototype.hasOwnProperty.call(on, "workflow_call")).toBe(true);
+    expect(doc.on.pull_request.branches).toEqual(["main"]);
+    expect(doc.on.push.branches).toEqual(["main"]);
+    expect(
+      doc.on.workflow_call === null ||
+        (typeof doc.on.workflow_call === "object" && !Array.isArray(doc.on.workflow_call)),
+    ).toBe(true);
   });
 
   it("declares least-privilege read-only contents permissions without job-level escalation", () => {
     const { doc } = loadCiWorkflow();
     expect(doc.permissions).toEqual({ contents: "read" });
 
-    const jobs = asObject(doc.jobs, "jobs");
-    for (const [jobId, jobValue] of Object.entries(jobs)) {
-      const job = asObject(jobValue, `jobs.${jobId}`);
+    for (const job of Object.values(doc.jobs)) {
       if (job.permissions !== undefined) {
         expect(job.permissions).toEqual({ contents: "read" });
       }
     }
   });
 
-  it("configures workflow+ref concurrency that cancels superseded PR runs without cancelling main or workflow_call runs", () => {
+  it("namespaces concurrency group for reusable callers and cancels only standalone non-main PR runs", () => {
     const { doc } = loadCiWorkflow();
-    const concurrency = asObject(doc.concurrency, "concurrency");
-
-    expect(typeof concurrency.group).toBe("string");
-    const group = concurrency.group as string;
-    expect(group).toContain("github.workflow");
-    expect(group).toContain("github.ref");
-
-    expect(typeof concurrency["cancel-in-progress"]).toBe("string");
-    const cancelExpr = concurrency["cancel-in-progress"] as string;
-    // Must explicitly restrict cancellation to pull_request runs and never cancel main or workflow_call
-    expect(cancelExpr).toContain("github.event_name == 'pull_request'");
-    expect(cancelExpr).toContain("github.ref != 'refs/heads/main'");
+    expect(doc.concurrency.group).toBe("ci-${{ github.workflow }}-${{ github.ref }}");
+    expect(doc.concurrency["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' && contains(github.workflow_ref, '/.github/workflows/ci.yml@') }}",
+    );
   });
 
   it("runs the quality job on ubuntu-latest with Node.js 20+ and npm caching enabled", () => {
     const { doc } = loadCiWorkflow();
-    const jobs = asObject(doc.jobs, "jobs");
-    const quality = asObject(jobs.quality, "jobs.quality");
+    const quality = doc.jobs.quality;
     expect(quality["runs-on"]).toBe("ubuntu-latest");
 
-    const steps = getJobSteps(doc, "quality");
-    const checkoutStep = steps.find(
-      (step) => typeof step.uses === "string" && step.uses.startsWith("actions/checkout@"),
-    );
+    const checkoutStep = quality.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
     expect(checkoutStep).toBeDefined();
 
-    const setupNodeStep = steps.find(
-      (step) => typeof step.uses === "string" && step.uses.startsWith("actions/setup-node@"),
+    const setupNodeStep = quality.steps.find((step) =>
+      step.uses?.startsWith("actions/setup-node@"),
     );
-    expect(setupNodeStep).toBeDefined();
+    expect(setupNodeStep?.with?.cache).toBe("npm");
 
-    const setupWith = asObject(setupNodeStep?.with, "setup-node.with");
-    expect(setupWith.cache).toBe("npm");
+    const configuredNode = setupNodeStep?.with?.["node-version"];
+    const nodeVersions =
+      typeof configuredNode === "number"
+        ? [configuredNode]
+        : typeof configuredNode === "string" && configuredNode.includes("matrix.node-version")
+          ? (quality.strategy?.matrix["node-version"] ?? []).map(Number)
+          : [];
 
-    const configuredNode = setupWith["node-version"];
-    if (typeof configuredNode === "number") {
-      expect(configuredNode).toBeGreaterThanOrEqual(20);
-    } else if (
-      typeof configuredNode === "string" &&
-      configuredNode.includes("matrix.node-version")
-    ) {
-      const strategy = asObject(quality.strategy, "jobs.quality.strategy");
-      const matrix = asObject(strategy.matrix, "jobs.quality.strategy.matrix");
-      const versions = asArray(matrix["node-version"], "matrix.node-version");
-      expect(versions.length).toBeGreaterThan(0);
-      for (const version of versions) {
-        const numeric = Number(version);
-        expect(Number.isFinite(numeric)).toBe(true);
-        expect(numeric).toBeGreaterThanOrEqual(20);
-      }
-      expect(versions.map(Number)).toContain(20);
-    } else {
-      throw new Error(`Unsupported setup-node node-version value: ${String(configuredNode)}`);
+    expect(nodeVersions.length).toBeGreaterThan(0);
+    for (const version of nodeVersions) {
+      expect(Number.isFinite(version) && version >= 20).toBe(true);
     }
+    expect(nodeVersions).toContain(20);
   });
 
-  it("executes all six mandatory quality gates in order with unconditional Wrangler dry-run", () => {
+  it("executes all mandatory quality gates unconditionally and in order", () => {
     const { doc } = loadCiWorkflow();
-    const steps = getJobSteps(doc, "quality");
-
-    const findStepIndex = (matcher: (run: string) => boolean): number =>
-      steps.findIndex((step) => matcher(getStepRun(step)));
-
-    const installIdx = findStepIndex((run) => /\bnpm ci\b/.test(run));
-    const lintIdx = findStepIndex((run) => /\bnpm run lint\b/.test(run));
-    const typecheckIdx = findStepIndex((run) => /\bnpm run typecheck\b/.test(run));
-    const coverageIdx = findStepIndex((run) => /\bnpm run test:coverage\b/.test(run));
-    const buildIdx = findStepIndex((run) => /\bnpm run build\b/.test(run));
-    const shebangIdx = findStepIndex(
+    const steps = doc.jobs.quality.steps;
+    const mandatoryGates: Array<(run: string) => boolean> = [
+      (run) => /\bnpm ci\b/.test(run),
+      (run) => /\bnpm run format:check\b/.test(run),
+      (run) => /\bnpm run lint\b/.test(run),
+      (run) => /\bnpm run typecheck\b/.test(run),
+      (run) => /\bnpm run test:coverage\b/.test(run),
+      (run) => /\bnpm run build\b/.test(run),
       (run) => run.includes("dist/cli.js") && run.includes("#!/usr/bin/env node"),
-    );
-    const wranglerIdx = findStepIndex((run) => /\bnpx wrangler deploy --dry-run\b/.test(run));
+      (run) => /\bnpx wrangler deploy --dry-run\b/.test(run),
+    ];
 
-    expect(installIdx).toBeGreaterThanOrEqual(0);
-    expect(lintIdx).toBeGreaterThan(installIdx);
-    expect(typecheckIdx).toBeGreaterThan(lintIdx);
-    expect(coverageIdx).toBeGreaterThan(typecheckIdx);
-    expect(buildIdx).toBeGreaterThan(coverageIdx);
-    expect(shebangIdx).toBeGreaterThanOrEqual(buildIdx);
-    expect(wranglerIdx).toBeGreaterThan(shebangIdx);
-
-    const wranglerStep = steps[wranglerIdx];
-    expect(wranglerStep?.if).toBeUndefined();
-
-    for (const idx of [
-      installIdx,
-      lintIdx,
-      typecheckIdx,
-      coverageIdx,
-      buildIdx,
-      shebangIdx,
-      wranglerIdx,
-    ]) {
+    let previousIdx = -1;
+    for (const matches of mandatoryGates) {
+      const idx = steps.findIndex((step) => matches(step.run ?? ""));
+      expect(idx).toBeGreaterThan(previousIdx);
+      expect(steps[idx]?.if).toBeUndefined();
       expect(steps[idx]?.["continue-on-error"]).not.toBe(true);
+      previousIdx = idx;
     }
   });
 
-  it("verifies dist/cli.js existence and #!/usr/bin/env node shebang in the workflow's actual check script", () => {
+  it("verifies dist/cli.js existence and #!/usr/bin/env node shebang via the workflow script", () => {
     const { doc } = loadCiWorkflow();
-    const steps = getJobSteps(doc, "quality");
-    const shebangStep = steps.find((step) => {
-      const run = getStepRun(step);
+    const shebangStep = doc.jobs.quality.steps.find((step) => {
+      const run = step.run ?? "";
       return run.includes("dist/cli.js") && run.includes("#!/usr/bin/env node");
     });
 
-    expect(shebangStep).toBeDefined();
-    const script = getStepRun(shebangStep!);
+    const script = shebangStep?.run;
+    if (typeof script !== "string") {
+      throw new Error("Expected quality job to include a CLI shebang check step");
+    }
 
     const workDir = mkdtempSync(join(tmpdir(), "ci-shebang-contract-"));
     try {
-      // Missing dist/cli.js must fail
-      const missingResult = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
-        cwd: workDir,
-        encoding: "utf8",
-      });
-      expect(missingResult.status).not.toBe(0);
+      const expectExit = (expectedStatus: number): void => {
+        const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
+          cwd: workDir,
+          encoding: "utf8",
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.status).toBe(expectedStatus);
+      };
 
-      // Wrong shebang must fail
+      expectExit(1);
+
       mkdirSync(join(workDir, "dist"), { recursive: true });
       writeFileSync(join(workDir, "dist/cli.js"), "console.log('no shebang');\n", "utf8");
-      const badShebangResult = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
-        cwd: workDir,
-        encoding: "utf8",
-      });
-      expect(badShebangResult.status).not.toBe(0);
+      expectExit(1);
 
-      // Valid #!/usr/bin/env node shebang must succeed
       writeFileSync(
         join(workDir, "dist/cli.js"),
         "#!/usr/bin/env node\nconsole.log('ok');\n",
         "utf8",
       );
-      const validResult = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
-        cwd: workDir,
-        encoding: "utf8",
-      });
-      expect(validResult.status).toBe(0);
+      expectExit(0);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
   });
 
-  it("keeps formatting check in quality and restricts pr-hygiene to pull_request events", () => {
+  it("restricts pr-hygiene to standalone pull_request runs and keeps quality PR-payload-free", () => {
     const { doc } = loadCiWorkflow();
-    const qualitySteps = getJobSteps(doc, "quality");
-    expect(qualitySteps.some((step) => /\bnpm run format:check\b/.test(getStepRun(step)))).toBe(
-      true,
+    const prHygiene = doc.jobs["pr-hygiene"];
+
+    expect(prHygiene.if).toBe(
+      "github.event_name == 'pull_request' && contains(github.workflow_ref, '/.github/workflows/ci.yml@')",
     );
-
-    const jobs = asObject(doc.jobs, "jobs");
-    const prHygiene = asObject(jobs["pr-hygiene"], "jobs.pr-hygiene");
-    expect(prHygiene.if).toBe("github.event_name == 'pull_request'");
     expect(prHygiene["runs-on"]).toBe("ubuntu-latest");
-
-    // Ensure the reusable quality job makes no PR-only payload assumptions
-    expect(JSON.stringify(jobs.quality)).not.toContain("github.event.pull_request");
+    expect(JSON.stringify(doc.jobs.quality)).not.toContain("github.event.pull_request");
   });
 
-  it("requires zero Cloudflare or third-party secrets so fork PRs and workflow_call run safely", () => {
+  it("requires zero secrets so fork PRs and workflow_call callers run safely", () => {
     const { raw } = loadCiWorkflow();
-
     expect(raw).not.toMatch(/\bsecrets\./);
-    expect(raw).not.toContain("CLOUDFLARE_API_TOKEN");
-    expect(raw).not.toContain("CLOUDFLARE_ACCOUNT_ID");
-    expect(raw).not.toContain("TANKERKOENIG_API_KEY");
-    expect(raw).not.toContain("BUNDESTAG_DIP_API_KEY");
-    expect(raw).not.toContain("LOBBYREGISTER_API_KEY");
+    for (const secretName of [
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "TANKERKOENIG_API_KEY",
+      "BUNDESTAG_DIP_API_KEY",
+      "LOBBYREGISTER_API_KEY",
+    ]) {
+      expect(raw).not.toContain(secretName);
+    }
   });
 
   it("references only npm scripts defined in package.json and matches CLI bin and Node engine floor", () => {
     const { doc } = loadCiWorkflow();
-    const pkg = loadPackageJson();
-    const scripts = pkg.scripts ?? {};
-    const jobs = asObject(doc.jobs, "jobs");
+    const pkg = PackageManifestSchema.parse(JSON.parse(readFileSync(packageJsonPath, "utf8")));
 
-    const invokedScripts: string[] = [];
-    for (const jobId of Object.keys(jobs)) {
-      for (const step of getJobSteps(doc, jobId)) {
-        invokedScripts.push(...extractNpmRunScripts(getStepRun(step)));
-      }
-    }
+    const invokedScripts = Object.values(doc.jobs).flatMap((job) =>
+      job.steps.flatMap((step) => extractNpmRunScripts(step.run ?? "")),
+    );
 
     expect(invokedScripts.length).toBeGreaterThanOrEqual(5);
     for (const scriptName of invokedScripts) {
       expect(
-        Object.prototype.hasOwnProperty.call(scripts, scriptName),
+        Object.prototype.hasOwnProperty.call(pkg.scripts, scriptName),
         `Expected package.json scripts to define "${scriptName}"`,
       ).toBe(true);
     }
