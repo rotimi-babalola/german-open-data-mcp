@@ -217,17 +217,71 @@ describe("built CLI & package script boundary", () => {
     expect(runResult.stderr).toContain("--help");
   });
 
-  it("fails cleanly to stderr with exit 1 and zero stdout when --transport http is passed", () => {
-    const runResult = spawnSync(process.execPath, [distCliPath, "--transport", "http"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
+  it.each(["SIGINT", "SIGTERM"] as const)(
+    "launches local HTTP server via compiled binary (--transport http --port 0), serves /healthz with zero stdout, and exits 0 cleanly on %s",
+    async (signal) => {
+      const child = spawn(
+        process.execPath,
+        [distCliPath, "--transport", "http", "--port", "0", "--host", "127.0.0.1"],
+        {
+          cwd: repoRoot,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
 
-    expect(runResult.error).toBeUndefined();
-    expect(runResult.status).toBe(1);
-    expect(runResult.stdout).toBe("");
-    expect(runResult.stderr).toContain("http");
-  });
+      const stdoutChunks: string[] = [];
+      const stderrChunks: string[] = [];
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => stdoutChunks.push(chunk));
+
+      try {
+        const baseUrl = await new Promise<string>((resolveUrl, rejectUrl) => {
+          const onEarlyExit = (code: number | null, exitSignal: NodeJS.Signals | null) => {
+            rejectUrl(
+              new Error(
+                `HTTP CLI exited before listening (code=${String(code)}, signal=${String(exitSignal)}): ${stderrChunks.join("")}`,
+              ),
+            );
+          };
+          child.once("error", rejectUrl);
+          child.once("exit", onEarlyExit);
+          child.stderr.on("data", (chunk: string) => {
+            stderrChunks.push(chunk);
+            const match = stderrChunks.join("").match(/http:\/\/127\.0\.0\.1:(\d+)\/mcp/);
+            if (match) {
+              child.off("exit", onEarlyExit);
+              resolveUrl(`http://127.0.0.1:${match[1]}`);
+            }
+          });
+        });
+
+        const healthz = await fetch(`${baseUrl}/healthz`);
+        expect(healthz.status).toBe(200);
+        expect(await healthz.json()).toEqual({
+          status: "ok",
+          version: DEFAULT_VERSION,
+          tools: 16,
+        });
+
+        const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+          (resolveExit) => {
+            child.once("exit", (code, exitSignal) => resolveExit({ code, signal: exitSignal }));
+          },
+        );
+
+        child.kill(signal);
+        const exitResult = await exitPromise;
+
+        expect(exitResult).toEqual({ code: 0, signal: null });
+        expect(stdoutChunks.join("")).toBe("");
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      }
+    },
+  );
 
   it.each([
     ["explicit .js path", "explicit"],

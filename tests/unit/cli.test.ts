@@ -167,13 +167,108 @@ describe("CLI runner (runCli)", () => {
     expect(harness.getStderr()).toContain("--help");
   });
 
-  it("fails cleanly to stderr with exit 1 and zero stdout when --transport http is selected", async () => {
+  it.each([
+    [
+      "CLI flags (--transport http --port 0 --host 127.0.0.1)",
+      ["--transport", "http", "--port", "0", "--host", "127.0.0.1"],
+      {},
+    ],
+    [
+      "env vars (DE_MCP_TRANSPORT=http, DE_MCP_PORT=0)",
+      [],
+      { DE_MCP_TRANSPORT: "http", DE_MCP_PORT: "0" },
+    ],
+  ])(
+    "launches the local HTTP server via %s, serves /healthz with zero stdout, and exits 0 cleanly on SIGINT/SIGTERM",
+    async (_label, argv, env) => {
+      const harness = createTestIo();
+      const runPromise = runCli({ argv, env, io: harness.io });
+
+      await vi.waitFor(() => {
+        expect(harness.getStderr()).toContain("/mcp");
+      });
+
+      const match = harness.getStderr().match(/http:\/\/127\.0\.0\.1:(\d+)\/mcp/);
+      expect(match).not.toBeNull();
+      const baseUrl = `http://127.0.0.1:${match![1]}`;
+
+      const healthz = await fetch(`${baseUrl}/healthz`);
+      expect(healthz.status).toBe(200);
+      expect(await healthz.json()).toEqual({
+        status: "ok",
+        version: DEFAULT_VERSION,
+        tools: 16,
+      });
+
+      harness.signalTarget.emit("SIGINT");
+      harness.signalTarget.emit("SIGTERM");
+
+      expect(await runPromise).toBe(0);
+      expect(harness.getStdout()).toBe("");
+      expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+      expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+    },
+  );
+
+  it("redacts active secrets on HTTP startup failure and cleans up signal listeners", async () => {
+    const secret = "tk-http-startup-secret-404";
     const harness = createTestIo();
-    const exitCode = await runCli({ argv: ["--transport", "http"], env: {}, io: harness.io });
+
+    const exitCode = await runCli({
+      argv: ["--transport", "http", "--port", "0"],
+      env: { TANKERKOENIG_API_KEY: secret },
+      io: harness.io,
+      startHttp: async () => {
+        throw new Error(`Bind failed with ${secret}`);
+      },
+    });
 
     expect(exitCode).toBe(1);
     expect(harness.getStdout()).toBe("");
-    expect(harness.getStderr()).toContain("http");
+    expect(harness.getStderr()).toContain("Error:");
+    expect(harness.getStderr()).toContain("[REDACTED]");
+    expect(harness.getStderr()).not.toContain(secret);
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
+  });
+
+  it("shuts down HTTP server cleanly once startup resolves if a signal fires during bind", async () => {
+    const harness = createTestIo();
+    const closeSpy = vi.fn(async () => {});
+    let resolveBind!: () => void;
+    const bindPending = new Promise<void>((resolve) => {
+      resolveBind = resolve;
+    });
+    let bindStarted = false;
+
+    const runPromise = runCli({
+      argv: ["--transport", "http", "--port", "0"],
+      env: {},
+      io: harness.io,
+      startHttp: async () => {
+        bindStarted = true;
+        await bindPending;
+        return {
+          url: "http://127.0.0.1:43210",
+          close: closeSpy,
+        };
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(bindStarted).toBe(true);
+    });
+
+    harness.signalTarget.emit("SIGTERM");
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    resolveBind();
+
+    expect(await runPromise).toBe(0);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(harness.getStdout()).toBe("");
+    expect(harness.signalTarget.listenerCount("SIGINT")).toBe(0);
+    expect(harness.signalTarget.listenerCount("SIGTERM")).toBe(0);
   });
 
   it("connects McpServer over StdioServerTransport, responds to MCP initialize on stdout, and exits 0 on stdin EOF", async () => {

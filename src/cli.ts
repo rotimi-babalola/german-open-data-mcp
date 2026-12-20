@@ -17,7 +17,18 @@ import {
 import { collectErrorMessages } from "./core/errors.js";
 import { DEFAULT_VERSION } from "./core/http.js";
 import { redactSecrets } from "./core/redact.js";
+import {
+  startHttpServer,
+  type StartHttpServerOptions,
+  type StartedHttpServer,
+} from "./cli/http-server.js";
 import { SERVER_NAME, createMcpServer } from "./server.js";
+
+export {
+  startHttpServer,
+  type StartHttpServerOptions,
+  type StartedHttpServer,
+} from "./cli/http-server.js";
 
 const EXTENSION_CANDIDATES = ["", ".js", ".mjs", ".cjs", ".ts"] as const;
 
@@ -43,12 +54,20 @@ export type CliServerFactory = (
   options: { edgeCache: null; version: string },
 ) => ConnectableMcpServer;
 
+export type RunningHttpServer = Pick<StartedHttpServer, "url" | "close">;
+
+export type CliHttpServerLauncher = (
+  config: ServerConfig,
+  options?: StartHttpServerOptions,
+) => Promise<RunningHttpServer>;
+
 export interface RunCliOptions {
   argv?: readonly string[];
   env?: EnvRecord;
   io?: CliIo;
   version?: string;
   createServer?: CliServerFactory;
+  startHttp?: CliHttpServerLauncher;
 }
 
 function tryRealpath(filePath: string): string | null {
@@ -201,6 +220,56 @@ async function runStdioServer(
   }
 }
 
+async function runHttpServer(
+  config: ServerConfig,
+  options: {
+    stderr: Writable;
+    signalTarget: SignalTarget;
+    version: string;
+    activeSecrets: readonly string[];
+    startHttp: CliHttpServerLauncher;
+  },
+): Promise<void> {
+  const { stderr, signalTarget, version, activeSecrets, startHttp } = options;
+
+  let shutdownRequested = false;
+  let triggerShutdown!: () => void;
+  const shutdownTriggered = new Promise<void>((resolve) => {
+    triggerShutdown = () => {
+      shutdownRequested = true;
+      resolve();
+    };
+  });
+
+  const cleanupListeners = (): void => {
+    signalTarget.off("SIGINT", triggerShutdown);
+    signalTarget.off("SIGTERM", triggerShutdown);
+  };
+
+  signalTarget.on("SIGINT", triggerShutdown);
+  signalTarget.on("SIGTERM", triggerShutdown);
+
+  let started: RunningHttpServer | undefined;
+  try {
+    started = await startHttp(config, { version });
+    stderr.write(
+      `${SERVER_NAME} v${version} listening on ${started.url}/mcp (health: ${started.url}/healthz)\n`,
+    );
+    if (!shutdownRequested) {
+      await shutdownTriggered;
+    }
+  } finally {
+    cleanupListeners();
+    if (started !== undefined) {
+      try {
+        await started.close();
+      } catch (error: unknown) {
+        writeRedactedError(stderr, error, activeSecrets, { prefix: "Error during shutdown" });
+      }
+    }
+  }
+}
+
 export async function runCli(options: RunCliOptions = {}): Promise<number> {
   const argv = options.argv ?? process.argv.slice(2);
   const env = options.env ?? process.env;
@@ -210,6 +279,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<number> {
   const signalTarget = options.io?.signalTarget ?? process;
   const version = options.version ?? DEFAULT_VERSION;
   const createServer = options.createServer ?? createMcpServer;
+  const startHttp = options.startHttp ?? startHttpServer;
   const activeSecrets = collectEnvSecrets(env);
 
   let parsed: CliParseResult;
@@ -232,23 +302,26 @@ export async function runCli(options: RunCliOptions = {}): Promise<number> {
     return 0;
   }
 
-  if (parsed.config.transport === "http") {
-    stderr.write(
-      'Error: Local Streamable HTTP transport ("http") is not yet available in this build.\n',
-    );
-    return 1;
-  }
-
   try {
-    await runStdioServer(parsed.config, {
-      stdin,
-      stdout,
-      stderr,
-      signalTarget,
-      version,
-      activeSecrets,
-      createServer,
-    });
+    if (parsed.config.transport === "http") {
+      await runHttpServer(parsed.config, {
+        stderr,
+        signalTarget,
+        version,
+        activeSecrets,
+        startHttp,
+      });
+    } else {
+      await runStdioServer(parsed.config, {
+        stdin,
+        stdout,
+        stderr,
+        signalTarget,
+        version,
+        activeSecrets,
+        createServer,
+      });
+    }
     return 0;
   } catch (error: unknown) {
     writeRedactedError(stderr, error, activeSecrets);
