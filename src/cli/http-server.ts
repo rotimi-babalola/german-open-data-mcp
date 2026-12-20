@@ -4,7 +4,6 @@ import { TtlLruCache, type CachedJsonEnvelope } from "../core/cache.js";
 import {
   ConfigValidationError,
   KEY_HEADERS,
-  PACKS_HEADER,
   resolveRequestConfig,
   type ServerConfig,
 } from "../core/config.js";
@@ -14,23 +13,14 @@ import { createStderrLogger, type Logger } from "../core/logger.js";
 import { HostRateLimiter } from "../core/rate-limiter.js";
 import { redactSecrets } from "../core/redact.js";
 import { collectActiveSecrets } from "../core/registry.js";
-import { assembleMcpServer, createMcpServer } from "../server.js";
+import {
+  MCP_CORS_HEADERS,
+  STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE,
+  createMcpServer,
+  summarizeServerTools,
+} from "../server.js";
 
 export const MAX_HTTP_BODY_BYTES = 65_536;
-
-export const MCP_CORS_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": [
-    "Content-Type",
-    "Accept",
-    "Mcp-Session-Id",
-    "MCP-Protocol-Version",
-    ...Object.values(KEY_HEADERS),
-    PACKS_HEADER,
-  ].join(", "),
-  "Access-Control-Expose-Headers": "Mcp-Session-Id",
-});
 
 export interface StartHttpServerOptions {
   version?: string;
@@ -255,16 +245,10 @@ async function handleMcpRequest(
   }
 
   if (req.method !== "POST") {
-    writeJsonRpcError(
-      res,
-      405,
-      -32000,
-      "Method not allowed: server runs in stateless Streamable HTTP mode. Use POST /mcp.",
-      {
-        ...MCP_CORS_HEADERS,
-        Allow: "POST, OPTIONS",
-      },
-    );
+    writeJsonRpcError(res, 405, -32000, STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE, {
+      ...MCP_CORS_HEADERS,
+      Allow: "POST, OPTIONS",
+    });
     return;
   }
 
@@ -371,12 +355,7 @@ export async function startHttpServer(
   const baseSecrets = collectActiveSecrets(config.keys);
   const logger = createStderrLogger({ secrets: baseSecrets });
 
-  const baseToolCount = assembleMcpServer(config, {
-    version,
-    cache,
-    rateLimiter,
-    edgeCache: null,
-  }).summary.registeredTools.length;
+  const baseToolCount = summarizeServerTools(config).registeredTools.length;
 
   const server = createServer((req, res) => {
     const pathname = resolvePathname(req.url);

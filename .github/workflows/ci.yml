@@ -51,7 +51,7 @@ jobs:
         run: npm run build
 
       - name: Wrangler bundle dry-run
-        if: hashFiles('wrangler.jsonc', 'wrangler.json', 'wrangler.toml') != ''
+        if: matrix.node-version == 22 && hashFiles('wrangler.jsonc', 'wrangler.json', 'wrangler.toml') != ''
         run: npx wrangler deploy --dry-run
 
   pr-hygiene:
