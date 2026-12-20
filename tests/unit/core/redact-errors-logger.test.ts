@@ -7,10 +7,11 @@ import {
   getTimeoutErrorName,
   isTimeoutError,
 } from "../../../src/core/errors.js";
-import { createStderrLogger } from "../../../src/core/logger.js";
+import { createRedactingLogger, createStderrLogger } from "../../../src/core/logger.js";
 import {
   isSensitiveHeader,
   redactHeaders,
+  redactRecord,
   redactSecrets,
   scrubZodError,
   serializeRedactedJson,
@@ -197,10 +198,71 @@ describe("redactHeaders and serializeRedactedJson", () => {
     });
   });
 
-  it("falls back safely when serializing circular objects", () => {
-    const circular: Record<string, unknown> = { note: "circular" };
+  it("falls back safely when serializing circular objects while preserving sibling keys", () => {
+    const circular: Record<string, unknown> = { note: "circular", secret: "apikey=circ-123" };
     circular["self"] = circular;
-    expect(typeof serializeRedactedJson(circular)).toBe("string");
+    const serialized = serializeRedactedJson(circular);
+    expect(serialized).not.toContain("circ-123");
+    expect(JSON.parse(serialized)).toEqual({
+      note: "circular",
+      secret: "apikey=[REDACTED]",
+      self: "[Circular]",
+    });
+  });
+
+  it("redacts object keys, Errors, URLs, BigInt, sensitive headers, and circular references in redactRecord and serializeRedactedJson", () => {
+    const secret = "Key-ObjectSecret-42";
+    const shared = { ok: true };
+    const errWithCause = Object.assign(
+      new Error(`Boom with ${secret}`, { cause: new Error("https://api.test/?apikey=cause-99") }),
+      { [secret]: "prop-val", "X-Tankerkoenig-Api-Key": "hdr-leak" },
+    );
+    const createdAt = new Date("2026-03-15T10:00:00.000Z");
+    const input: Record<string, unknown> = {
+      [secret]: `value-${secret}`,
+      Authorization: "Bearer auth-secret",
+      nested: { [secret]: "nested-val" },
+      error: errWithCause,
+      endpoint: new URL("https://api.test/v1?apikey=url-secret-1&ok=1"),
+      count: 42n,
+      createdAt,
+      first: shared,
+      second: shared,
+    };
+    input["self"] = input;
+
+    const redacted = redactRecord(input, [secret]);
+    expect(redacted["[REDACTED]"]).toBe("value-[REDACTED]");
+    expect(redacted[secret]).toBeUndefined();
+    expect(redacted["Authorization"]).toBe("[REDACTED]");
+    expect(redacted["nested"]).toEqual({ "[REDACTED]": "nested-val" });
+    expect(redacted["error"]).toEqual({
+      name: "Error",
+      message: "Boom with [REDACTED]",
+      cause: {
+        name: "Error",
+        message: "https://api.test/?apikey=[REDACTED]",
+      },
+      "[REDACTED]": "prop-val",
+      "X-Tankerkoenig-Api-Key": "[REDACTED]",
+    });
+    expect(redacted["endpoint"]).toBe("https://api.test/v1?apikey=[REDACTED]&ok=1");
+    expect(redacted["count"]).toBe(42n);
+    expect(redacted["createdAt"]).toBe(createdAt);
+    expect(redacted["first"]).toEqual({ ok: true });
+    expect(redacted["second"]).toEqual({ ok: true });
+    expect(redacted["self"]).toBe("[Circular]");
+
+    const serialized = serializeRedactedJson(input, [secret]);
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain("auth-secret");
+    expect(serialized).not.toContain("cause-99");
+    expect(serialized).not.toContain("hdr-leak");
+    expect(serialized).not.toContain("url-secret-1");
+    const parsed = JSON.parse(serialized) as Record<string, unknown>;
+    expect(parsed["count"]).toBe("42");
+    expect(parsed["[REDACTED]"]).toBe("value-[REDACTED]");
+    expect(parsed["self"]).toBe("[Circular]");
   });
 });
 
@@ -316,5 +378,60 @@ describe("createStderrLogger", () => {
       logSpy.mockRestore();
       stdoutSpy.mockRestore();
     }
+  });
+});
+
+describe("createRedactingLogger", () => {
+  it("always redacts sensitive patterns on custom loggers even when secrets is empty or omitted", () => {
+    const base = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const wrapped = createRedactingLogger(base, []);
+
+    wrapped.info("GET https://api.test/v1?apikey=pattern-query-1", {
+      Authorization: "Bearer pattern-bearer-2",
+      detail: "X-Tankerkoenig-Api-Key: pattern-header-3",
+      count: 7n,
+    });
+    wrapped.warn("No meta warning with api_key=pattern-warn-4");
+
+    expect(base.info).toHaveBeenCalledWith("GET https://api.test/v1?apikey=[REDACTED]", {
+      Authorization: "[REDACTED]",
+      detail: "X-Tankerkoenig-Api-Key: [REDACTED]",
+      count: 7n,
+    });
+    expect(base.warn).toHaveBeenCalledWith("No meta warning with api_key=[REDACTED]");
+  });
+
+  it("redacts explicit secrets from messages, object keys, Errors, and circular meta across all log levels", () => {
+    const secret = "CustomLoggerSecret-99";
+    const base = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const wrapped = createRedactingLogger(base, [secret]);
+    const circular: Record<string, unknown> = {
+      [secret]: `hit-${secret}`,
+      err: new Error(`Failed for ${secret}`),
+    };
+    circular["self"] = circular;
+
+    wrapped.debug(`debug ${secret}`);
+    wrapped.error(`error ${secret}`, circular);
+
+    expect(base.debug).toHaveBeenCalledWith("debug [REDACTED]");
+    expect(base.error).toHaveBeenCalledWith("error [REDACTED]", {
+      "[REDACTED]": "hit-[REDACTED]",
+      err: {
+        name: "Error",
+        message: "Failed for [REDACTED]",
+      },
+      self: "[Circular]",
+    });
   });
 });

@@ -61,6 +61,10 @@ export interface ResolveRequestConfigInput {
 
 const VALID_PACK_SET = new Set<string>(ALL_PACK_NAMES);
 
+const KEY_HEADER_LOWER_SET = new Set<string>(
+  Object.values(KEY_HEADERS).map((name) => name.toLowerCase()),
+);
+
 function normalizeOptionalString(value: string | null | undefined): string | undefined {
   if (typeof value !== "string") {
     return undefined;
@@ -112,32 +116,77 @@ function readQueryParam(url: URL | string | undefined, param: string): string | 
   return values.length === 0 ? undefined : values.join(",");
 }
 
+export function collectHeaderSecrets(headers: HeadersInput | undefined): string[] {
+  if (!headers) {
+    return [];
+  }
+  const secrets = new Set<string>();
+  const addSecret = (raw: string): void => {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      secrets.add(raw);
+      secrets.add(trimmed);
+    }
+  };
+
+  if (typeof (headers as { get?: unknown }).get === "function") {
+    const getter = headers as { get(name: string): string | null };
+    for (const headerName of Object.values(KEY_HEADERS)) {
+      const raw = getter.get(headerName);
+      if (raw !== null) {
+        addSecret(raw);
+      }
+    }
+    return [...secrets];
+  }
+
+  for (const [key, rawValue] of Object.entries(headers)) {
+    if (!KEY_HEADER_LOWER_SET.has(key.toLowerCase())) {
+      continue;
+    }
+    if (Array.isArray(rawValue)) {
+      for (const item of rawValue) {
+        if (typeof item === "string") {
+          addSecret(item);
+        }
+      }
+      if (rawValue.length > 1) {
+        addSecret(rawValue.join(","));
+      }
+    } else if (typeof rawValue === "string") {
+      addSecret(rawValue);
+    }
+  }
+  return [...secrets];
+}
+
 export function parsePacksList(raw: string): Set<PackName> {
-  const tokens = raw
+  const rawTokens = raw
     .split(",")
-    .map((part) => part.trim().toLowerCase())
+    .map((part) => part.trim())
     .filter((part) => part.length > 0);
 
-  if (tokens.length === 0) {
+  if (rawTokens.length === 0) {
     throw new ConfigValidationError(
       `Pack list cannot be empty. Valid packs: ${ALL_PACK_NAMES.join(", ")}, or "all".`,
     );
   }
 
   const result = new Set<PackName>();
-  for (const token of tokens) {
-    if (token === "all") {
+  for (const rawToken of rawTokens) {
+    const normalized = rawToken.toLowerCase();
+    if (normalized === "all") {
       for (const pack of ALL_PACK_NAMES) {
         result.add(pack);
       }
       continue;
     }
-    if (!VALID_PACK_SET.has(token)) {
+    if (!VALID_PACK_SET.has(normalized)) {
       throw new ConfigValidationError(
-        `Unknown pack "${token}". Valid packs: ${ALL_PACK_NAMES.join(", ")}, or "all".`,
+        `Unknown pack "${rawToken}". Valid packs: ${ALL_PACK_NAMES.join(", ")}, or "all".`,
       );
     }
-    result.add(token as PackName);
+    result.add(normalized as PackName);
   }
 
   return result;

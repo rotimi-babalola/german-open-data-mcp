@@ -9,7 +9,8 @@
     "src/**/*.ts",
     "src/types/worker-configuration.d.ts",
     "tests/helpers/web-test-helpers.ts",
-    "tests/integration/worker.test.ts"
+    "tests/helpers/worker-test-harness.ts",
+    "tests/integration/worker*.test.ts"
   ],
   "exclude": ["src/cli.ts", "src/cli/**/*.ts"]
 }

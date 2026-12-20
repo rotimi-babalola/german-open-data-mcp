@@ -81,16 +81,11 @@ export function redactHeaders(headers: Readonly<Record<string, string>>): Record
 }
 
 export function serializeRedactedJson(value: unknown, extraSecrets?: readonly string[]): string {
+  const redacted = redactUnknownValue(value, extraSecrets, new WeakSet<object>());
   try {
-    const serialized = JSON.stringify(value, (key, val: unknown) => {
-      if (key.length > 0 && isSensitiveHeader(key)) {
-        return REDACTED;
-      }
-      if (typeof val === "string") {
-        return redactSecrets(val, extraSecrets);
-      }
-      return val;
-    });
+    const serialized = JSON.stringify(redacted, (_key, val: unknown) =>
+      typeof val === "bigint" ? val.toString() : val,
+    );
     return serialized ?? "null";
   } catch {
     return redactSecrets(String(value), extraSecrets);
@@ -108,28 +103,73 @@ function redactUnknownValue(
   if (value instanceof ZodError) {
     return scrubZodError(value, secrets, seen);
   }
+  if (value instanceof Date || value instanceof RegExp) {
+    return value;
+  }
+  if (value instanceof URL) {
+    return redactSecrets(value.href, secrets);
+  }
+  if (value instanceof Error) {
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    try {
+      const sanitized: Record<string, unknown> = {
+        name: redactSecrets(value.name, secrets),
+        message: redactSecrets(value.message, secrets),
+      };
+      if ("cause" in value && value.cause !== undefined) {
+        sanitized["cause"] = redactUnknownValue(value.cause, secrets, seen);
+      }
+      for (const [key, val] of Object.entries(value as unknown as Record<string, unknown>)) {
+        const safeKey = redactSecrets(key, secrets);
+        sanitized[safeKey] = isSensitiveHeader(key)
+          ? REDACTED
+          : redactUnknownValue(val, secrets, seen);
+      }
+      return sanitized;
+    } finally {
+      seen.delete(value);
+    }
+  }
   if (Array.isArray(value)) {
     if (seen.has(value)) {
       return "[Circular]";
     }
     seen.add(value);
-    return value.map((item) => redactUnknownValue(item, secrets, seen));
+    try {
+      return value.map((item) => redactUnknownValue(item, secrets, seen));
+    } finally {
+      seen.delete(value);
+    }
   }
   if (value !== null && typeof value === "object") {
     if (seen.has(value)) {
       return "[Circular]";
     }
     seen.add(value);
-    const sanitized: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      const safeKey = redactSecrets(key, secrets);
-      sanitized[safeKey] = isSensitiveHeader(key)
-        ? REDACTED
-        : redactUnknownValue(val, secrets, seen);
+    try {
+      const sanitized: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+        const safeKey = redactSecrets(key, secrets);
+        sanitized[safeKey] = isSensitiveHeader(key)
+          ? REDACTED
+          : redactUnknownValue(val, secrets, seen);
+      }
+      return sanitized;
+    } finally {
+      seen.delete(value);
     }
-    return sanitized;
   }
   return value;
+}
+
+export function redactRecord(
+  record: Readonly<Record<string, unknown>>,
+  extraSecrets?: readonly string[],
+): Record<string, unknown> {
+  return redactUnknownValue(record, extraSecrets, new WeakSet<object>()) as Record<string, unknown>;
 }
 
 function scrubZodIssue(

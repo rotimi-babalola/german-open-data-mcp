@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_PACK_NAMES,
   ConfigValidationError,
+  collectHeaderSecrets,
   parseCliConfig,
+  parsePacksList,
   resolveRequestConfig,
 } from "../../../src/core/config.js";
 
@@ -89,6 +91,46 @@ describe("resolveRequestConfig", () => {
     );
 
     expect(() => resolveRequestConfig({ url: "http://[invalid" })).toThrow(ConfigValidationError);
+  });
+
+  it("preserves original casing of unknown pack names in ConfigValidationError while matching valid packs case-insensitively", () => {
+    expect([...parsePacksList("GEO, Mobility")]).toEqual(["geo", "mobility"]);
+    expect(() => parsePacksList("geo, MixedCaseUnknown")).toThrow(
+      'Unknown pack "MixedCaseUnknown".',
+    );
+  });
+
+  it("collects raw and trimmed API key header values from Headers and plain records while ignoring blanks", () => {
+    expect(collectHeaderSecrets(undefined)).toEqual([]);
+
+    const webHeaders = new Headers({
+      "x-tankerkoenig-api-key": "  tk-web-secret  ",
+      "X-BUNDESTAG-DIP-API-KEY": "dip-web-secret",
+      "X-Lobbyregister-Api-Key": "   ",
+      "X-Unrelated-Header": "not-a-secret",
+    });
+    expect(collectHeaderSecrets(webHeaders)).toEqual(
+      expect.arrayContaining(["tk-web-secret", "dip-web-secret"]),
+    );
+    expect(collectHeaderSecrets(webHeaders)).not.toContain("not-a-secret");
+
+    const recordSecrets = collectHeaderSecrets({
+      "x-tankerkoenig-api-key": "  tk-rec-1  ",
+      "X-Bundestag-Dip-Api-Key": ["dip-arr-1", "  dip-arr-2  "],
+      "X-Lobbyregister-Api-Key": "   ",
+      "X-Other": "ignored",
+    });
+    expect(recordSecrets).toEqual(
+      expect.arrayContaining([
+        "  tk-rec-1  ",
+        "tk-rec-1",
+        "dip-arr-1",
+        "  dip-arr-2  ",
+        "dip-arr-2",
+        "dip-arr-1,  dip-arr-2  ",
+      ]),
+    );
+    expect(recordSecrets).not.toContain("ignored");
   });
 
   it("supports repeated ?packs= query params, relative URLs, string[] headers, baseConfig inheritance, and DE_MCP_PORT", () => {

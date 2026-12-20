@@ -1,8 +1,5 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TtlLruCache, type CachedJsonEnvelope } from "../../src/core/cache.js";
 import { DEFAULT_VERSION } from "../../src/core/http.js";
@@ -13,7 +10,7 @@ import {
   TANKERKOENIG_DOCS_URL,
 } from "../../src/packs/keyed-optional/index.js";
 import { SERVER_NAME } from "../../src/server.js";
-import defaultWorker, { createWorkerHandler, type WorkerHandler } from "../../src/worker.js";
+import defaultWorker, { createWorkerHandler } from "../../src/worker.js";
 import tagesschauSearchFixture from "../fixtures/business-civic/tagesschau-search.json" with { type: "json" };
 import feiertageBy2026Fixture from "../fixtures/geo-calendar/feiertage-by-2026.json" with { type: "json" };
 import {
@@ -24,61 +21,14 @@ import {
   parseToolPayload,
   readStatusResource,
 } from "../helpers/web-test-helpers.js";
-
-const WORKER_ORIGIN = "https://mcp.example.dev";
-const WORKER_MCP_URL = `${WORKER_ORIGIN}/mcp`;
-const WORKER_HEALTHZ_URL = `${WORKER_ORIGIN}/healthz`;
-
-const EXPECTED_DEFAULT_TOOLS = [
-  "de_lookup_postcode",
-  "de_geocode",
-  "de_public_holidays",
-  "de_school_holidays",
-  "de_weather",
-  "de_official_warnings",
-  "de_river_levels",
-  "de_air_quality",
-  "de_food_recalls",
-  "de_travel_advisory",
-  "de_autobahn_status",
-  "de_electricity_grid",
-  "eu_exchange_rates",
-  "eu_check_vat",
-  "de_news",
-  "de_politicians_votes",
-] as const;
-
-async function withWorkerClient<T>(
-  worker: WorkerHandler,
-  run: (client: Client) => Promise<T>,
-  options?: {
-    url?: string;
-    headers?: Record<string, string>;
-    env?: Env;
-    onResponse?: (response: Response) => void;
-  },
-): Promise<T> {
-  const fetchAdapter: FetchLike = async (input, init) => {
-    const url = typeof input === "string" ? input : input.href;
-    const response = await worker.fetch(
-      new Request(url, init as RequestInit | undefined),
-      options?.env,
-    );
-    options?.onResponse?.(response);
-    return response;
-  };
-  const transport = new StreamableHTTPClientTransport(new URL(options?.url ?? WORKER_MCP_URL), {
-    fetch: fetchAdapter,
-    ...(options?.headers !== undefined ? { requestInit: { headers: options.headers } } : {}),
-  });
-  const client = new Client({ name: "worker-integration-test-client", version: "0.1.0" });
-  await client.connect(transport);
-  try {
-    return await run(client);
-  } finally {
-    await client.close();
-  }
-}
+import {
+  EXPECTED_DEFAULT_TOOLS,
+  WORKER_HEALTHZ_URL,
+  WORKER_MCP_URL,
+  WORKER_ORIGIN,
+  makeToolsListPost,
+  withWorkerClient,
+} from "../helpers/worker-test-harness.js";
 
 describe("Cloudflare Worker remote MCP server", () => {
   afterEach(() => {
@@ -280,8 +230,9 @@ describe("Cloudflare Worker remote MCP server", () => {
       }
     });
 
-    it("never forwards Worker env secrets into MCP server configuration", async () => {
+    it("never forwards Worker env secrets or DE_MCP_PACKS into MCP server configuration", async () => {
       const envWithSecrets = {
+        DE_MCP_PACKS: "geo",
         TANKERKOENIG_API_KEY: "should-never-unlock-tk",
         BUNDESTAG_DIP_API_KEY: "should-never-unlock-dip",
         LOBBYREGISTER_API_KEY: "should-never-unlock-lobby",
@@ -363,17 +314,7 @@ describe("Cloudflare Worker remote MCP server", () => {
       const logger = createSpyLogger();
       const worker = createWorkerHandler({ edgeCache: null, logger });
 
-      const makePost = (id: number) =>
-        new Request(WORKER_MCP_URL, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json, text/event-stream",
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" }),
-        });
-
-      const okResponse = await worker.fetch(makePost(1));
+      const okResponse = await worker.fetch(makeToolsListPost(WORKER_MCP_URL, undefined, 1));
       expect(okResponse.status).toBe(200);
       expectCorsHeaders(okResponse.headers);
       expect(transportCloseSpy).toHaveBeenCalledTimes(1);
@@ -384,7 +325,7 @@ describe("Cloudflare Worker remote MCP server", () => {
         "handleRequest",
       ).mockRejectedValueOnce(new Error("transport boom"));
 
-      const errorResponse = await worker.fetch(makePost(2));
+      const errorResponse = await worker.fetch(makeToolsListPost(WORKER_MCP_URL, undefined, 2));
       expect(errorResponse.status).toBe(500);
       expectCorsHeaders(errorResponse.headers);
       expect(await errorResponse.json()).toEqual({
@@ -413,16 +354,7 @@ describe("Cloudflare Worker remote MCP server", () => {
         ),
       );
 
-      const response = await worker.fetch(
-        new Request(WORKER_MCP_URL, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json, text/event-stream",
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-        }),
-      );
+      const response = await worker.fetch(makeToolsListPost());
 
       expect(response.status).toBe(500);
       expect(logger.error).toHaveBeenCalledTimes(1);

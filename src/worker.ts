@@ -1,9 +1,14 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "./core/cache.js";
-import { resolveRequestConfig } from "./core/config.js";
+import {
+  ConfigValidationError,
+  collectHeaderSecrets,
+  resolveRequestConfig,
+  type ServerConfig,
+} from "./core/config.js";
 import { collectErrorMessages } from "./core/errors.js";
 import { DEFAULT_VERSION } from "./core/http.js";
-import { createStderrLogger, type Logger } from "./core/logger.js";
+import { createRedactingLogger, createStderrLogger, type Logger } from "./core/logger.js";
 import { HostRateLimiter } from "./core/rate-limiter.js";
 import { redactSecrets } from "./core/redact.js";
 import {
@@ -88,39 +93,83 @@ function parseRequestUrl(rawUrl: string): URL | null {
   }
 }
 
+function logInternalServerError(logger: Logger, message: string, error: unknown): Response {
+  logger.error(message, {
+    error: collectErrorMessages(error),
+  });
+  return jsonRpcErrorResponse(500, -32603, "Internal server error");
+}
+
 export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): WorkerHandler {
   const version = options.version ?? DEFAULT_VERSION;
   const now = options.now ?? Date.now;
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
   const rateLimiter = options.rateLimiter ?? new HostRateLimiter({ now });
-  const logger = options.logger ?? createStderrLogger();
+  const defaultStderrLogger = createStderrLogger();
 
-  async function handleMcpPost(request: Request): Promise<Response> {
-    const requestConfig = resolveRequestConfig();
-    const mcpServer = createMcpServer(requestConfig, {
-      version,
-      cache,
-      rateLimiter,
-      logger,
-      now,
-      ...(options.edgeCache !== undefined ? { edgeCache: options.edgeCache } : {}),
-    });
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
+  async function handleMcpPost(request: Request, url: URL): Promise<Response> {
+    const requestSecrets = collectHeaderSecrets(request.headers);
+    const requestLogger =
+      options.logger !== undefined
+        ? createRedactingLogger(options.logger, requestSecrets)
+        : requestSecrets.length > 0
+          ? createStderrLogger({ secrets: requestSecrets })
+          : defaultStderrLogger;
+
+    let requestConfig: ServerConfig;
+    try {
+      requestConfig = resolveRequestConfig({
+        headers: request.headers,
+        url,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ConfigValidationError) {
+        return jsonRpcErrorResponse(400, -32602, redactSecrets(error.message, requestSecrets));
+      }
+      return logInternalServerError(
+        requestLogger,
+        "Unhandled error while resolving /mcp request config",
+        error,
+      );
+    }
+
+    let mcpServer: ReturnType<typeof createMcpServer> | undefined;
+    let transport: WebStandardStreamableHTTPServerTransport | undefined;
 
     try {
+      mcpServer = createMcpServer(requestConfig, {
+        version,
+        cache,
+        rateLimiter,
+        logger: requestLogger,
+        now,
+        ...(options.edgeCache !== undefined ? { edgeCache: options.edgeCache } : {}),
+      });
+      transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+
       await mcpServer.connect(transport);
       const response = await transport.handleRequest(request);
       return withCorsHeaders(response);
     } catch (error: unknown) {
-      logger.error("Unhandled error while serving /mcp request", {
-        error: redactSecrets(collectErrorMessages(error)),
-      });
-      return jsonRpcErrorResponse(500, -32603, "Internal server error");
+      return logInternalServerError(
+        requestLogger,
+        "Unhandled error while serving /mcp request",
+        error,
+      );
     } finally {
-      await Promise.allSettled([transport.close(), mcpServer.close()]);
+      const closers: Promise<unknown>[] = [];
+      if (transport !== undefined) {
+        closers.push(transport.close());
+      }
+      if (mcpServer !== undefined) {
+        closers.push(mcpServer.close());
+      }
+      if (closers.length > 0) {
+        await Promise.allSettled(closers);
+      }
     }
   }
 
@@ -155,7 +204,7 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
             Allow: "POST, OPTIONS",
           });
         }
-        return handleMcpPost(request);
+        return handleMcpPost(request, url);
       }
 
       return jsonResponse(404, { error: "Not Found" });
