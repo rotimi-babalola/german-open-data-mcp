@@ -20,6 +20,7 @@
     "dev:http": "tsx src/cli.ts --transport http --port 3333",
     "dev:worker": "wrangler dev",
     "deploy:worker": "wrangler deploy",
+    "smoke:worker": "tsx scripts/smoke-worker.ts",
     "cf-typegen": "wrangler types src/types/worker-configuration.d.ts --include-runtime=false",
     "build": "tsup",
     "typecheck": "tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.node.json --noEmit",
