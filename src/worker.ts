@@ -17,11 +17,20 @@ import {
   createMcpServer,
   summarizeServerTools,
 } from "./server.js";
+import {
+  IpRateLimiter,
+  cancelStreamQuietly,
+  normalizeMaxBodyBytes,
+  readBoundedJsonBody,
+  resolveClientIp,
+} from "./worker-hardening.js";
 
 export interface CreateWorkerHandlerOptions {
   cache?: TtlLruCache<CachedJsonEnvelope>;
   rateLimiter?: HostRateLimiter;
+  ipRateLimiter?: IpRateLimiter;
   edgeCache?: EdgeCache | null;
+  maxBodyBytes?: number;
   version?: string;
   now?: () => number;
   logger?: Logger;
@@ -103,11 +112,26 @@ function logInternalServerError(logger: Logger, message: string, error: unknown)
 export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): WorkerHandler {
   const version = options.version ?? DEFAULT_VERSION;
   const now = options.now ?? Date.now;
+  const maxBodyBytes = normalizeMaxBodyBytes(options.maxBodyBytes);
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
   const rateLimiter = options.rateLimiter ?? new HostRateLimiter({ now });
+  const ipRateLimiter = options.ipRateLimiter ?? new IpRateLimiter({ now });
   const defaultStderrLogger = createStderrLogger();
 
   async function handleMcpPost(request: Request, url: URL): Promise<Response> {
+    const rateLimitDecision = ipRateLimiter.consume(resolveClientIp(request.headers));
+    if (!rateLimitDecision.allowed) {
+      await cancelStreamQuietly(request.body);
+      return jsonRpcErrorResponse(
+        429,
+        -32000,
+        `Too Many Requests: rate limit exceeded. Retry after ${rateLimitDecision.retryAfterSeconds}s.`,
+        {
+          "Retry-After": String(rateLimitDecision.retryAfterSeconds),
+        },
+      );
+    }
+
     const requestSecrets = collectHeaderSecrets(request.headers);
     const requestLogger =
       options.logger !== undefined
@@ -115,6 +139,29 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
         : requestSecrets.length > 0
           ? createStderrLogger({ secrets: requestSecrets })
           : defaultStderrLogger;
+
+    let bodyResult: Awaited<ReturnType<typeof readBoundedJsonBody>>;
+    try {
+      bodyResult = await readBoundedJsonBody(request, maxBodyBytes);
+    } catch (error: unknown) {
+      return logInternalServerError(
+        requestLogger,
+        "Unhandled error while reading /mcp request body",
+        error,
+      );
+    }
+
+    if (bodyResult.kind === "too_large") {
+      return jsonRpcErrorResponse(
+        413,
+        -32000,
+        `Payload Too Large: request body exceeds ${maxBodyBytes} bytes.`,
+      );
+    }
+
+    if (bodyResult.kind === "invalid_json") {
+      return jsonRpcErrorResponse(400, -32700, "Parse error: Invalid JSON");
+    }
 
     let requestConfig: ServerConfig;
     try {
@@ -151,7 +198,7 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
       });
 
       await mcpServer.connect(transport);
-      const response = await transport.handleRequest(request);
+      const response = await transport.handleRequest(request, { parsedBody: bodyResult.value });
       return withCorsHeaders(response);
     } catch (error: unknown) {
       return logInternalServerError(
