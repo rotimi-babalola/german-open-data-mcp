@@ -17,11 +17,20 @@ import {
   createMcpServer,
   summarizeServerTools,
 } from "./server.js";
+import {
+  IpRateLimiter,
+  cancelStreamQuietly,
+  normalizeMaxBodyBytes,
+  readBoundedJsonBody,
+  resolveClientIp,
+} from "./worker-hardening.js";
 
 export interface CreateWorkerHandlerOptions {
   cache?: TtlLruCache<CachedJsonEnvelope>;
   rateLimiter?: HostRateLimiter;
+  ipRateLimiter?: IpRateLimiter;
   edgeCache?: EdgeCache | null;
+  maxBodyBytes?: number;
   version?: string;
   now?: () => number;
   logger?: Logger;
@@ -100,44 +109,105 @@ function logInternalServerError(logger: Logger, message: string, error: unknown)
   return jsonRpcErrorResponse(500, -32603, "Internal server error");
 }
 
+type AdmittedMcpPostRequest =
+  | { ok: true; parsedBody: unknown; requestConfig: ServerConfig }
+  | { ok: false; response: Response };
+
 export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): WorkerHandler {
   const version = options.version ?? DEFAULT_VERSION;
   const now = options.now ?? Date.now;
+  const maxBodyBytes = normalizeMaxBodyBytes(options.maxBodyBytes);
   const cache = options.cache ?? new TtlLruCache<CachedJsonEnvelope>({ now });
   const rateLimiter = options.rateLimiter ?? new HostRateLimiter({ now });
+  const ipRateLimiter = options.ipRateLimiter ?? new IpRateLimiter({ now });
   const defaultStderrLogger = createStderrLogger();
 
-  async function handleMcpPost(request: Request, url: URL): Promise<Response> {
-    const requestSecrets = collectHeaderSecrets(request.headers);
-    const requestLogger =
-      options.logger !== undefined
-        ? createRedactingLogger(options.logger, requestSecrets)
-        : requestSecrets.length > 0
-          ? createStderrLogger({ secrets: requestSecrets })
-          : defaultStderrLogger;
+  function createRequestLogger(secrets: readonly string[]): Logger {
+    if (options.logger !== undefined) {
+      return createRedactingLogger(options.logger, secrets);
+    }
+    return secrets.length > 0 ? createStderrLogger({ secrets }) : defaultStderrLogger;
+  }
 
-    let requestConfig: ServerConfig;
+  async function admitMcpPostRequest(
+    request: Request,
+    url: URL,
+    requestSecrets: readonly string[],
+    requestLogger: Logger,
+  ): Promise<AdmittedMcpPostRequest> {
     try {
-      requestConfig = resolveRequestConfig({
+      const rateLimitDecision = ipRateLimiter.consume(resolveClientIp(request.headers));
+      if (!rateLimitDecision.allowed) {
+        await cancelStreamQuietly(request.body);
+        return {
+          ok: false,
+          response: jsonRpcErrorResponse(
+            429,
+            -32000,
+            `Too Many Requests: rate limit exceeded. Retry after ${rateLimitDecision.retryAfterSeconds}s.`,
+            {
+              "Retry-After": String(rateLimitDecision.retryAfterSeconds),
+            },
+          ),
+        };
+      }
+
+      const bodyResult = await readBoundedJsonBody(request, maxBodyBytes);
+      if (bodyResult.kind === "too_large") {
+        return {
+          ok: false,
+          response: jsonRpcErrorResponse(
+            413,
+            -32000,
+            `Payload Too Large: request body exceeds ${maxBodyBytes} bytes.`,
+          ),
+        };
+      }
+      if (bodyResult.kind === "invalid_json") {
+        return {
+          ok: false,
+          response: jsonRpcErrorResponse(400, -32700, "Parse error: Invalid JSON"),
+        };
+      }
+
+      const requestConfig = resolveRequestConfig({
         headers: request.headers,
         url,
       });
+
+      return { ok: true, parsedBody: bodyResult.value, requestConfig };
     } catch (error: unknown) {
       if (error instanceof ConfigValidationError) {
-        return jsonRpcErrorResponse(400, -32602, redactSecrets(error.message, requestSecrets));
+        return {
+          ok: false,
+          response: jsonRpcErrorResponse(400, -32602, redactSecrets(error.message, requestSecrets)),
+        };
       }
-      return logInternalServerError(
-        requestLogger,
-        "Unhandled error while resolving /mcp request config",
-        error,
-      );
+      return {
+        ok: false,
+        response: logInternalServerError(
+          requestLogger,
+          "Unhandled error while admitting /mcp request",
+          error,
+        ),
+      };
+    }
+  }
+
+  async function handleMcpPost(request: Request, url: URL): Promise<Response> {
+    const requestSecrets = collectHeaderSecrets(request.headers);
+    const requestLogger = createRequestLogger(requestSecrets);
+
+    const admitted = await admitMcpPostRequest(request, url, requestSecrets, requestLogger);
+    if (!admitted.ok) {
+      return admitted.response;
     }
 
     let mcpServer: ReturnType<typeof createMcpServer> | undefined;
     let transport: WebStandardStreamableHTTPServerTransport | undefined;
 
     try {
-      mcpServer = createMcpServer(requestConfig, {
+      mcpServer = createMcpServer(admitted.requestConfig, {
         version,
         cache,
         rateLimiter,
@@ -151,7 +221,9 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
       });
 
       await mcpServer.connect(transport);
-      const response = await transport.handleRequest(request);
+      const response = await transport.handleRequest(request, {
+        parsedBody: admitted.parsedBody,
+      });
       return withCorsHeaders(response);
     } catch (error: unknown) {
       return logInternalServerError(
