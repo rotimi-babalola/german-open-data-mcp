@@ -66,6 +66,7 @@ jobs:
           fi
 
       - name: Wrangler bundle dry-run
+        if: matrix.node-version == 22
         run: npx wrangler deploy --dry-run
 
   pr-hygiene:

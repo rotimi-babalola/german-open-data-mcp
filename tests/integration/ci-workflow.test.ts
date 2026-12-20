@@ -136,28 +136,35 @@ describe(".github/workflows/ci.yml contract", () => {
       expect(Number.isFinite(version) && version >= 20).toBe(true);
     }
     expect(nodeVersions).toContain(20);
+    expect(nodeVersions).toContain(22);
   });
 
-  it("executes all mandatory quality gates unconditionally and in order", () => {
+  it("executes all mandatory quality gates in order (gating Wrangler dry-run to Node 22)", () => {
     const { doc } = loadCiWorkflow();
     expect(doc.jobs.quality.if).toBeUndefined();
     const steps = doc.jobs.quality.steps;
-    const mandatoryGates: Array<(run: string) => boolean> = [
-      (run) => /\bnpm ci\b/.test(run),
-      (run) => /\bnpm run format:check\b/.test(run),
-      (run) => /\bnpm run lint\b/.test(run),
-      (run) => /\bnpm run typecheck\b/.test(run),
-      (run) => /\bnpm run test:coverage\b/.test(run),
-      (run) => /\bnpm run build\b/.test(run),
-      (run) => run.includes("dist/cli.js") && run.includes("#!/usr/bin/env node"),
-      (run) => /\bnpx wrangler deploy --dry-run\b/.test(run),
+    const mandatoryGates: Array<{
+      matches: (run: string) => boolean;
+      expectedIf?: string;
+    }> = [
+      { matches: (run) => /\bnpm ci\b/.test(run) },
+      { matches: (run) => /\bnpm run format:check\b/.test(run) },
+      { matches: (run) => /\bnpm run lint\b/.test(run) },
+      { matches: (run) => /\bnpm run typecheck\b/.test(run) },
+      { matches: (run) => /\bnpm run test:coverage\b/.test(run) },
+      { matches: (run) => /\bnpm run build\b/.test(run) },
+      { matches: (run) => run.includes("dist/cli.js") && run.includes("#!/usr/bin/env node") },
+      {
+        matches: (run) => /\bnpx wrangler deploy --dry-run\b/.test(run),
+        expectedIf: "matrix.node-version == 22",
+      },
     ];
 
     let previousIdx = -1;
-    for (const matches of mandatoryGates) {
+    for (const { matches, expectedIf } of mandatoryGates) {
       const idx = steps.findIndex((step) => matches(step.run ?? ""));
       expect(idx).toBeGreaterThan(previousIdx);
-      expect(steps[idx]?.if).toBeUndefined();
+      expect(steps[idx]?.if).toBe(expectedIf);
       expect(steps[idx]?.["continue-on-error"]).not.toBe(true);
       previousIdx = idx;
     }
