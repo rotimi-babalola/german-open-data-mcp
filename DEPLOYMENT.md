@@ -17,7 +17,7 @@ Two GitHub Actions workflows work together with least-privilege permissions (`pe
      4. `npm run typecheck` (both `tsconfig.worker.json` and `tsconfig.node.json`)
      5. `npm run test:coverage` (enforces `>= 85%` line coverage across `src/core/**` and `src/packs/**`)
      6. `npm run build` followed by verifying `dist/cli.js` starts with `#!/usr/bin/env node`
-     7. `npx wrangler deploy --dry-run` (verifies the Worker bundle builds with zero Node-polyfill issues)
+     7. `npx wrangler deploy --dry-run` (runs on the Node.js 22 leg, as required by Wrangler v4; verifies the Worker bundle builds with zero Node-polyfill issues)
    - Standalone pull requests also run an advisory `pr-hygiene` job checking diff size and PR/commit descriptions.
 
 2. **Automated Cloudflare Workers CD (`.github/workflows/deploy-cloudflare.yml`)**
@@ -26,7 +26,7 @@ Two GitHub Actions workflows work together with least-privilege permissions (`pe
    - **Pipeline order:**
      1. Calls `./.github/workflows/ci.yml` via `workflow_call` (no secrets forwarded) as a mandatory `quality` gate before any deploy.
      2. Fails fast if `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is missing or blank.
-     3. Installs dependencies (`npm ci`) and validates any explicit `worker_url` / `WORKER_URL` override before deploying (`npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides`).
+     3. Sets up Node.js 22, installs dependencies (`npm ci`), and validates any explicit `worker_url` / `WORKER_URL` override before deploying (`npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides`).
      4. Deploys the Worker via `cloudflare/wrangler-action@v3` using only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
      5. Resolves the live `https://` Worker base URL (`scripts/resolve-worker-url.ts`) and runs post-deploy live smoke verification (`npm run smoke:worker -- --url "$SMOKE_TARGET_URL"`).
 
