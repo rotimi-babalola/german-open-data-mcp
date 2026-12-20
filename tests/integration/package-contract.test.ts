@@ -1,18 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { DEFAULT_VERSION, PROJECT_REPO_URL } from "../../src/core/http.js";
 import { SERVER_NAME } from "../../src/server.js";
-import { DIST_CLI_PATH, REPO_ROOT, ensureCliBuilt } from "../helpers/build-cli.js";
 
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const PACKAGE_JSON_PATH = resolve(REPO_ROOT, "package.json");
 const LICENSE_PATH = resolve(REPO_ROOT, "LICENSE");
 
 const EXPECTED_AUTHOR = "Rotimi Babalola";
-const EXPECTED_KEYWORDS = [
+const REQUIRED_KEYWORDS = [
   "mcp",
   "model-context-protocol",
   "germany",
@@ -29,40 +30,22 @@ const EXPECTED_KEYWORDS = [
 
 const EXPECTED_RUNTIME_DEPENDENCIES = ["@modelcontextprotocol/sdk", "zod"] as const;
 const EXPECTED_FILES_WHITELIST = ["dist", "README.md", "LICENSE"] as const;
-const ALLOWED_ROOT_PACK_ENTRIES = new Set(["package.json", "README.md", "LICENSE"]);
-
-const FORBIDDEN_PACK_PATTERNS = [
-  /^src\//,
-  /^tests\//,
-  /(^|\/)fixtures\//,
-  /^docs\//,
-  /^assets\//,
-  /^\.github\//,
-  /^\.wrangler\//,
-  /^coverage\//,
-  /^SPEC-/,
-  /^AGENTS\.md$/,
-  /^CAPABILITY-MAP\.md$/,
-  /(^|\/)\.env(\.|$)/,
-  /(^|\/)\.dev\.vars(\.|$)/,
-  /\.(pem|key)$/i,
-  /^wrangler\./,
-  /^tsconfig.*\.json$/,
-  /^(vitest|eslint|tsup)\.config\./,
+const EXPECTED_PACK_ENTRIES = [
+  "LICENSE",
+  "README.md",
+  "dist/cli.d.ts",
+  "dist/cli.js",
+  "dist/cli.js.map",
+  "package.json",
 ] as const;
 
-const IdentityManifestSchema = z.object({
+const PackageManifestSchema = z.object({
   name: z.string(),
   version: z.string(),
   description: z.string().min(1),
-  license: z.string(),
-});
-
-const AuthorManifestSchema = z.object({
   author: z.string().min(1),
-});
-
-const LinksManifestSchema = z.object({
+  license: z.string(),
+  type: z.string(),
   homepage: z.string().url(),
   repository: z.object({
     type: z.string(),
@@ -71,14 +54,7 @@ const LinksManifestSchema = z.object({
   bugs: z.object({
     url: z.string().url(),
   }),
-});
-
-const KeywordsManifestSchema = z.object({
   keywords: z.array(z.string().min(1)),
-});
-
-const BoundaryManifestSchema = z.object({
-  type: z.string(),
   engines: z.record(z.string(), z.string()),
   bin: z.record(z.string(), z.string()),
   files: z.array(z.string()),
@@ -100,10 +76,6 @@ const NpmPackResultSchema = z.array(
 );
 
 type NpmPackResult = z.infer<typeof NpmPackResultSchema>[number];
-
-function readRawPackageJson(): unknown {
-  return JSON.parse(readFileSync(PACKAGE_JSON_PATH, "utf8")) as unknown;
-}
 
 function runNpmPackDryRun(cacheDir: string): NpmPackResult {
   const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -139,11 +111,12 @@ function runNpmPackDryRun(cacheDir: string): NpmPackResult {
 }
 
 describe("npm package discovery metadata and tarball packaging contract", () => {
+  let rawPackageJson: unknown;
   let npmCacheDir = "";
   let packResult: NpmPackResult;
 
   beforeAll(() => {
-    ensureCliBuilt();
+    rawPackageJson = JSON.parse(readFileSync(PACKAGE_JSON_PATH, "utf8")) as unknown;
     npmCacheDir = mkdtempSync(join(tmpdir(), "de-mcp-npm-pack-cache-"));
     packResult = runNpmPackDryRun(npmCacheDir);
   });
@@ -156,7 +129,12 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
 
   describe("package.json discovery metadata and release boundary", () => {
     it("matches server identity, version, description, and MIT license", () => {
-      const manifest = IdentityManifestSchema.parse(readRawPackageJson());
+      const manifest = PackageManifestSchema.pick({
+        name: true,
+        version: true,
+        description: true,
+        license: true,
+      }).parse(rawPackageJson);
 
       expect(manifest.name).toBe(SERVER_NAME);
       expect(manifest.version).toBe(DEFAULT_VERSION);
@@ -165,16 +143,20 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
     });
 
     it("declares author matching the MIT LICENSE copyright holder", () => {
-      const manifest = AuthorManifestSchema.parse(readRawPackageJson());
+      const manifest = PackageManifestSchema.pick({ author: true }).parse(rawPackageJson);
       const licenseText = readFileSync(LICENSE_PATH, "utf8");
 
       expect(manifest.author).toBe(EXPECTED_AUTHOR);
-      expect(licenseText).toContain(`Copyright (c)`);
+      expect(licenseText).toContain("Copyright (c)");
       expect(licenseText).toContain(manifest.author);
     });
 
     it("declares repository, homepage, and bugs URLs pointing to the canonical GitHub repo", () => {
-      const manifest = LinksManifestSchema.parse(readRawPackageJson());
+      const manifest = PackageManifestSchema.pick({
+        repository: true,
+        homepage: true,
+        bugs: true,
+      }).parse(rawPackageJson);
 
       expect(manifest.repository).toEqual({
         type: "git",
@@ -187,9 +169,9 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
     });
 
     it("declares all required high-signal npm discovery keywords without duplicates", () => {
-      const manifest = KeywordsManifestSchema.parse(readRawPackageJson());
+      const manifest = PackageManifestSchema.pick({ keywords: true }).parse(rawPackageJson);
 
-      expect(manifest.keywords).toEqual([...EXPECTED_KEYWORDS]);
+      expect(manifest.keywords).toEqual(expect.arrayContaining([...REQUIRED_KEYWORDS]));
       expect(new Set(manifest.keywords).size).toBe(manifest.keywords.length);
       for (const keyword of manifest.keywords) {
         expect(keyword).toBe(keyword.trim().toLowerCase());
@@ -197,7 +179,13 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
     });
 
     it("preserves ESM type, Node >=20 engine, CLI bin entrypoint, files whitelist, and strict runtime dependencies", () => {
-      const manifest = BoundaryManifestSchema.parse(readRawPackageJson());
+      const manifest = PackageManifestSchema.pick({
+        type: true,
+        engines: true,
+        bin: true,
+        files: true,
+        dependencies: true,
+      }).parse(rawPackageJson);
 
       expect(manifest.type).toBe("module");
       expect(manifest.engines).toEqual({ node: ">=20.0.0" });
@@ -208,31 +196,12 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
   });
 
   describe("npm pack --dry-run --json tarball contract", () => {
-    it("packs only compiled dist artifacts, README.md, LICENSE, and package.json", () => {
+    it("packs strictly the expected compiled CLI artifacts, README.md, LICENSE, and package.json", () => {
       expect(packResult.name).toBe(SERVER_NAME);
       expect(packResult.version).toBe(DEFAULT_VERSION);
 
-      const packedPaths = packResult.files.map((entry) => entry.path);
-
-      expect(packedPaths).toContain("package.json");
-      expect(packedPaths).toContain("README.md");
-      expect(packedPaths).toContain("LICENSE");
-      expect(packedPaths).toContain("dist/cli.js");
-      expect(packedPaths).toContain("dist/cli.d.ts");
-
-      const unexpectedEntries = packedPaths.filter(
-        (entryPath) => !ALLOWED_ROOT_PACK_ENTRIES.has(entryPath) && !entryPath.startsWith("dist/"),
-      );
-      expect(unexpectedEntries).toEqual([]);
-    });
-
-    it("excludes source code, tests, fixtures, docs/assets, config files, and secret/env files", () => {
-      const packedPaths = packResult.files.map((entry) => entry.path);
-      const forbiddenMatches = packedPaths.filter((entryPath) =>
-        FORBIDDEN_PACK_PATTERNS.some((pattern) => pattern.test(entryPath)),
-      );
-
-      expect(forbiddenMatches).toEqual([]);
+      const packedPaths = packResult.files.map((entry) => entry.path).sort();
+      expect(packedPaths).toEqual([...EXPECTED_PACK_ENTRIES]);
     });
 
     it("packs the compiled CLI binary with non-zero size and executable permissions", () => {
@@ -247,12 +216,15 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
   });
 
   describe("compiled CLI entrypoint contract", () => {
-    it("starts with a single #!/usr/bin/env node shebang and has executable permissions", () => {
-      const manifest = BoundaryManifestSchema.parse(readRawPackageJson());
-      const binRelativePath = manifest.bin[SERVER_NAME];
+    function resolveBinPath(): string {
+      const { bin } = PackageManifestSchema.pick({ bin: true }).parse(rawPackageJson);
+      const binRelativePath = bin[SERVER_NAME];
       expect(binRelativePath).toBe("dist/cli.js");
+      return resolve(REPO_ROOT, binRelativePath ?? "");
+    }
 
-      const binPath = resolve(REPO_ROOT, binRelativePath ?? "");
+    it("starts with a single #!/usr/bin/env node shebang and has executable permissions", () => {
+      const binPath = resolveBinPath();
       expect(existsSync(binPath)).toBe(true);
 
       const content = readFileSync(binPath, "utf8");
@@ -267,7 +239,7 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
     });
 
     it("exits 0 on --help with usage output and zero stderr", () => {
-      const result = spawnSync(process.execPath, [DIST_CLI_PATH, "--help"], {
+      const result = spawnSync(process.execPath, [resolveBinPath(), "--help"], {
         cwd: REPO_ROOT,
         encoding: "utf8",
       });
@@ -280,7 +252,7 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
     });
 
     it("exits 0 on --version with exact server version and zero stderr", () => {
-      const result = spawnSync(process.execPath, [DIST_CLI_PATH, "--version"], {
+      const result = spawnSync(process.execPath, [resolveBinPath(), "--version"], {
         cwd: REPO_ROOT,
         encoding: "utf8",
       });

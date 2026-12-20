@@ -3,7 +3,6 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["tests/**/*.test.ts"],
     coverage: {
       provider: "v8",
       include: ["src/core/**/*.ts", "src/packs/**/*.ts"],
@@ -12,5 +11,22 @@ export default defineConfig({
         lines: 85,
       },
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["tests/unit/**/*.test.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration",
+          include: ["tests/integration/**/*.test.ts"],
+          globalSetup: ["tests/helpers/build-cli.ts"],
+        },
+      },
+    ],
   },
 });
