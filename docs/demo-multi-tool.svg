@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" width="920" height="560" role="img" aria-labelledby="demo-title demo-desc">
+  <title id="demo-title">german-open-data-mcp multi-tool execution demo</title>
+  <desc id="demo-desc">An MCP client executing de_autobahn_status, de_weather, and de_official_warnings in parallel to produce a source-attributed Road-Trip Co-Pilot summary for driving along the A3 from Munich to Frankfurt.</desc>
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#111827" />
+    </linearGradient>
+    <linearGradient id="accent-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#172554" />
+    </linearGradient>
+  </defs>
+
+  <style>
+    .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+  </style>
+
+  <!-- Outer Window Frame -->
+  <rect x="8" y="8" width="904" height="544" rx="16" fill="url(#bg-grad)" stroke="#334155" stroke-width="1.5" />
+
+  <!-- Top Bar -->
+  <rect x="8" y="8" width="904" height="44" rx="16" fill="#1e293b" />
+  <rect x="8" y="36" width="904" height="16" fill="#1e293b" />
+  <line x1="8" y1="52" x2="912" y2="52" stroke="#334155" stroke-width="1" />
+
+  <!-- Traffic Lights -->
+  <circle cx="32" cy="30" r="6" fill="#f87171" />
+  <circle cx="52" cy="30" r="6" fill="#fbbf24" />
+  <circle cx="72" cy="30" r="6" fill="#34d399" />
+
+  <!-- Window Title & Status Pill -->
+  <text x="96" y="34" fill="#e2e8f0" font-size="13" font-weight="600" class="sans">MCP Client · german-open-data-mcp</text>
+  <rect x="642" y="18" width="252" height="24" rx="12" fill="#064e3b" stroke="#10b981" stroke-width="1" />
+  <circle cx="658" cy="30" r="4" fill="#34d399" />
+  <text x="670" y="34" fill="#a7f3d0" font-size="11.5" font-weight="600" class="mono">0 API keys · 16 tools ready</text>
+
+  <!-- User Prompt Bubble -->
+  <rect x="32" y="72" width="856" height="68" rx="12" fill="url(#accent-grad)" stroke="#3b82f6" stroke-width="1" stroke-opacity="0.55" />
+  <text x="50" y="94" fill="#93c5fd" font-size="11" font-weight="700" letter-spacing="0.6" class="sans">USER PROMPT · ROAD-TRIP CO-PILOT</text>
+  <text x="50" y="116" fill="#f8fafc" font-size="13.5" class="sans">"Driving Munich → Frankfurt on the A3 this afternoon. Check Autobahn closures, DWD weather,</text>
+  <text x="50" y="133" fill="#f8fafc" font-size="13.5" class="sans">and any active NINA civil protection warnings along the route."</text>
+
+  <!-- Section Label: Parallel Tool Calls -->
+  <text x="34" y="164" fill="#94a3b8" font-size="11" font-weight="700" letter-spacing="0.7" class="sans">PARALLEL MCP TOOL CALLS · COMPACT JSON WITH { source, retrievedAt, cached }</text>
+
+  <!-- Tool Card 1: de_autobahn_status -->
+  <rect x="32" y="176" width="856" height="64" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <rect x="46" y="190" width="166" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1" />
+  <text x="56" y="205" fill="#7dd3fc" font-size="12" font-weight="600" class="mono">de_autobahn_status</text>
+  <text x="224" y="205" fill="#cbd5e1" font-size="12" class="mono">{ roadId: "A3", services: ["closure"] }</text>
+  <rect x="624" y="190" width="250" height="22" rx="6" fill="#0f172a" stroke="#475569" stroke-width="1" />
+  <text x="636" y="205" fill="#94a3b8" font-size="11" class="mono">verkehr.autobahn.de · cached:false</text>
+  <text x="48" y="229" fill="#e2e8f0" font-size="12" class="mono">→ 1 overnight ramp closure near Würzburg-Heidingsfeld; 0 full carriageway closures</text>
+
+  <!-- Tool Card 2: de_weather -->
+  <rect x="32" y="250" width="856" height="64" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <rect x="46" y="264" width="106" height="22" rx="6" fill="#0f172a" stroke="#a78bfa" stroke-width="1" />
+  <text x="56" y="279" fill="#c4b5fd" font-size="12" font-weight="600" class="mono">de_weather</text>
+  <text x="164" y="279" fill="#cbd5e1" font-size="12" class="mono">{ city: "Frankfurt", includeAlerts: true }</text>
+  <rect x="624" y="264" width="250" height="22" rx="6" fill="#0f172a" stroke="#475569" stroke-width="1" />
+  <text x="636" y="279" fill="#94a3b8" font-size="11" class="mono">api.brightsky.dev · cached:true</text>
+  <text x="48" y="303" fill="#e2e8f0" font-size="12" class="mono">→ 14.2°C, light rain (1.4 mm/h), wind 22 km/h W, 0 severe DWD weather alerts</text>
+
+  <!-- Tool Card 3: de_official_warnings -->
+  <rect x="32" y="324" width="856" height="64" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <rect x="46" y="338" width="178" height="22" rx="6" fill="#0f172a" stroke="#34d399" stroke-width="1" />
+  <text x="56" y="353" fill="#6ee7b7" font-size="12" font-weight="600" class="mono">de_official_warnings</text>
+  <text x="236" y="353" fill="#cbd5e1" font-size="12" class="mono">{ query: "Frankfurt" }</text>
+  <rect x="624" y="338" width="250" height="22" rx="6" fill="#0f172a" stroke="#475569" stroke-width="1" />
+  <text x="636" y="353" fill="#94a3b8" font-size="11" class="mono">warnung.bund.de · cached:false</text>
+  <text x="48" y="377" fill="#e2e8f0" font-size="12" class="mono">→ 0 active MOWAS / KATWARN / police civil protection warnings</text>
+
+  <!-- Assistant Grounded Answer -->
+  <rect x="32" y="406" width="856" height="126" rx="12" fill="#0b1324" stroke="#10b981" stroke-width="1.2" stroke-opacity="0.7" />
+  <text x="50" y="429" fill="#34d399" font-size="11" font-weight="700" letter-spacing="0.6" class="sans">GROUNDED ASSISTANT ANSWER · SOURCE-ATTRIBUTED</text>
+  <text x="50" y="453" fill="#f8fafc" font-size="13" class="sans">• A3 Route: Clear for daytime travel — only one scheduled overnight ramp closure near Würzburg.</text>
+  <text x="50" y="475" fill="#f8fafc" font-size="13" class="sans">• Weather: Expect light rain and 14°C arriving in Frankfurt (22 km/h wind, no DWD warnings).</text>
+  <text x="50" y="497" fill="#f8fafc" font-size="13" class="sans">• Civil Protection: No active NINA / MOWAS alerts along the destination corridor.</text>
+  <text x="50" y="519" fill="#94a3b8" font-size="11" class="mono">Sources: verkehr.autobahn.de · api.brightsky.dev (DWD) · warnung.bund.de (NINA) · retrievedAt: ISO-8601</text>
+</svg>
