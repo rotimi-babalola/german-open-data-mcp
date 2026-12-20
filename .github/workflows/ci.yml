@@ -2,16 +2,19 @@ name: CI
 
 on:
   pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' && contains(github.workflow_ref, '/.github/workflows/ci.yml@') }}
 
 jobs:
   quality:
@@ -50,13 +53,25 @@ jobs:
       - name: Build CLI bundle
         run: npm run build
 
+      - name: Verify CLI bundle shebang
+        run: |
+          if [ ! -f dist/cli.js ]; then
+            echo "Expected dist/cli.js to exist after npm run build" >&2
+            exit 1
+          fi
+          first_line=$(head -n 1 dist/cli.js)
+          if [ "$first_line" != "#!/usr/bin/env node" ]; then
+            echo "Expected dist/cli.js to start with '#!/usr/bin/env node', got: $first_line" >&2
+            exit 1
+          fi
+
       - name: Wrangler bundle dry-run
-        if: matrix.node-version == 22 && hashFiles('wrangler.jsonc', 'wrangler.json', 'wrangler.toml') != ''
+        if: matrix.node-version == 22
         run: npx wrangler deploy --dry-run
 
   pr-hygiene:
     name: PR Size & Description Check (Advisory)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && contains(github.workflow_ref, '/.github/workflows/ci.yml@')
     runs-on: ubuntu-latest
 
     steps:
