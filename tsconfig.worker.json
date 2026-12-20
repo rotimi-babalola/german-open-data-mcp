@@ -8,6 +8,7 @@
   "include": [
     "src/**/*.ts",
     "src/types/worker-configuration.d.ts",
+    "scripts/worker-smoke.ts",
     "tests/helpers/web-test-helpers.ts",
     "tests/helpers/worker-test-harness.ts",
     "tests/integration/worker*.test.ts"
