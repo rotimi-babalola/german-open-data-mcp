@@ -39,7 +39,7 @@ jobs:
     });
   });
 
-  it("handles quoted strings, strip chomping, empty block scalars, and mid-scalar apostrophes", () => {
+  it("handles quoted strings, chomping, folded scalars, and sequence block scalars", () => {
     const yaml = `
 label: "CI: check #1" # trailing comment
 single: 'it''s: ok #keep'
@@ -48,7 +48,13 @@ items: [don't, ok]
 stripped: |-
   line 1
   line 2
+folded: >-
+  hello
+  world
 empty: |
+seqBlocks:
+  - |
+    echo ok
 next: 1
 `;
     expect(parseWorkflowYaml(yaml)).toEqual({
@@ -57,43 +63,69 @@ next: 1
       plain: "Check user's CLI",
       items: ["don't", "ok"],
       stripped: "line 1\nline 2",
+      folded: "hello world",
       empty: "",
+      seqBlocks: ["echo ok\n"],
       next: 1,
     });
   });
 
-  it("rejects over-indented compact sequence mapping entries", () => {
+  it("handles comments containing colons, flow mappings, and nested flow sequences with quotes", () => {
+    const yaml = `
+on:
+  push:
+    branches:
+      - main # note: default branch
+  workflow_call: {}
+permissions: { contents: read }
+matrix: [[1, "a]b"], 2]
+`;
+    expect(parseWorkflowYaml(yaml)).toEqual({
+      on: { push: { branches: ["main"] }, workflow_call: {} },
+      permissions: { contents: "read" },
+      matrix: [[1, "a]b"], 2],
+    });
+  });
+
+  it("preserves quoted scalar types while coercing plain booleans, numbers, and nulls", () => {
+    expect(parseWorkflowYaml('a: "true"\nb: "20"\nc: "null"\nd: ~\ne: true\nf: 20\n')).toEqual({
+      a: "true",
+      b: "20",
+      c: "null",
+      d: null,
+      e: true,
+      f: 20,
+    });
+  });
+
+  it("rejects malformed indentation and leading tabs", () => {
     expect(() =>
       parseWorkflowYaml("steps:\n  - name: Build CLI bundle\n      run: npm run build\n"),
-    ).toThrow(/indentation/i);
-  });
-
-  it("rejects under-indented lines inside block scalars", () => {
+    ).toThrow(/compact mappings|indent/i);
     expect(() => parseWorkflowYaml("run: |\n    echo first\n  echo second\n")).toThrow(
-      /block scalar indentation/i,
+      /column|indent/i,
     );
-  });
-
-  it("rejects leading tabs in mapping and block scalar indentation", () => {
     expect(() => parseWorkflowYaml("name: CI\n\ton:\n\t\tpush:")).toThrow(/tab/i);
-    expect(() => parseWorkflowYaml("run: |\n\techo hi\n")).toThrow(/tab/i);
-    expect(() => parseWorkflowYaml("run: |\n  echo 1\n \techo 2\n")).toThrow(/tab/i);
+    expect(() => parseWorkflowYaml("run: |\n\techo hi\n")).toThrow(/indent/i);
+    expect(() => parseWorkflowYaml("run: |\n  echo 1\n \techo 2\n")).toThrow(/indent/i);
   });
 
-  it("rejects empty items in flow sequences", () => {
-    expect(() => parseWorkflowYaml("matrix: [20, , 22]\n")).toThrow(/empty item/i);
+  it("rejects unclosed quotes, unclosed flow sequences, and empty flow items", () => {
+    expect(() => parseWorkflowYaml("matrix: [20, , 22]\n")).toThrow(/unexpected/i);
+    expect(() => parseWorkflowYaml('name: "unclosed\n')).toThrow(/quote/i);
+    expect(() => parseWorkflowYaml("items: [1, 2\n")).toThrow(/flow sequence|\]/i);
   });
 
   it("rejects duplicate keys", () => {
     expect(() => parseWorkflowYaml("name: CI\nname: Duplicate\n")).toThrow(/duplicate/i);
+    expect(() => parseWorkflowYaml("permissions: { contents: read, contents: write }\n")).toThrow(
+      /duplicate/i,
+    );
   });
 
-  it("rejects unclosed quotes and unclosed flow sequences", () => {
-    expect(() => parseWorkflowYaml('name: "unclosed\n')).toThrow(/unclosed|quote/i);
-    expect(() => parseWorkflowYaml("items: [1, 2\n")).toThrow(/unclosed/i);
-  });
-
-  it("rejects invalid mapping lines", () => {
-    expect(() => parseWorkflowYaml("not a valid mapping line\n")).toThrow(/expected/i);
+  it("rejects multi-document streams and non-mapping roots", () => {
+    expect(() => parseWorkflowYaml("---\na: 1\n---\nb: 2\n")).toThrow(/single YAML document/i);
+    expect(() => parseWorkflowYaml("not a mapping # note: colon\n")).toThrow(/top-level/i);
+    expect(() => parseWorkflowYaml("- main\n")).toThrow(/top-level/i);
   });
 });

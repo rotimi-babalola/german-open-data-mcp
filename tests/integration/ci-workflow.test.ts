@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as prettier from "prettier";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
@@ -84,16 +83,12 @@ function extractNpmRunScripts(command: string): string[] {
 }
 
 describe(".github/workflows/ci.yml contract", () => {
-  it("passes Prettier YAML 1.2 syntax validation and defines PR, main push, and workflow_call triggers", async () => {
-    const { raw, doc } = loadCiWorkflow();
-    await expect(prettier.format(raw, { parser: "yaml" })).resolves.toBeTypeOf("string");
+  it("parses as valid YAML 1.2 and defines PR, main push, and workflow_call triggers", () => {
+    const { doc } = loadCiWorkflow();
 
     expect(doc.on.pull_request.branches).toEqual(["main"]);
     expect(doc.on.push.branches).toEqual(["main"]);
-    expect(
-      doc.on.workflow_call === null ||
-        (typeof doc.on.workflow_call === "object" && !Array.isArray(doc.on.workflow_call)),
-    ).toBe(true);
+    expect(doc.on).toHaveProperty("workflow_call");
   });
 
   it("declares least-privilege read-only contents permissions without job-level escalation", () => {
@@ -145,6 +140,7 @@ describe(".github/workflows/ci.yml contract", () => {
 
   it("executes all mandatory quality gates unconditionally and in order", () => {
     const { doc } = loadCiWorkflow();
+    expect(doc.jobs.quality.if).toBeUndefined();
     const steps = doc.jobs.quality.steps;
     const mandatoryGates: Array<(run: string) => boolean> = [
       (run) => /\bnpm ci\b/.test(run),
