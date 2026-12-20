@@ -189,6 +189,7 @@ describe("MCP server assembly and protocol integration (InMemoryTransport)", () 
   it("reports cache: null in de://status when a custom minimal HttpClient without getCacheStats is injected", async () => {
     const minimalHttp: HttpClient = {
       fetchJson: vi.fn(),
+      fetchText: vi.fn(),
     };
     const { client, close } = await connectClient(defaultConfig(), { http: minimalHttp });
     try {

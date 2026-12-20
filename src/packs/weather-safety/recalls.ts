@@ -1,50 +1,47 @@
 import { z } from "zod";
-import { formatToolResult } from "../../core/format.js";
+import { classifyToolError, formatToolResult } from "../../core/format.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
   defineTool,
   type InferToolInput,
 } from "../../core/registry.js";
+import { BundeslandCode } from "../geo-calendar/index.js";
 import {
-  BUNDESLAND_CODES,
-  BundeslandCode,
-  resolveBundeslandCodeFromName,
-} from "../geo-calendar/index.js";
-import { stripHtmlToText, truncatePlainText } from "./html.js";
-import {
-  compareCodeUnits,
-  compareIsoTimestamps,
-  firstText,
-  matchesCaseInsensitive,
-  normalizeUnixTimestamp,
-  nullableString,
-  omitUndefined,
-} from "./shared.js";
+  RECALLS_ENDPOINT_URL,
+  RECALLS_SOURCE,
+  RECALLS_TTL_SECONDS,
+  RECALL_CATEGORIES,
+  buildRecallFeedUrl,
+  compareRecalls,
+  createRecallsRssSchema,
+  recallDedupeKey,
+  selectRecallFeeds,
+  type NormalizedFoodRecall,
+  type NormalizedRecallCategory,
+  type RecallCategoryFilter,
+  type RecallUpstreamFeedType,
+} from "./recalls-normalize.js";
+import { matchesCaseInsensitive, omitUndefined, settleFeedFetches } from "./shared.js";
 
-export const RECALLS_SOURCE = "lebensmittelwarnung.de";
-export const RECALLS_ENDPOINT_URL =
-  "https://megov.bayern.de/verbraucherschutz/baystmuv-verbraucherinfo/rest/api/warnings/merged";
-export const RECALLS_TTL_SECONDS = 900;
-const RECALLS_CACHE_KEY = "lebensmittelwarnung:merged";
-const RECALLS_UPSTREAM_ROWS = 100;
-const RECALL_MAX_REASON_CHARS = 500;
-/** Public mobile-app client header required by the Bavarian consumer-protection REST API. */
-const RECALLS_PUBLIC_CLIENT_AUTH =
-  "baystmuv-vi-1.0 os=ios, key=9d9e8972-ff15-4943-8fea-117b5a973c61";
+export {
+  RECALLS_ENDPOINT_URL,
+  RECALLS_SOURCE,
+  RECALLS_TTL_SECONDS,
+  RECALL_CATEGORIES,
+  buildRecallFeedUrl,
+  type NormalizedFoodRecall,
+  type NormalizedRecallCategory,
+  type RecallCategoryFilter,
+  type RecallUpstreamFeedType,
+};
 
-export const RECALL_CATEGORIES = ["food", "cosmetics", "consumer_products", "all"] as const;
-export type RecallCategoryFilter = (typeof RECALL_CATEGORIES)[number];
-export type NormalizedRecallCategory = Exclude<RecallCategoryFilter, "all">;
-
-export interface NormalizedFoodRecall {
-  title: string;
-  category: NormalizedRecallCategory;
-  publishedDate: string | null;
-  affectedStates: BundeslandCode[];
-  reason?: string;
-  manufacturer?: string;
-  url?: string;
+export interface FailedRecallFeed {
+  feed: RecallUpstreamFeedType;
+  code: string;
+  message: string;
 }
+
+const RSS_ACCEPT_HEADER = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8";
 
 const recallsInputShape = {
   category: z
@@ -73,180 +70,14 @@ const recallsInputShape = {
 
 type RecallsInput = InferToolInput<typeof recallsInputShape>;
 
-const recallProductSchema = z.object({
-  designation: nullableString,
-  manufacturer: nullableString,
-  category: nullableString,
-});
-
-const recallSafetyInfoSchema = z.object({
-  hazardDescription: nullableString,
-  hazard: nullableString,
-});
-
-const recallRapexInfoSchema = z.object({
-  hazard: nullableString,
-  hazardDescription: nullableString,
-  riskType: nullableString,
-});
-
-const recallDocSchema = z.object({
-  _type: nullableString,
-  archived: z.boolean().nullish(),
-  link: nullableString,
-  publishedDate: z.union([z.number().finite(), z.string()]).nullish(),
-  title: nullableString,
-  warning: nullableString,
-  category: nullableString,
-  affectedStates: z.array(z.string()).nullish(),
-  product: recallProductSchema.nullish(),
-  safetyInformation: recallSafetyInfoSchema.nullish(),
-  rapexInformation: recallRapexInfoSchema.nullish(),
-});
-
-const recallsMergedResponseSchema = z.object({
-  response: z.object({
-    docs: z.array(recallDocSchema),
-  }),
-});
-
-type RecallDoc = z.infer<typeof recallDocSchema>;
-
-const NATIONWIDE_STATE_MARKERS = new Set([
-  "alle bundesländer",
-  "alle bundeslaender",
-  "bundesweit",
-  "deutschlandweit",
-  "alle",
-]);
-
-const ALL_BUNDESLAND_CODES_SORTED: readonly BundeslandCode[] = [...BUNDESLAND_CODES].sort(
-  compareCodeUnits,
-);
-
-function classifyRecallCategory(doc: RecallDoc): NormalizedRecallCategory {
-  const categoryHints = [doc.category, doc.product?.category, doc._type]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.toLowerCase());
-
-  if (categoryHints.some((hint) => hint.includes("kosmetik") || hint.includes("cosmetic"))) {
-    return "cosmetics";
+function reconcileTruncatedRecallsCount(data: unknown): void {
+  if (data === null || typeof data !== "object") {
+    return;
   }
-
-  const rawType = (doc._type ?? "").toLowerCase();
-  if (
-    rawType.includes("product") ||
-    categoryHints.some(
-      (hint) =>
-        hint.includes("bedarf") ||
-        hint.includes("spielzeug") ||
-        hint.includes("tabak") ||
-        hint.includes("consumer") ||
-        hint.includes("rapex"),
-    )
-  ) {
-    return "consumer_products";
+  const record = data as Record<string, unknown>;
+  if (Array.isArray(record["recalls"])) {
+    record["count"] = record["recalls"].length;
   }
-
-  return "food";
-}
-
-function normalizeAffectedStates(
-  rawStates: readonly string[] | null | undefined,
-): BundeslandCode[] {
-  if (!rawStates || rawStates.length === 0) {
-    return [];
-  }
-
-  const codes = new Set<BundeslandCode>();
-  for (const rawState of rawStates) {
-    const cleaned = stripHtmlToText(rawState, { singleLine: true });
-    if (cleaned === undefined) {
-      continue;
-    }
-    if (NATIONWIDE_STATE_MARKERS.has(cleaned.toLowerCase())) {
-      return [...ALL_BUNDESLAND_CODES_SORTED];
-    }
-
-    const parsedCode = BundeslandCode.safeParse(cleaned.toUpperCase());
-    if (parsedCode.success) {
-      codes.add(parsedCode.data);
-      continue;
-    }
-
-    const fromName = resolveBundeslandCodeFromName(cleaned);
-    if (fromName !== undefined) {
-      codes.add(fromName);
-    }
-  }
-
-  return [...codes].sort(compareCodeUnits);
-}
-
-function normalizeRecallDoc(doc: RecallDoc): NormalizedFoodRecall | undefined {
-  if (doc.archived === true) {
-    return undefined;
-  }
-
-  const title = stripHtmlToText(firstText(doc.title, doc.product?.designation), {
-    singleLine: true,
-  });
-  if (title === undefined) {
-    return undefined;
-  }
-
-  const rawReason = stripHtmlToText(
-    firstText(
-      doc.warning,
-      doc.safetyInformation?.hazardDescription,
-      doc.safetyInformation?.hazard,
-      doc.rapexInformation?.hazard,
-      doc.rapexInformation?.hazardDescription,
-      doc.rapexInformation?.riskType,
-    ),
-    { singleLine: true },
-  );
-  const reason =
-    rawReason !== undefined
-      ? truncatePlainText(rawReason, RECALL_MAX_REASON_CHARS).text
-      : undefined;
-
-  const manufacturer = stripHtmlToText(doc.product?.manufacturer, { singleLine: true });
-  const url = firstText(doc.link);
-
-  return omitUndefined<NormalizedFoodRecall>({
-    title,
-    category: classifyRecallCategory(doc),
-    publishedDate: normalizeUnixTimestamp(doc.publishedDate),
-    affectedStates: normalizeAffectedStates(doc.affectedStates),
-    reason,
-    manufacturer,
-    url,
-  });
-}
-
-function compareRecalls(a: NormalizedFoodRecall, b: NormalizedFoodRecall): number {
-  const dateDiff = compareIsoTimestamps(a.publishedDate, b.publishedDate, "desc");
-  if (dateDiff !== 0) {
-    return dateDiff;
-  }
-  const titleDiff = compareCodeUnits(a.title, b.title);
-  if (titleDiff !== 0) {
-    return titleDiff;
-  }
-  return compareCodeUnits(a.url ?? "", b.url ?? "");
-}
-
-function buildRecallsRequestBody() {
-  const queryBlock = {
-    rows: RECALLS_UPSTREAM_ROWS,
-    sort: "publishedDate desc, title asc",
-    start: 0,
-  };
-  return {
-    food: queryBlock,
-    products: queryBlock,
-  };
 }
 
 export const foodRecallsTool = defineTool({
@@ -259,39 +90,55 @@ export const foodRecallsTool = defineTool({
   inputSchema: recallsInputShape,
   annotations: READ_ONLY_TOOL_ANNOTATIONS,
   async execute(input: RecallsInput, ctx) {
-    const response = await ctx.http.fetchJson(RECALLS_ENDPOINT_URL, {
-      method: "POST",
-      body: buildRecallsRequestBody(),
-      headers: {
-        Authorization: RECALLS_PUBLIC_CLIENT_AUTH,
-      },
-      schema: recallsMergedResponseSchema,
-      ttlSeconds: RECALLS_TTL_SECONDS,
-      cacheKey: RECALLS_CACHE_KEY,
+    const feeds = selectRecallFeeds(input.category);
+
+    const { successes, failures, allCached, latestRetrievedAt } = await settleFeedFetches(
+      feeds,
+      (feed) =>
+        ctx.http.fetchText(buildRecallFeedUrl(feed.type), {
+          headers: { Accept: RSS_ACCEPT_HEADER },
+          schema: createRecallsRssSchema(feed.category),
+          ttlSeconds: RECALLS_TTL_SECONDS,
+        }),
+    );
+
+    const failedFeeds: FailedRecallFeed[] = failures.map(({ feed, reason }) => {
+      const classified = classifyToolError(reason);
+      ctx.logger.warn("Food recalls sub-feed failed; continuing with remaining feeds", {
+        feed: feed.type,
+        code: classified.code,
+        message: classified.message,
+      });
+      return {
+        feed: feed.type,
+        code: classified.code,
+        message: classified.message,
+      };
     });
 
-    const rawDocs = response.data.response.docs;
-    const normalized: NormalizedFoodRecall[] = [];
+    const deduped = new Map<string, NormalizedFoodRecall>();
+    for (const { data: items } of successes) {
+      for (const item of items) {
+        const key = recallDedupeKey(item);
+        if (!deduped.has(key)) {
+          deduped.set(key, item);
+        }
+      }
+    }
 
-    for (const doc of rawDocs) {
-      const item = normalizeRecallDoc(doc);
-      if (item === undefined) {
-        continue;
-      }
-      if (input.category !== "all" && item.category !== input.category) {
-        continue;
-      }
+    const filtered: NormalizedFoodRecall[] = [];
+    for (const item of deduped.values()) {
       if (input.state !== undefined && !item.affectedStates.includes(input.state)) {
         continue;
       }
       if (!matchesCaseInsensitive(input.query, item.title, item.reason, item.manufacturer)) {
         continue;
       }
-      normalized.push(item);
+      filtered.push(item);
     }
 
-    normalized.sort(compareRecalls);
-    const limited = normalized.slice(0, input.limit);
+    filtered.sort(compareRecalls);
+    const limited = filtered.slice(0, input.limit);
 
     const filters = omitUndefined({
       category: input.category,
@@ -301,13 +148,15 @@ export const foodRecallsTool = defineTool({
 
     return formatToolResult({
       source: RECALLS_SOURCE,
-      retrievedAt: response.retrievedAt,
-      cached: response.cached,
+      retrievedAt: latestRetrievedAt || new Date().toISOString(),
+      cached: allCached,
       maxResponseChars: ctx.config.maxResponseChars,
+      onTruncate: reconcileTruncatedRecallsCount,
       data: {
         filters,
         count: limited.length,
-        totalMatched: normalized.length,
+        totalMatched: filtered.length,
+        ...(failedFeeds.length > 0 ? { failedFeeds } : {}),
         recalls: limited,
       },
     });

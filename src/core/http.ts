@@ -1,4 +1,4 @@
-import { ZodError, type z } from "zod";
+import { ZodError, z } from "zod";
 import {
   TtlLruCache,
   readCachedJson,
@@ -33,8 +33,7 @@ export function buildUserAgent(version: string = DEFAULT_VERSION): string {
   return `german-open-data-mcp/${version} (+${PROJECT_REPO_URL})`;
 }
 
-export interface FetchJsonOptions<T> {
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+export interface FetchOptions {
   ttlSeconds?: number;
   timeoutMs?: number;
   headers?: Record<string, string>;
@@ -45,14 +44,35 @@ export interface FetchJsonOptions<T> {
   keyed?: boolean;
 }
 
-export interface FetchJsonResult<T> {
+export interface FetchJsonOptions<T> extends FetchOptions {
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+}
+
+export interface FetchTextOptions<T = string> extends FetchOptions {
+  schema?: z.ZodType<T, z.ZodTypeDef, unknown>;
+}
+
+export interface FetchResult<T> {
   data: T;
   cached: boolean;
   retrievedAt: string;
 }
 
+export type FetchJsonResult<T> = FetchResult<T>;
+export type FetchTextResult<T = string> = FetchResult<T>;
+
 export interface HttpClient {
   fetchJson<T>(url: string, options: FetchJsonOptions<T>): Promise<FetchJsonResult<T>>;
+  fetchText(
+    url: string,
+    options?: Omit<FetchTextOptions<string>, "schema"> & { schema?: undefined },
+  ): Promise<FetchTextResult<string>>;
+  fetchText<T>(
+    url: string,
+    options: Omit<FetchTextOptions<T>, "schema"> & {
+      schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+    },
+  ): Promise<FetchTextResult<T>>;
 }
 
 export interface CreateHttpClientOptions {
@@ -156,11 +176,15 @@ function extractRequestCredentials(
   return { material, secrets: [...secrets] };
 }
 
-function prepareRequest<T>(
+const TEXT_RESPONSE_SCHEMA = z.string();
+const DEFAULT_TEXT_ACCEPT = "text/plain, application/xml, text/xml;q=0.9, */*;q=0.8";
+
+function prepareRequest(
   url: string,
-  callOptions: FetchJsonOptions<T>,
+  callOptions: FetchOptions,
   defaults: {
     userAgent: string;
+    defaultAccept: string;
     defaultTimeoutMs: number;
     baseSecrets: readonly string[];
   },
@@ -182,7 +206,7 @@ function prepareRequest<T>(
 
   const headers = new Headers();
   headers.set("User-Agent", defaults.userAgent);
-  headers.set("Accept", "application/json");
+  headers.set("Accept", defaults.defaultAccept);
   if (callOptions.headers) {
     for (const [key, value] of Object.entries(callOptions.headers)) {
       headers.set(key, value);
@@ -263,12 +287,11 @@ function rethrowTransportFailure(
   throw new Error(message);
 }
 
-async function executeUpstreamFetch<T>(
+async function fetchUpstreamText(
   prepared: PreparedRequest,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   now: () => number,
   logger: Logger,
-): Promise<{ data: T; rawJson: unknown }> {
+): Promise<string> {
   const { parsedUrl, redactedUrl, method, headers, body, timeoutMs, credentials } = prepared;
 
   let response: Response;
@@ -302,16 +325,48 @@ async function executeUpstreamFetch<T>(
     });
   }
 
-  let rawText: string;
   try {
-    rawText = await response.text();
+    return await response.text();
   } catch (error: unknown) {
     rethrowTransportFailure(error, redactedUrl, timeoutMs, credentials.secrets, logger);
   }
+}
 
-  let rawJson: unknown;
+function parseUpstreamPayload<T>(
+  raw: unknown,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  prepared: PreparedRequest,
+  logger: Logger,
+): T {
   try {
-    rawJson = JSON.parse(rawText) as unknown;
+    return schema.parse(raw);
+  } catch (error: unknown) {
+    if (error instanceof ZodError) {
+      const scrubbedError = scrubZodError(error, prepared.credentials.secrets);
+      const safeSummary = scrubbedError.issues
+        .slice(0, 5)
+        .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+        .join("; ");
+      logger.warn("Upstream payload failed schema validation", {
+        url: prepared.redactedUrl,
+        issues: safeSummary,
+      });
+      throw scrubbedError;
+    }
+    throw error;
+  }
+}
+
+async function fetchUpstreamJsonRaw(
+  prepared: PreparedRequest,
+  now: () => number,
+  logger: Logger,
+): Promise<unknown> {
+  const { redactedUrl, credentials } = prepared;
+  const rawText = await fetchUpstreamText(prepared, now, logger);
+
+  try {
+    return JSON.parse(rawText) as unknown;
   } catch {
     const safeMessage = redactSecrets(
       `Invalid JSON response from ${redactedUrl}`,
@@ -319,25 +374,6 @@ async function executeUpstreamFetch<T>(
     );
     logger.warn("Upstream returned invalid JSON", { url: redactedUrl });
     throw new UpstreamHttpError(502, safeMessage, { url: redactedUrl });
-  }
-
-  try {
-    const data = schema.parse(rawJson);
-    return { data, rawJson };
-  } catch (error: unknown) {
-    if (error instanceof ZodError) {
-      const scrubbedError = scrubZodError(error, credentials.secrets);
-      const safeSummary = scrubbedError.issues
-        .slice(0, 5)
-        .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
-        .join("; ");
-      logger.warn("Upstream payload failed schema validation", {
-        url: redactedUrl,
-        issues: safeSummary,
-      });
-      throw scrubbedError;
-    }
-    throw error;
   }
 }
 
@@ -360,12 +396,16 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
     return options.edgeCache ?? resolveDefaultEdgeCache();
   };
 
-  async function fetchJson<T>(
+  async function executeCachedRequest<T>(
     url: string,
-    callOptions: FetchJsonOptions<T>,
-  ): Promise<FetchJsonResult<T>> {
+    callOptions: FetchOptions,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    defaultAccept: string,
+    fetchLiveRaw: (prepared: PreparedRequest) => Promise<unknown>,
+  ): Promise<FetchResult<T>> {
     const prepared = prepareRequest(url, callOptions, {
       userAgent,
+      defaultAccept,
       defaultTimeoutMs,
       baseSecrets,
     });
@@ -386,7 +426,7 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
       const hit = await readCachedJson({
         plan: cachePlan,
         memoryCache: cache,
-        schema: callOptions.schema,
+        schema,
         now,
         redactedUrl: prepared.redactedUrl,
         requestSecrets: prepared.credentials.secrets,
@@ -409,14 +449,15 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
       throw error;
     }
 
-    const { data, rawJson } = await executeUpstreamFetch(prepared, callOptions.schema, now, logger);
+    const raw = await fetchLiveRaw(prepared);
+    const data = parseUpstreamPayload(raw, schema, prepared, logger);
 
     const retrievedAt = new Date(now()).toISOString();
     if (cachePlan !== undefined) {
       await writeCachedJson({
         plan: cachePlan,
         memoryCache: cache,
-        envelope: { raw: rawJson, retrievedAt },
+        envelope: { raw, retrievedAt },
         redactedUrl: prepared.redactedUrl,
         requestSecrets: prepared.credentials.secrets,
         logger,
@@ -430,8 +471,46 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
     };
   }
 
+  async function fetchJson<T>(
+    url: string,
+    callOptions: FetchJsonOptions<T>,
+  ): Promise<FetchJsonResult<T>> {
+    return executeCachedRequest(
+      url,
+      callOptions,
+      callOptions.schema,
+      "application/json",
+      (prepared) => fetchUpstreamJsonRaw(prepared, now, logger),
+    );
+  }
+
+  function fetchText(
+    url: string,
+    callOptions?: Omit<FetchTextOptions<string>, "schema"> & { schema?: undefined },
+  ): Promise<FetchTextResult<string>>;
+  function fetchText<T>(
+    url: string,
+    callOptions: Omit<FetchTextOptions<T>, "schema"> & {
+      schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+    },
+  ): Promise<FetchTextResult<T>>;
+  async function fetchText<T = string>(
+    url: string,
+    callOptions: FetchTextOptions<T> = {},
+  ): Promise<FetchTextResult<T>> {
+    const schema = (callOptions.schema ?? TEXT_RESPONSE_SCHEMA) as z.ZodType<
+      T,
+      z.ZodTypeDef,
+      unknown
+    >;
+    return executeCachedRequest(url, callOptions, schema, DEFAULT_TEXT_ACCEPT, (prepared) =>
+      fetchUpstreamText(prepared, now, logger),
+    );
+  }
+
   return {
     fetchJson,
+    fetchText,
     getCacheStats: () => cache.getStats(),
   };
 }
