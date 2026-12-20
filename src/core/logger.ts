@@ -1,4 +1,4 @@
-import { redactSecrets, serializeRedactedJson } from "./redact.js";
+import { redactRecord, redactSecrets, serializeRedactedJson } from "./redact.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -11,6 +11,26 @@ export interface Logger {
 
 export interface CreateStderrLoggerOptions {
   secrets?: readonly string[];
+}
+
+export function createRedactingLogger(baseLogger: Logger, secrets?: readonly string[]): Logger {
+  const wrap =
+    (method: LogLevel): Logger[LogLevel] =>
+    (message, meta) => {
+      const safeMessage = redactSecrets(message, secrets);
+      if (meta !== undefined) {
+        baseLogger[method](safeMessage, redactRecord(meta, secrets));
+        return;
+      }
+      baseLogger[method](safeMessage);
+    };
+
+  return {
+    debug: wrap("debug"),
+    info: wrap("info"),
+    warn: wrap("warn"),
+    error: wrap("error"),
+  };
 }
 
 export function createStderrLogger(options: CreateStderrLoggerOptions = {}): Logger {

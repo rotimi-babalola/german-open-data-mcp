@@ -9,6 +9,7 @@
   "exclude": [
     "src/worker.ts",
     "src/types/worker-configuration.d.ts",
-    "tests/integration/worker.test.ts"
+    "tests/helpers/worker-test-harness.ts",
+    "tests/integration/worker*.test.ts"
   ]
 }

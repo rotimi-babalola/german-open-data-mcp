@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { TtlLruCache, type CachedJsonEnvelope } from "../core/cache.js";
 import {
   ConfigValidationError,
-  KEY_HEADERS,
+  collectHeaderSecrets,
   resolveRequestConfig,
   type ServerConfig,
 } from "../core/config.js";
@@ -108,19 +108,7 @@ function respondUnexpectedMcpError(
 }
 
 function collectRequestSecrets(config: ServerConfig, req: IncomingMessage): string[] {
-  const secrets = new Set<string>(collectActiveSecrets(config.keys));
-  for (const headerName of Object.values(KEY_HEADERS)) {
-    const raw = req.headers[headerName.toLowerCase()];
-    const values = Array.isArray(raw) ? raw : raw !== undefined ? [raw] : [];
-    for (const value of values) {
-      const trimmed = value.trim();
-      if (trimmed.length > 0) {
-        secrets.add(value);
-        secrets.add(trimmed);
-      }
-    }
-  }
-  return [...secrets];
+  return [...new Set([...collectActiveSecrets(config.keys), ...collectHeaderSecrets(req.headers)])];
 }
 
 function readJsonBody(req: IncomingMessage, maxBodyBytes: number): Promise<BodyReadResult> {
