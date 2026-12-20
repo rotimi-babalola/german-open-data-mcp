@@ -51,7 +51,7 @@ Once connected, your assistant can chain multiple official data sources in a sin
 
 Connect directly to the hosted **Cloudflare Workers** deployment over **Streamable HTTP**—no Node.js installation, no API keys, and no local background process required.
 
-Replace `<your-subdomain>` below with your deployed Cloudflare Workers subdomain (for example, `https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp`).
+Use the hosted endpoint `https://german-open-data-mcp.tolurotimi.workers.dev/mcp` directly below (or substitute your own Worker URL if you self-host).
 
 ### Antigravity (`mcp_config.json`)
 
@@ -59,7 +59,7 @@ Replace `<your-subdomain>` below with your deployed Cloudflare Workers subdomain
 {
   "mcpServers": {
     "german-open-data": {
-      "serverUrl": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp"
+      "serverUrl": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
     }
   }
 }
@@ -72,13 +72,13 @@ Replace `<your-subdomain>` below with your deployed Cloudflare Workers subdomain
   "mcpServers": {
     "german-open-data": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp"]
+      "args": ["-y", "mcp-remote", "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"]
     }
   }
 }
 ```
 
-> **Native remote connectors:** If your Claude Desktop version supports native remote MCP connectors in **Settings → Connectors**, add `https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp` directly without `mcp-remote`.
+> **Native remote connectors:** If your Claude Desktop version supports native remote MCP connectors in **Settings → Connectors**, add `https://german-open-data-mcp.tolurotimi.workers.dev/mcp` directly without `mcp-remote`.
 
 ### Cursor (`.cursor/mcp.json`)
 
@@ -86,7 +86,7 @@ Replace `<your-subdomain>` below with your deployed Cloudflare Workers subdomain
 {
   "mcpServers": {
     "german-open-data": {
-      "url": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp"
+      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
     }
   }
 }
@@ -101,7 +101,7 @@ Replace `<your-subdomain>` below with your deployed Cloudflare Workers subdomain
   "servers": {
     "german-open-data": {
       "type": "http",
-      "url": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp"
+      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
     }
   }
 }
@@ -113,7 +113,7 @@ Replace `<your-subdomain>` below with your deployed Cloudflare Workers subdomain
 {
   "mcpServers": {
     "german-open-data": {
-      "serverUrl": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp"
+      "serverUrl": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
     }
   }
 }
@@ -127,7 +127,7 @@ Expose only the tool packs your workflow needs to keep tool definitions lean in 
 {
   "mcpServers": {
     "german-open-data": {
-      "url": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp?packs=geo,weather"
+      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp?packs=geo,weather"
     }
   }
 }
@@ -139,7 +139,7 @@ Or send the `X-Mcp-Packs` HTTP header:
 {
   "mcpServers": {
     "german-open-data": {
-      "url": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp",
+      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp",
       "headers": {
         "X-Mcp-Packs": "geo,weather,mobility"
       }
@@ -156,7 +156,7 @@ The hosted Cloudflare Worker stores **zero** third-party API keys, and all 3 key
 {
   "mcpServers": {
     "german-open-data": {
-      "url": "https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp",
+      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp",
       "headers": {
         "X-Tankerkoenig-Api-Key": "your-tankerkoenig-key",
         "X-Bundestag-Dip-Api-Key": "your-bundestag-dip-key",

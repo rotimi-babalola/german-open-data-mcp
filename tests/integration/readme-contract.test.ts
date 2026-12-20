@@ -93,7 +93,9 @@ function parseJsonBlock(block: { index: number; raw: string }): unknown {
 
 function parseMcpUrl(rawUrl: string): URL {
   expect(rawUrl.startsWith("https://")).toBe(true);
-  const url = new URL(rawUrl.replace("<your-subdomain>", "example"));
+  expect(rawUrl).not.toContain("<your-subdomain>");
+  const url = new URL(rawUrl);
+  expect(url.origin).toBe("https://german-open-data-mcp.tolurotimi.workers.dev");
   expect(url.pathname).toBe("/mcp");
   return url;
 }
