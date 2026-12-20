@@ -1,4 +1,4 @@
-import { ZodError, type z } from "zod";
+import { ZodError, z } from "zod";
 import {
   TtlLruCache,
   readCachedJson,
@@ -33,8 +33,7 @@ export function buildUserAgent(version: string = DEFAULT_VERSION): string {
   return `german-open-data-mcp/${version} (+${PROJECT_REPO_URL})`;
 }
 
-export interface FetchJsonOptions<T> {
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+export interface FetchTextOptions {
   ttlSeconds?: number;
   timeoutMs?: number;
   headers?: Record<string, string>;
@@ -45,14 +44,21 @@ export interface FetchJsonOptions<T> {
   keyed?: boolean;
 }
 
+export interface FetchJsonOptions<T> extends FetchTextOptions {
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+}
+
 export interface FetchJsonResult<T> {
   data: T;
   cached: boolean;
   retrievedAt: string;
 }
 
+export type FetchTextResult = FetchJsonResult<string>;
+
 export interface HttpClient {
   fetchJson<T>(url: string, options: FetchJsonOptions<T>): Promise<FetchJsonResult<T>>;
+  fetchText(url: string, options?: FetchTextOptions): Promise<FetchTextResult>;
 }
 
 export interface CreateHttpClientOptions {
@@ -156,11 +162,15 @@ function extractRequestCredentials(
   return { material, secrets: [...secrets] };
 }
 
-function prepareRequest<T>(
+const TEXT_RESPONSE_SCHEMA = z.string();
+const DEFAULT_TEXT_ACCEPT = "text/plain, application/xml, text/xml;q=0.9, */*;q=0.8";
+
+function prepareRequest(
   url: string,
-  callOptions: FetchJsonOptions<T>,
+  callOptions: FetchTextOptions,
   defaults: {
     userAgent: string;
+    defaultAccept: string;
     defaultTimeoutMs: number;
     baseSecrets: readonly string[];
   },
@@ -182,7 +192,7 @@ function prepareRequest<T>(
 
   const headers = new Headers();
   headers.set("User-Agent", defaults.userAgent);
-  headers.set("Accept", "application/json");
+  headers.set("Accept", defaults.defaultAccept);
   if (callOptions.headers) {
     for (const [key, value] of Object.entries(callOptions.headers)) {
       headers.set(key, value);
@@ -263,12 +273,11 @@ function rethrowTransportFailure(
   throw new Error(message);
 }
 
-async function executeUpstreamFetch<T>(
+async function fetchUpstreamText(
   prepared: PreparedRequest,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   now: () => number,
   logger: Logger,
-): Promise<{ data: T; rawJson: unknown }> {
+): Promise<string> {
   const { parsedUrl, redactedUrl, method, headers, body, timeoutMs, credentials } = prepared;
 
   let response: Response;
@@ -302,12 +311,21 @@ async function executeUpstreamFetch<T>(
     });
   }
 
-  let rawText: string;
   try {
-    rawText = await response.text();
+    return await response.text();
   } catch (error: unknown) {
     rethrowTransportFailure(error, redactedUrl, timeoutMs, credentials.secrets, logger);
   }
+}
+
+async function executeUpstreamFetch<T>(
+  prepared: PreparedRequest,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  now: () => number,
+  logger: Logger,
+): Promise<{ data: T; rawJson: unknown }> {
+  const { redactedUrl, credentials } = prepared;
+  const rawText = await fetchUpstreamText(prepared, now, logger);
 
   let rawJson: unknown;
   try {
@@ -360,12 +378,16 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
     return options.edgeCache ?? resolveDefaultEdgeCache();
   };
 
-  async function fetchJson<T>(
+  async function executeCachedRequest<T>(
     url: string,
-    callOptions: FetchJsonOptions<T>,
+    callOptions: FetchTextOptions,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    defaultAccept: string,
+    executeLive: (prepared: PreparedRequest) => Promise<{ data: T; raw: unknown }>,
   ): Promise<FetchJsonResult<T>> {
     const prepared = prepareRequest(url, callOptions, {
       userAgent,
+      defaultAccept,
       defaultTimeoutMs,
       baseSecrets,
     });
@@ -386,7 +408,7 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
       const hit = await readCachedJson({
         plan: cachePlan,
         memoryCache: cache,
-        schema: callOptions.schema,
+        schema,
         now,
         redactedUrl: prepared.redactedUrl,
         requestSecrets: prepared.credentials.secrets,
@@ -409,14 +431,14 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
       throw error;
     }
 
-    const { data, rawJson } = await executeUpstreamFetch(prepared, callOptions.schema, now, logger);
+    const { data, raw } = await executeLive(prepared);
 
     const retrievedAt = new Date(now()).toISOString();
     if (cachePlan !== undefined) {
       await writeCachedJson({
         plan: cachePlan,
         memoryCache: cache,
-        envelope: { raw: rawJson, retrievedAt },
+        envelope: { raw, retrievedAt },
         redactedUrl: prepared.redactedUrl,
         requestSecrets: prepared.credentials.secrets,
         logger,
@@ -430,8 +452,46 @@ export function createHttpClient(options: CreateHttpClientOptions = {}): PoliteH
     };
   }
 
+  async function fetchJson<T>(
+    url: string,
+    callOptions: FetchJsonOptions<T>,
+  ): Promise<FetchJsonResult<T>> {
+    return executeCachedRequest(
+      url,
+      callOptions,
+      callOptions.schema,
+      "application/json",
+      async (prepared) => {
+        const { data, rawJson } = await executeUpstreamFetch(
+          prepared,
+          callOptions.schema,
+          now,
+          logger,
+        );
+        return { data, raw: rawJson };
+      },
+    );
+  }
+
+  async function fetchText(
+    url: string,
+    callOptions: FetchTextOptions = {},
+  ): Promise<FetchTextResult> {
+    return executeCachedRequest(
+      url,
+      callOptions,
+      TEXT_RESPONSE_SCHEMA,
+      DEFAULT_TEXT_ACCEPT,
+      async (prepared) => {
+        const text = await fetchUpstreamText(prepared, now, logger);
+        return { data: text, raw: text };
+      },
+    );
+  }
+
   return {
     fetchJson,
+    fetchText,
     getCacheStats: () => cache.getStats(),
   };
 }

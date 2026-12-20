@@ -341,6 +341,13 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
           retrievedAt: "2026-12-12T10:00:00.000Z",
         };
       },
+      async fetchText() {
+        return {
+          data: "",
+          cached: false,
+          retrievedAt: "2026-12-12T10:00:00.000Z",
+        };
+      },
     };
     const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 
@@ -600,6 +607,9 @@ describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
     const mockHttp: HttpClient = {
       async fetchJson() {
         throw new Error("Should not call fetchJson");
+      },
+      async fetchText() {
+        throw new Error("Should not call fetchText");
       },
     };
     const noopLogger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };

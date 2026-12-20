@@ -27,10 +27,22 @@ export function loadJsonFixture(relativePath: string): unknown {
   return JSON.parse(readFileSync(url, "utf8")) as unknown;
 }
 
+export function loadTextFixture(relativePath: string): string {
+  const url = new URL(`../fixtures/${relativePath}`, import.meta.url);
+  return readFileSync(url, "utf8");
+}
+
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
+  });
+}
+
+export function xmlResponse(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: { "Content-Type": "text/xml;charset=utf-8" },
   });
 }
 

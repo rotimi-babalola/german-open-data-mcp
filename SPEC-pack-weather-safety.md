@@ -11,7 +11,7 @@ Provide zero-key German weather, civil protection warnings, river flood gauges, 
 2. **NINA (`warnung.bund.de`):** `https://warnung.bund.de/api31/{mowas|dwd|lhp|police|katwarn}/mapData.json`, `/dashboard/{ars}.json`, `/warnings/{id}.json`
 3. **PEGELONLINE:** `https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json`
 4. **Umweltbundesamt Air Data:** `https://luftdaten.umweltbundesamt.de/api/air-data/v4/...`
-5. **Lebensmittelwarnung:** Official portal JSON API (`lebensmittelwarnung.de` / `bundesAPI` endpoint)
+5. **Lebensmittelwarnung:** Official `lebensmittelwarnung.de` RSS 2.0 XML feeds (`rssnewsfeed_Alle_DE.xml?type=...`)
 6. **Auswärtiges Amt:** `https://www.auswaertiges-amt.de/opendata/travelwarning` & `/travelwarning/{contentId}`
 
 ## Tools Exposed (6)

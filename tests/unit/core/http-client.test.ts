@@ -348,4 +348,50 @@ describe("createHttpClient (transport, timeouts, errors, and secret redaction)",
     expect(recovered.data).toEqual({ status: "good" });
     expect(stderrSpy.mock.calls.flat().join(" ")).not.toContain(secret);
   });
+
+  it("fetches and caches raw XML/text responses via fetchText with polite headers", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-20T08:00:00.000Z"));
+
+    const xmlPayload = '<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>';
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(xmlPayload, {
+          status: 200,
+          headers: { "content-type": "text/xml;charset=utf-8" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createHttpClient({ version: "0.1.0" });
+    const url = "https://www.lebensmittelwarnung.de/feed.xml";
+    const first = await client.fetchText(url, {
+      ttlSeconds: 900,
+      headers: { Accept: "application/rss+xml, text/xml" },
+    });
+    expect(first).toEqual({
+      data: xmlPayload,
+      cached: false,
+      retrievedAt: "2026-12-20T08:00:00.000Z",
+    });
+
+    const sentHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(sentHeaders.get("accept")).toBe("application/rss+xml, text/xml");
+    expect(sentHeaders.get("user-agent")).toContain("german-open-data-mcp/0.1.0");
+
+    vi.advanceTimersByTime(60_000);
+    const second = await client.fetchText(url, { ttlSeconds: 900 });
+    expect(second).toEqual({
+      data: xmlPayload,
+      cached: true,
+      retrievedAt: "2026-12-20T08:00:00.000Z",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await expect(client.fetchText("https://www.lebensmittelwarnung.de/other.xml")).rejects.toThrow(
+      UpstreamHttpError,
+    );
+  });
 });
