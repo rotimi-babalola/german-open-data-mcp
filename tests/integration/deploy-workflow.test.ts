@@ -162,7 +162,7 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     expect(ciDoc.on).toHaveProperty("workflow_call");
   });
 
-  it("orders secret check, checkout, Node 20+ setup, npm ci, pre-deploy override validation, deploy, URL resolution, and smoke checks", () => {
+  it("orders secret check, checkout, Node 22+ setup, npm ci, pre-deploy override validation, deploy, URL resolution, and smoke checks", () => {
     const { doc } = loadDeployWorkflow();
     const steps = doc.jobs.deploy.steps;
     const secretCheckRun = requireSecretCheckStep(doc).run;
@@ -188,7 +188,7 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     const setupNodeStep = steps[setupNodeIdx];
     expect(setupNodeStep?.with?.cache).toBe("npm");
     const nodeVersion = Number(setupNodeStep?.with?.["node-version"]);
-    expect(Number.isFinite(nodeVersion) && nodeVersion >= 20).toBe(true);
+    expect(Number.isFinite(nodeVersion) && nodeVersion >= 22).toBe(true);
 
     for (const idx of [
       secretCheckIdx,
