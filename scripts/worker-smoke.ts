@@ -145,9 +145,33 @@ const assertCheck = (condition: boolean, check: "url" | "config", reason: string
   }
 };
 
-export function normalizeWorkerBaseUrl(rawUrl: string): string {
+export interface NormalizeWorkerBaseUrlOptions {
+  requireHttps?: boolean;
+}
+
+function hasForbiddenUrlChars(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f || value[index] === "\\") {
+      return true;
+    }
+  }
+  return /\s/.test(value);
+}
+
+export function normalizeWorkerBaseUrl(
+  rawUrl: string,
+  options: NormalizeWorkerBaseUrlOptions = {},
+): string {
+  const { requireHttps = false } = options;
+  const expectedProtocols = requireHttps ? "https://" : "http:// or https://";
   const trimmed = rawUrl.trim();
   assertCheck(trimmed.length > 0, "url", "Worker base URL must not be empty.");
+  assertCheck(
+    !hasForbiddenUrlChars(trimmed),
+    "url",
+    `Invalid Worker base URL. Expected a valid ${expectedProtocols} URL without whitespace, backslashes, or control characters.`,
+  );
 
   let parsed: URL;
   try {
@@ -159,14 +183,26 @@ export function normalizeWorkerBaseUrl(rawUrl: string): string {
         : `Invalid Worker base URL: "${sanitizeText(trimmed)}".`;
     throw new WorkerSmokeError({
       check: "url",
-      reason: `${detail} Expected an http:// or https:// URL.`,
+      reason: `${detail} Expected a valid ${expectedProtocols} URL.`,
     });
   }
 
   assertCheck(
-    parsed.protocol === "http:" || parsed.protocol === "https:",
+    requireHttps
+      ? parsed.protocol === "https:"
+      : parsed.protocol === "http:" || parsed.protocol === "https:",
     "url",
-    `Unsupported URL protocol "${parsed.protocol}". Expected http:// or https://.`,
+    `Unsupported URL protocol "${parsed.protocol}". Expected ${expectedProtocols}.`,
+  );
+
+  const lower = trimmed.toLowerCase();
+  const schemePrefix = `${parsed.protocol}//`;
+  assertCheck(
+    lower.startsWith(schemePrefix) &&
+      !lower.startsWith(`${schemePrefix}/`) &&
+      parsed.hostname.length > 0,
+    "url",
+    `Invalid Worker base URL. Expected a valid ${expectedProtocols} host.`,
   );
   assertCheck(
     parsed.username.length === 0 && parsed.password.length === 0,

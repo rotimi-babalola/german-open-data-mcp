@@ -1,52 +1,24 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import {
+  PackageManifestSchema,
+  ReusableCallerJobSchema,
+  WorkflowJobSchema,
+  extractNpmRunScripts,
+  normalizeNeeds,
+  type WorkflowStep,
+} from "../helpers/workflow-contract.js";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, "../..");
 const deployWorkflowPath = resolve(repoRoot, ".github/workflows/deploy-cloudflare.yml");
+const resolveUrlScriptPath = resolve(repoRoot, "scripts/resolve-worker-url.ts");
 const packageJsonPath = resolve(repoRoot, "package.json");
-
-const StepSchema = z
-  .object({
-    id: z.string().min(1).optional(),
-    name: z.string().min(1).optional(),
-    uses: z.string().min(1).optional(),
-    run: z.string().optional(),
-    if: z.string().optional(),
-    with: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
-    env: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
-    "continue-on-error": z.boolean().optional(),
-  })
-  .strict();
-
-const ReusableCallerJobSchema = z
-  .object({
-    name: z.string().min(1).optional(),
-    uses: z.string().min(1),
-    if: z.string().optional(),
-    needs: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
-    permissions: z.record(z.string()).optional(),
-    with: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
-    secrets: z.union([z.literal("inherit"), z.record(z.string())]).optional(),
-  })
-  .strict();
-
-const RunnerJobSchema = z
-  .object({
-    name: z.string().min(1).optional(),
-    if: z.string().optional(),
-    needs: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
-    "runs-on": z.string().min(1),
-    permissions: z.record(z.string()).optional(),
-    steps: z.array(StepSchema).min(1),
-  })
-  .strict();
 
 const DispatchInputSchema = z
   .object({
@@ -80,13 +52,11 @@ const DeployWorkflowSchema = z
     jobs: z
       .object({
         quality: ReusableCallerJobSchema,
-        deploy: RunnerJobSchema,
+        deploy: WorkflowJobSchema,
       })
       .strict(),
   })
   .strict();
-
-const PackageScriptsSchema = z.object({ scripts: z.record(z.string()) });
 
 type DeployWorkflow = z.infer<typeof DeployWorkflowSchema>;
 
@@ -96,47 +66,59 @@ function loadDeployWorkflow(): { raw: string; doc: DeployWorkflow } {
   return { raw, doc };
 }
 
-function normalizeNeeds(needs: string | string[] | undefined): string[] {
-  if (needs === undefined) return [];
-  return Array.isArray(needs) ? needs : [needs];
+function requireStepRun(
+  step: WorkflowStep | undefined,
+  label: string,
+): WorkflowStep & {
+  run: string;
+} {
+  if (!step || typeof step.run !== "string" || step.run.trim().length === 0) {
+    throw new Error(`Expected deploy workflow to define a non-empty run script for ${label}`);
+  }
+  return { ...step, run: step.run };
 }
 
-function getSecretCheckStep(doc: DeployWorkflow) {
-  return doc.jobs.deploy.steps.find(
-    (step) =>
-      step.env?.CLOUDFLARE_API_TOKEN === "${{ secrets.CLOUDFLARE_API_TOKEN }}" &&
-      step.env?.CLOUDFLARE_ACCOUNT_ID === "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" &&
-      typeof step.run === "string",
+function requireSecretCheckStep(doc: DeployWorkflow): WorkflowStep & { run: string } {
+  const step = doc.jobs.deploy.steps.find(
+    (candidate) =>
+      candidate.env?.CLOUDFLARE_API_TOKEN === "${{ secrets.CLOUDFLARE_API_TOKEN }}" &&
+      candidate.env?.CLOUDFLARE_ACCOUNT_ID === "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" &&
+      typeof candidate.run === "string",
   );
+  return requireStepRun(step, "Cloudflare secret check step");
+}
+
+function requireDeployStep(doc: DeployWorkflow): WorkflowStep & { id: string } {
+  const step = doc.jobs.deploy.steps.find(
+    (candidate) => candidate.uses === "cloudflare/wrangler-action@v3",
+  );
+  if (!step || typeof step.id !== "string" || step.id.trim().length === 0) {
+    throw new Error(
+      "Expected deploy workflow to define a cloudflare/wrangler-action@v3 step with a non-empty id",
+    );
+  }
+  return { ...step, id: step.id };
+}
+
+function requireStepWithRunById(doc: DeployWorkflow, id: string): WorkflowStep & { run: string } {
+  const step = doc.jobs.deploy.steps.find((candidate) => candidate.id === id);
+  return requireStepRun(step, `step id "${id}"`);
+}
+
+function requireSmokeStep(doc: DeployWorkflow): WorkflowStep & { run: string } {
+  const step = doc.jobs.deploy.steps.find((candidate) =>
+    /\bnpm run smoke:worker\b/.test(candidate.run ?? ""),
+  );
+  return requireStepRun(step, "post-deploy smoke verification step");
 }
 
 function runSecretCheckScript(script: string, envOverrides: Record<string, string | undefined>) {
-  return spawnSync("bash", ["-euo", "pipefail", "-c", script], {
+  const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
     env: { PATH: process.env.PATH ?? "", ...envOverrides },
     encoding: "utf8",
   });
-}
-
-function runUrlResolveScript(script: string, envOverrides: Record<string, string>) {
-  const workDir = mkdtempSync(join(tmpdir(), "deploy-url-contract-"));
-  const githubOutputFile = join(workDir, "github-output.txt");
-  try {
-    writeFileSync(githubOutputFile, "", "utf8");
-    const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
-      env: {
-        PATH: process.env.PATH ?? "",
-        GITHUB_OUTPUT: githubOutputFile,
-        INPUT_WORKER_URL: "",
-        VAR_WORKER_URL: "",
-        WRANGLER_DEPLOYMENT_URL: "",
-        ...envOverrides,
-      },
-      encoding: "utf8",
-    });
-    return { result, output: readFileSync(githubOutputFile, "utf8") };
-  } finally {
-    rmSync(workDir, { recursive: true, force: true });
-  }
+  expect(result.error).toBeUndefined();
+  return result;
 }
 
 describe(".github/workflows/deploy-cloudflare.yml contract", () => {
@@ -150,7 +132,7 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     });
   });
 
-  it("declares least-privilege read-only permissions and serialized non-cancelling concurrency", () => {
+  it("declares least-privilege read-only permissions, serialized non-cancelling concurrency, and bounded deploy timeout", () => {
     const { doc } = loadDeployWorkflow();
 
     expect(doc.permissions).toEqual({ contents: "read" });
@@ -161,6 +143,8 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     }
     expect(doc.concurrency.group).not.toContain("${{");
     expect(doc.concurrency["cancel-in-progress"]).toBe(false);
+    expect(doc.jobs.deploy["timeout-minutes"]).toBeGreaterThan(0);
+    expect(doc.jobs.deploy["timeout-minutes"]).toBeLessThanOrEqual(30);
   });
 
   it("gates deployment behind the reusable CI workflow via workflow_call without forwarding secrets", () => {
@@ -178,14 +162,16 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     expect(ciDoc.on).toHaveProperty("workflow_call");
   });
 
-  it("runs checkout, Node.js 20+ with npm cache, npm ci, deploy, URL resolution, and smoke checks in order", () => {
+  it("orders secret check, checkout, Node 20+ setup, npm ci, pre-deploy override validation, deploy, URL resolution, and smoke checks", () => {
     const { doc } = loadDeployWorkflow();
     const steps = doc.jobs.deploy.steps;
+    const secretCheckRun = requireSecretCheckStep(doc).run;
 
-    const secretCheckIdx = steps.findIndex((step) => step === getSecretCheckStep(doc));
+    const secretCheckIdx = steps.findIndex((step) => step.run === secretCheckRun);
     const checkoutIdx = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
     const setupNodeIdx = steps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
     const npmCiIdx = steps.findIndex((step) => /\bnpm ci\b/.test(step.run ?? ""));
+    const validateOverridesIdx = steps.findIndex((step) => step.id === "validate-url-overrides");
     const deployIdx = steps.findIndex((step) => step.uses === "cloudflare/wrangler-action@v3");
     const resolveUrlIdx = steps.findIndex((step) => step.id === "resolve-url");
     const smokeIdx = steps.findIndex((step) => /\bnpm run smoke:worker\b/.test(step.run ?? ""));
@@ -194,7 +180,8 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     expect(checkoutIdx).toBeGreaterThan(secretCheckIdx);
     expect(setupNodeIdx).toBeGreaterThan(checkoutIdx);
     expect(npmCiIdx).toBeGreaterThan(setupNodeIdx);
-    expect(deployIdx).toBeGreaterThan(npmCiIdx);
+    expect(validateOverridesIdx).toBeGreaterThan(npmCiIdx);
+    expect(deployIdx).toBeGreaterThan(validateOverridesIdx);
     expect(resolveUrlIdx).toBeGreaterThan(deployIdx);
     expect(smokeIdx).toBeGreaterThan(resolveUrlIdx);
 
@@ -203,7 +190,14 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     const nodeVersion = Number(setupNodeStep?.with?.["node-version"]);
     expect(Number.isFinite(nodeVersion) && nodeVersion >= 20).toBe(true);
 
-    for (const idx of [secretCheckIdx, npmCiIdx, deployIdx, resolveUrlIdx, smokeIdx]) {
+    for (const idx of [
+      secretCheckIdx,
+      npmCiIdx,
+      validateOverridesIdx,
+      deployIdx,
+      resolveUrlIdx,
+      smokeIdx,
+    ]) {
       expect(steps[idx]?.if).toBeUndefined();
       expect(steps[idx]?.["continue-on-error"]).not.toBe(true);
     }
@@ -211,16 +205,13 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
 
   it("deploys with cloudflare/wrangler-action@v3 using only Cloudflare credentials, zero keyed secrets, and no shell interpolation", () => {
     const { raw, doc } = loadDeployWorkflow();
-    const deployStep = doc.jobs.deploy.steps.find(
-      (step) => step.uses === "cloudflare/wrangler-action@v3",
-    );
+    const deployStep = requireDeployStep(doc);
 
-    expect(deployStep?.id).toBeTruthy();
-    expect(deployStep?.with).toEqual({
+    expect(deployStep.with).toEqual({
       apiToken: "${{ secrets.CLOUDFLARE_API_TOKEN }}",
       accountId: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}",
     });
-    expect(deployStep?.with).not.toHaveProperty("secrets");
+    expect(deployStep.with).not.toHaveProperty("secrets");
 
     for (const forbiddenSecret of [
       "TANKERKOENIG_API_KEY",
@@ -245,38 +236,52 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     }
   });
 
-  it("fails fast with DEPLOYMENT.md guidance and zero secret leaks when either Cloudflare secret is missing", () => {
-    const { doc } = loadDeployWorkflow();
-    const script = getSecretCheckStep(doc)?.run ?? "";
+  it.each([
+    {
+      label: "both secrets unset",
+      env: {},
+      expectedMissing: ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"],
+      secretValue: undefined,
+    },
+    {
+      label: "whitespace-only account ID",
+      env: {
+        CLOUDFLARE_API_TOKEN: "super-secret-token-value",
+        CLOUDFLARE_ACCOUNT_ID: "   ",
+      },
+      expectedMissing: ["CLOUDFLARE_ACCOUNT_ID"],
+      secretValue: "super-secret-token-value",
+    },
+    {
+      label: "empty API token",
+      env: {
+        CLOUDFLARE_API_TOKEN: "",
+        CLOUDFLARE_ACCOUNT_ID: "secret-account-id-value",
+      },
+      expectedMissing: ["CLOUDFLARE_API_TOKEN"],
+      secretValue: "secret-account-id-value",
+    },
+  ])(
+    "fails fast with DEPLOYMENT.md guidance and zero secret leaks when $label",
+    ({ env, expectedMissing, secretValue }) => {
+      const { doc } = loadDeployWorkflow();
+      const script = requireSecretCheckStep(doc).run;
 
-    const bothUnset = runSecretCheckScript(script, {});
-    expect(bothUnset.status).toBe(1);
-    expect(bothUnset.stderr).toContain("CLOUDFLARE_API_TOKEN");
-    expect(bothUnset.stderr).toContain("CLOUDFLARE_ACCOUNT_ID");
-    expect(bothUnset.stderr).toContain("DEPLOYMENT.md");
-
-    const missingAccount = runSecretCheckScript(script, {
-      CLOUDFLARE_API_TOKEN: "super-secret-token-value",
-      CLOUDFLARE_ACCOUNT_ID: "   ",
-    });
-    expect(missingAccount.status).toBe(1);
-    expect(missingAccount.stderr).toContain("CLOUDFLARE_ACCOUNT_ID");
-    expect(missingAccount.stderr).toContain("DEPLOYMENT.md");
-    expect(missingAccount.stdout + missingAccount.stderr).not.toContain("super-secret-token-value");
-
-    const missingToken = runSecretCheckScript(script, {
-      CLOUDFLARE_API_TOKEN: "",
-      CLOUDFLARE_ACCOUNT_ID: "secret-account-id-value",
-    });
-    expect(missingToken.status).toBe(1);
-    expect(missingToken.stderr).toContain("CLOUDFLARE_API_TOKEN");
-    expect(missingToken.stderr).toContain("DEPLOYMENT.md");
-    expect(missingToken.stdout + missingToken.stderr).not.toContain("secret-account-id-value");
-  });
+      const result = runSecretCheckScript(script, env);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("DEPLOYMENT.md");
+      for (const secretName of expectedMissing) {
+        expect(result.stderr).toContain(secretName);
+      }
+      if (secretValue !== undefined) {
+        expect(result.stdout + result.stderr).not.toContain(secretValue);
+      }
+    },
+  );
 
   it("passes the pre-deploy secret check silently when both Cloudflare secrets are set", () => {
     const { doc } = loadDeployWorkflow();
-    const script = getSecretCheckStep(doc)?.run ?? "";
+    const script = requireSecretCheckStep(doc).run;
 
     const bothPresent = runSecretCheckScript(script, {
       CLOUDFLARE_API_TOKEN: "super-secret-token-value",
@@ -287,91 +292,46 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     expect(bothPresent.stdout + bothPresent.stderr).not.toContain("secret-account-id-value");
   });
 
-  it("wires live URL resolution inputs in strict precedence order and trims trailing slashes", () => {
+  it("validates explicit Worker URL overrides before deploy via scripts/resolve-worker-url.ts", () => {
     const { doc } = loadDeployWorkflow();
-    const deployStep = doc.jobs.deploy.steps.find(
-      (step) => step.uses === "cloudflare/wrangler-action@v3",
-    );
-    const resolveStep = doc.jobs.deploy.steps.find((step) => step.id === "resolve-url");
+    const validateStep = requireStepWithRunById(doc, "validate-url-overrides");
 
-    expect(resolveStep?.env).toEqual({
+    expect(existsSync(resolveUrlScriptPath)).toBe(true);
+    expect(validateStep.env).toEqual({
       INPUT_WORKER_URL: "${{ inputs.worker_url }}",
       VAR_WORKER_URL: "${{ vars.WORKER_URL }}",
-      WRANGLER_DEPLOYMENT_URL: `\${{ steps.${deployStep?.id}.outputs.deployment-url }}`,
     });
-
-    const script = resolveStep?.run ?? "";
-
-    const fromInput = runUrlResolveScript(script, {
-      INPUT_WORKER_URL: "  https://override.example.com///  ",
-      VAR_WORKER_URL: "https://var.example.com",
-      WRANGLER_DEPLOYMENT_URL: "https://german-open-data-mcp.example.workers.dev",
-    });
-    expect(fromInput.result.status).toBe(0);
-    expect(fromInput.output).toBe("worker_url=https://override.example.com\n");
-
-    const fromVar = runUrlResolveScript(script, {
-      INPUT_WORKER_URL: "   ",
-      VAR_WORKER_URL: "https://custom.example.com/base/",
-      WRANGLER_DEPLOYMENT_URL: "https://german-open-data-mcp.example.workers.dev",
-    });
-    expect(fromVar.result.status).toBe(0);
-    expect(fromVar.output).toBe("worker_url=https://custom.example.com/base\n");
-
-    const fromWrangler = runUrlResolveScript(script, {
-      WRANGLER_DEPLOYMENT_URL: "https://german-open-data-mcp.example.workers.dev/",
-    });
-    expect(fromWrangler.result.status).toBe(0);
-    expect(fromWrangler.output).toBe(
-      "worker_url=https://german-open-data-mcp.example.workers.dev\n",
+    expect(validateStep.run.trim()).toBe(
+      "npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides",
     );
   });
 
-  it("fails explicitly when no Worker URL is available or when a candidate URL is not valid https://", () => {
+  it("wires post-deploy Worker URL resolution with strict precedence via scripts/resolve-worker-url.ts", () => {
     const { doc } = loadDeployWorkflow();
-    const script = doc.jobs.deploy.steps.find((step) => step.id === "resolve-url")?.run ?? "";
+    const deployStep = requireDeployStep(doc);
+    const resolveStep = requireStepWithRunById(doc, "resolve-url");
 
-    const missingAll = runUrlResolveScript(script, {});
-    expect(missingAll.result.status).toBe(1);
-    expect(missingAll.result.stderr).toContain("DEPLOYMENT.md");
-    expect(missingAll.output).toBe("");
-
-    for (const badUrl of [
-      "http://insecure.example.com",
-      "https:no-slashes.example.com",
-      "https:///missing-host",
-      "not-a-url",
-      "https://user:pass@secret.example.com",
-      "https://example.com?api_key=leak",
-      "https://example.com#frag",
-      "https://example.com\\@evil.example.com",
-      "https://a.example.com\nhttps://b.example.com",
-    ]) {
-      const bad = runUrlResolveScript(script, {
-        INPUT_WORKER_URL: badUrl,
-        VAR_WORKER_URL: "https://fallback.example.com",
-      });
-      expect(bad.result.status, `Expected "${badUrl}" to be rejected`).toBe(1);
-      expect(bad.output).toBe("");
-      expect(bad.result.stdout + bad.result.stderr).not.toContain("pass");
-      expect(bad.result.stdout + bad.result.stderr).not.toContain("leak");
-    }
+    expect(existsSync(resolveUrlScriptPath)).toBe(true);
+    expect(resolveStep.env).toEqual({
+      INPUT_WORKER_URL: "${{ inputs.worker_url }}",
+      VAR_WORKER_URL: "${{ vars.WORKER_URL }}",
+      WRANGLER_DEPLOYMENT_URL: `\${{ steps.${deployStep.id}.outputs.deployment-url }}`,
+    });
+    expect(resolveStep.run.trim()).toBe("npx --no-install tsx scripts/resolve-worker-url.ts");
   });
 
   it("invokes the package.json smoke verifier CLI with -- --url against the resolved URL", () => {
     const { doc } = loadDeployWorkflow();
-    const pkg = PackageScriptsSchema.parse(JSON.parse(readFileSync(packageJsonPath, "utf8")));
+    const pkg = PackageManifestSchema.parse(JSON.parse(readFileSync(packageJsonPath, "utf8")));
+    const smokeStep = requireSmokeStep(doc);
 
-    const smokeStep = doc.jobs.deploy.steps.find((step) =>
-      /\bnpm run smoke:worker\b/.test(step.run ?? ""),
-    );
-    expect(smokeStep?.env).toEqual({
+    expect(smokeStep.env).toEqual({
       SMOKE_TARGET_URL: "${{ steps.resolve-url.outputs.worker_url }}",
     });
-    expect(smokeStep?.run?.trim()).toBe('npm run smoke:worker -- --url "$SMOKE_TARGET_URL"');
+    expect(smokeStep.run.trim()).toBe('npm run smoke:worker -- --url "$SMOKE_TARGET_URL"');
 
     const invokedScripts = doc.jobs.deploy.steps.flatMap((step) =>
-      Array.from((step.run ?? "").matchAll(/\bnpm\s+run\s+([A-Za-z0-9:_-]+)/g), (m) => m[1] ?? ""),
+      extractNpmRunScripts(step.run ?? ""),
     );
     expect(invokedScripts).toContain("smoke:worker");
     for (const scriptName of invokedScripts) {

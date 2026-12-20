@@ -4,6 +4,7 @@ import {
   WorkerSmokeError,
   formatSmokeError,
   formatSmokeSuccess,
+  normalizeWorkerBaseUrl,
   verifyWorkerSmoke,
   type SmokeFetch,
 } from "../../scripts/worker-smoke.js";
@@ -202,6 +203,26 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       expect(err.check).toBe("url");
       expect(err.message).not.toContain("secret-query-token");
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      "https:no-slashes.example.com",
+      "https:///missing-host",
+      "http:///missing-host",
+      "https://example.com\\@evil.example.com",
+      "https://a.example.com\nhttps://b.example.com",
+      "https://a.example.com\u0000evil",
+    ])("rejects ambiguous or unsafe URL syntax %j", (rawUrl) => {
+      expect(() => normalizeWorkerBaseUrl(rawUrl)).toThrow(WorkerSmokeError);
+    });
+
+    it("rejects http:// URLs when requireHttps is true while allowing https://", () => {
+      expect(() => normalizeWorkerBaseUrl("http://127.0.0.1:8787", { requireHttps: true })).toThrow(
+        WorkerSmokeError,
+      );
+      expect(
+        normalizeWorkerBaseUrl("  https://mcp.example.dev/base///  ", { requireHttps: true }),
+      ).toBe("https://mcp.example.dev/base");
     });
 
     it("rejects invalid maxAttempts, retryDelayMs, and timeoutMs options", async () => {

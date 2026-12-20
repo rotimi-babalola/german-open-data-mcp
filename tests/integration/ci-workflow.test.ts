@@ -5,40 +5,17 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import {
+  PackageManifestSchema,
+  WorkflowJobSchema,
+  extractNpmRunScripts,
+} from "../helpers/workflow-contract.js";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, "../..");
 const ciWorkflowPath = resolve(repoRoot, ".github/workflows/ci.yml");
 const packageJsonPath = resolve(repoRoot, "package.json");
-
-const WorkflowStepSchema = z
-  .object({
-    name: z.string().min(1).optional(),
-    uses: z.string().min(1).optional(),
-    run: z.string().optional(),
-    if: z.string().optional(),
-    with: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
-    env: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
-    "continue-on-error": z.boolean().optional(),
-  })
-  .strict();
-
-const WorkflowJobSchema = z
-  .object({
-    name: z.string().min(1).optional(),
-    if: z.string().optional(),
-    "runs-on": z.string().min(1),
-    permissions: z.record(z.string()).optional(),
-    strategy: z
-      .object({
-        "fail-fast": z.boolean().optional(),
-        matrix: z.record(z.array(z.union([z.string(), z.number()]))),
-      })
-      .optional(),
-    steps: z.array(WorkflowStepSchema).min(1),
-  })
-  .strict();
 
 const CiWorkflowSchema = z
   .object({
@@ -62,24 +39,12 @@ const CiWorkflowSchema = z
   })
   .strict();
 
-const PackageManifestSchema = z.object({
-  engines: z.record(z.string()).optional(),
-  bin: z.record(z.string()).optional(),
-  scripts: z.record(z.string()),
-});
-
 type CiWorkflow = z.infer<typeof CiWorkflowSchema>;
 
 function loadCiWorkflow(): { raw: string; doc: CiWorkflow } {
   const raw = readFileSync(ciWorkflowPath, "utf8");
   const doc = CiWorkflowSchema.parse(parseWorkflowYaml(raw));
   return { raw, doc };
-}
-
-function extractNpmRunScripts(command: string): string[] {
-  return Array.from(command.matchAll(/\bnpm\s+run\s+([A-Za-z0-9:_-]+)/g), (m) => m[1] ?? "").filter(
-    Boolean,
-  );
 }
 
 describe(".github/workflows/ci.yml contract", () => {
