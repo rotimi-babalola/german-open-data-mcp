@@ -1,0 +1,89 @@
+name: Deploy Cloudflare Worker
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      worker_url:
+        description: Optional https:// Worker base URL override for post-deploy smoke verification
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Quality Gate
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy & Verify Cloudflare Worker
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Verify required Cloudflare secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          api_token="${CLOUDFLARE_API_TOKEN:-}"
+          account_id="${CLOUDFLARE_ACCOUNT_ID:-}"
+          missing=()
+          if [ -z "${api_token//[[:space:]]/}" ]; then
+            missing+=("CLOUDFLARE_API_TOKEN")
+          fi
+          if [ -z "${account_id//[[:space:]]/}" ]; then
+            missing+=("CLOUDFLARE_ACCOUNT_ID")
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secret(s): ${missing[*]}. Configure them under Settings -> Secrets and variables -> Actions. See DEPLOYMENT.md." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate explicit Worker URL overrides
+        id: validate-url-overrides
+        env:
+          INPUT_WORKER_URL: ${{ inputs.worker_url }}
+          VAR_WORKER_URL: ${{ vars.WORKER_URL }}
+        run: npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides
+
+      - name: Deploy Worker to Cloudflare
+        id: wrangler-deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Resolve live Worker URL
+        id: resolve-url
+        env:
+          INPUT_WORKER_URL: ${{ inputs.worker_url }}
+          VAR_WORKER_URL: ${{ vars.WORKER_URL }}
+          WRANGLER_DEPLOYMENT_URL: ${{ steps.wrangler-deploy.outputs.deployment-url }}
+        run: npx --no-install tsx scripts/resolve-worker-url.ts
+
+      - name: Run post-deploy live smoke verification
+        env:
+          SMOKE_TARGET_URL: ${{ steps.resolve-url.outputs.worker_url }}
+        run: npm run smoke:worker -- --url "$SMOKE_TARGET_URL"
