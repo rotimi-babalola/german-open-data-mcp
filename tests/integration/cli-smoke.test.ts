@@ -1,21 +1,20 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_VERSION } from "../../src/core/http.js";
 import { SERVER_NAME } from "../../src/server.js";
+import { DIST_CLI_PATH, DIST_DTS_PATH, REPO_ROOT, ensureCliBuilt } from "../helpers/build-cli.js";
 import { readStatusResource } from "../helpers/mcp-tool-harness.js";
 
-const currentDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(currentDir, "../..");
-const tsupCliPath = resolve(repoRoot, "node_modules/tsup/dist/cli-default.js");
-const distCliPath = resolve(repoRoot, "dist/cli.js");
+const repoRoot = REPO_ROOT;
+const distCliPath = DIST_CLI_PATH;
 const distCliExtensionlessPath = resolve(repoRoot, "dist/cli");
-const distDtsPath = resolve(repoRoot, "dist/cli.d.ts");
+const distDtsPath = DIST_DTS_PATH;
 
 const MCP_INITIALIZE_REQUEST = `${JSON.stringify({
   jsonrpc: "2.0",
@@ -70,20 +69,7 @@ describe("built CLI & package script boundary", () => {
   };
 
   beforeAll(() => {
-    const buildResult = spawnSync(process.execPath, [tsupCliPath], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
-
-    if (buildResult.error) {
-      throw buildResult.error;
-    }
-
-    if (buildResult.status !== 0) {
-      throw new Error(
-        `tsup build failed (exit ${String(buildResult.status)}):\n${buildResult.stdout}\n${buildResult.stderr}`,
-      );
-    }
+    ensureCliBuilt();
 
     symlinkDir = mkdtempSync(join(tmpdir(), "de-mcp-bin-symlink-"));
     distCliSymlinkPath = join(symlinkDir, "german-open-data-mcp");
