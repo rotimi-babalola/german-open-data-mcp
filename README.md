@@ -427,6 +427,7 @@ npm install
 | `npm run inspect`       | Launch `@modelcontextprotocol/inspector` against `dist/cli.js`.                                     |
 | `npm run cf-typegen`    | Regenerate Cloudflare Worker binding types (`src/types/worker-configuration.d.ts`) via Wrangler.    |
 | `npm run deploy:worker` | Deploy the Worker to Cloudflare with `wrangler deploy`.                                             |
+| `npm run smoke:worker`  | Run the post-deploy live smoke verifier (`scripts/smoke-worker.ts`) against a deployed Worker URL.  |
 
 ### Self-Hosting on Cloudflare Workers
 
