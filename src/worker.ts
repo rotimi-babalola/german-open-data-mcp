@@ -1,32 +1,23 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "./core/cache.js";
-import { KEY_HEADERS, PACKS_HEADER, resolveRequestConfig } from "./core/config.js";
+import { resolveRequestConfig } from "./core/config.js";
 import { collectErrorMessages } from "./core/errors.js";
 import { DEFAULT_VERSION } from "./core/http.js";
 import { createStderrLogger, type Logger } from "./core/logger.js";
 import { HostRateLimiter } from "./core/rate-limiter.js";
-import { assembleMcpServer, createMcpServer } from "./server.js";
-
-export const WORKER_CORS_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": [
-    "Content-Type",
-    "Accept",
-    "Mcp-Session-Id",
-    "MCP-Protocol-Version",
-    ...Object.values(KEY_HEADERS),
-    PACKS_HEADER,
-  ].join(", "),
-  "Access-Control-Expose-Headers": "Mcp-Session-Id",
-});
+import { redactSecrets } from "./core/redact.js";
+import {
+  MCP_CORS_HEADERS,
+  STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE,
+  createMcpServer,
+  summarizeServerTools,
+} from "./server.js";
 
 export interface CreateWorkerHandlerOptions {
   cache?: TtlLruCache<CachedJsonEnvelope>;
   rateLimiter?: HostRateLimiter;
   edgeCache?: EdgeCache | null;
   version?: string;
-  docsUrl?: string;
   now?: () => number;
   logger?: Logger;
 }
@@ -35,8 +26,11 @@ export interface WorkerHandler {
   fetch(request: Request, env?: Env, ctx?: ExecutionContext): Promise<Response>;
 }
 
+const DEFAULT_ZERO_KEY_TOOL_COUNT =
+  summarizeServerTools(resolveRequestConfig()).registeredTools.length;
+
 function buildCorsHeaders(extra?: Readonly<Record<string, string>>): Headers {
-  const headers = new Headers(WORKER_CORS_HEADERS);
+  const headers = new Headers(MCP_CORS_HEADERS);
   if (extra) {
     for (const [name, value] of Object.entries(extra)) {
       headers.set(name, value);
@@ -47,7 +41,7 @@ function buildCorsHeaders(extra?: Readonly<Record<string, string>>): Headers {
 
 function withCorsHeaders(response: Response): Response {
   const headers = new Headers(response.headers);
-  for (const [name, value] of Object.entries(WORKER_CORS_HEADERS)) {
+  for (const [name, value] of Object.entries(MCP_CORS_HEADERS)) {
     headers.set(name, value);
   }
   return new Response(response.body, {
@@ -101,21 +95,6 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
   const rateLimiter = options.rateLimiter ?? new HostRateLimiter({ now });
   const logger = options.logger ?? createStderrLogger();
 
-  let defaultToolsCount: number | undefined;
-  const getDefaultToolsCount = (): number => {
-    if (defaultToolsCount === undefined) {
-      defaultToolsCount = assembleMcpServer(resolveRequestConfig(), {
-        version,
-        cache,
-        rateLimiter,
-        edgeCache: null,
-        logger,
-        now,
-      }).summary.registeredTools.length;
-    }
-    return defaultToolsCount;
-  };
-
   async function handleMcpPost(request: Request): Promise<Response> {
     const requestConfig = resolveRequestConfig();
     const mcpServer = createMcpServer(requestConfig, {
@@ -137,7 +116,7 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
       return withCorsHeaders(response);
     } catch (error: unknown) {
       logger.error("Unhandled error while serving /mcp request", {
-        error: collectErrorMessages(error),
+        error: redactSecrets(collectErrorMessages(error)),
       });
       return jsonRpcErrorResponse(500, -32603, "Internal server error");
     } finally {
@@ -163,7 +142,7 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
           status: "ok",
           runtime: "cloudflare-workers",
           version,
-          defaultTools: getDefaultToolsCount(),
+          defaultTools: DEFAULT_ZERO_KEY_TOOL_COUNT,
         });
       }
 
@@ -172,12 +151,9 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
           return new Response(null, { status: 204, headers: buildCorsHeaders() });
         }
         if (request.method !== "POST") {
-          return jsonRpcErrorResponse(
-            405,
-            -32000,
-            "Method not allowed: server runs in stateless Streamable HTTP mode. Use POST /mcp.",
-            { Allow: "POST, OPTIONS" },
-          );
+          return jsonRpcErrorResponse(405, -32000, STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE, {
+            Allow: "POST, OPTIONS",
+          });
         }
         return handleMcpPost(request);
       }

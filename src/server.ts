@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CacheStats, CachedJsonEnvelope, EdgeCache, TtlLruCache } from "./core/cache.js";
-import type { PackName, ServerConfig } from "./core/config.js";
+import { KEY_HEADERS, PACKS_HEADER, type PackName, type ServerConfig } from "./core/config.js";
 import {
   DEFAULT_VERSION,
   createHttpClient,
@@ -11,6 +11,7 @@ import { createStderrLogger, type Logger } from "./core/logger.js";
 import type { HostRateLimiter } from "./core/rate-limiter.js";
 import {
   collectActiveSecrets,
+  planToolPackRegistration,
   registerToolPacks,
   type KeyedToolAvailability,
   type RegistrationSummary,
@@ -24,6 +25,23 @@ import { weatherSafetyPack } from "./packs/weather-safety/index.js";
 
 export const SERVER_NAME = "german-open-data-mcp";
 export const STATUS_RESOURCE_URI = "de://status";
+
+export const MCP_CORS_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": [
+    "Content-Type",
+    "Accept",
+    "Mcp-Session-Id",
+    "MCP-Protocol-Version",
+    ...Object.values(KEY_HEADERS),
+    PACKS_HEADER,
+  ].join(", "),
+  "Access-Control-Expose-Headers": "Mcp-Session-Id",
+});
+
+export const STATELESS_MCP_METHOD_NOT_ALLOWED_MESSAGE =
+  "Method not allowed: server runs in stateless Streamable HTTP mode. Use POST /mcp.";
 
 export const ALL_TOOL_PACKS: readonly ToolPack[] = Object.freeze([
   geoCalendarPack,
@@ -107,6 +125,13 @@ function registerStatusResource(
       };
     },
   );
+}
+
+export function summarizeServerTools(
+  config: ServerConfig,
+  packs: readonly ToolPack[] = ALL_TOOL_PACKS,
+): RegistrationSummary {
+  return planToolPackRegistration(packs, config).summary;
 }
 
 export function assembleMcpServer(

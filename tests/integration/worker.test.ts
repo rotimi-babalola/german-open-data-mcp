@@ -4,31 +4,30 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TtlLruCache, type CachedJsonEnvelope, type EdgeCache } from "../../src/core/cache.js";
+import { TtlLruCache, type CachedJsonEnvelope } from "../../src/core/cache.js";
 import { DEFAULT_VERSION } from "../../src/core/http.js";
-import type { Logger } from "../../src/core/logger.js";
 import { HostRateLimiter } from "../../src/core/rate-limiter.js";
 import {
   BUNDESTAG_DIP_DOCS_URL,
   LOBBYREGISTER_DOCS_URL,
   TANKERKOENIG_DOCS_URL,
 } from "../../src/packs/keyed-optional/index.js";
-import { SERVER_NAME, STATUS_RESOURCE_URI, type ServerStatusPayload } from "../../src/server.js";
+import { SERVER_NAME } from "../../src/server.js";
 import defaultWorker, { createWorkerHandler, type WorkerHandler } from "../../src/worker.js";
 import tagesschauSearchFixture from "../fixtures/business-civic/tagesschau-search.json" with { type: "json" };
 import feiertageBy2026Fixture from "../fixtures/geo-calendar/feiertage-by-2026.json" with { type: "json" };
+import {
+  createMockEdgeCache,
+  createSpyLogger,
+  expectCorsHeaders,
+  jsonResponse,
+  parseToolPayload,
+  readStatusResource,
+} from "../helpers/web-test-helpers.js";
 
 const WORKER_ORIGIN = "https://mcp.example.dev";
 const WORKER_MCP_URL = `${WORKER_ORIGIN}/mcp`;
 const WORKER_HEALTHZ_URL = `${WORKER_ORIGIN}/healthz`;
-
-const EXPECTED_CORS_HEADERS: Readonly<Record<string, string>> = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-  "access-control-allow-headers":
-    "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, X-Tankerkoenig-Api-Key, X-Bundestag-Dip-Api-Key, X-Lobbyregister-Api-Key, X-Mcp-Packs",
-  "access-control-expose-headers": "Mcp-Session-Id",
-};
 
 const EXPECTED_DEFAULT_TOOLS = [
   "de_lookup_postcode",
@@ -48,67 +47,6 @@ const EXPECTED_DEFAULT_TOOLS = [
   "de_news",
   "de_politicians_votes",
 ] as const;
-
-function expectCorsHeaders(headers: Headers): void {
-  for (const [name, expected] of Object.entries(EXPECTED_CORS_HEADERS)) {
-    expect(headers.get(name)).toBe(expected);
-  }
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function createMockEdgeCache() {
-  const store = new Map<string, Response>();
-  const match = vi.fn(async (request: Request) => store.get(request.url)?.clone());
-  const put = vi.fn(async (request: Request, response: Response) => {
-    store.set(request.url, response.clone());
-  });
-  return {
-    cache: { match, put } satisfies EdgeCache,
-    match,
-    put,
-    getStored: (url: string): Response | undefined => store.get(url),
-  };
-}
-
-function createSpyLogger(): Logger {
-  return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-}
-
-function parseToolPayload<T = Record<string, unknown>>(
-  result: Awaited<ReturnType<Client["callTool"]>>,
-): T {
-  const content = "content" in result ? result.content : undefined;
-  const first: unknown = Array.isArray(content) ? content[0] : undefined;
-  if (
-    typeof first !== "object" ||
-    first === null ||
-    !("type" in first) ||
-    first.type !== "text" ||
-    !("text" in first) ||
-    typeof first.text !== "string"
-  ) {
-    throw new Error("Expected first tool content item to be a text block.");
-  }
-  return JSON.parse(first.text) as T;
-}
-
-async function readStatusResource(
-  client: Client,
-): Promise<{ rawText: string; payload: ServerStatusPayload }> {
-  const result = await client.readResource({ uri: STATUS_RESOURCE_URI });
-  expect(result.contents).toHaveLength(1);
-  const first = result.contents[0];
-  if (!first || !("text" in first) || typeof first.text !== "string") {
-    throw new Error("Expected de://status resource to return a text content block.");
-  }
-  return { rawText: first.text, payload: JSON.parse(first.text) as ServerStatusPayload };
-}
 
 async function withWorkerClient<T>(
   worker: WorkerHandler,
@@ -163,8 +101,8 @@ describe("Cloudflare Worker remote MCP server", () => {
       });
     });
 
-    it("honors version and docsUrl overrides on createWorkerHandler", async () => {
-      const worker = createWorkerHandler({ version: "9.8.7", docsUrl: "https://example.dev/docs" });
+    it("honors version override on createWorkerHandler across /healthz and /mcp", async () => {
+      const worker = createWorkerHandler({ version: "9.8.7", edgeCache: null });
       const response = await worker.fetch(new Request(WORKER_HEALTHZ_URL));
 
       expect(response.status).toBe(200);
@@ -174,6 +112,15 @@ describe("Cloudflare Worker remote MCP server", () => {
         runtime: "cloudflare-workers",
         version: "9.8.7",
         defaultTools: 16,
+      });
+
+      await withWorkerClient(worker, async (client) => {
+        expect(client.getServerVersion()).toEqual({
+          name: SERVER_NAME,
+          version: "9.8.7",
+        });
+        const { payload } = await readStatusResource(client);
+        expect(payload.version).toBe("9.8.7");
       });
     });
 
@@ -451,6 +398,40 @@ describe("Cloudflare Worker remote MCP server", () => {
       );
       expect(transportCloseSpy).toHaveBeenCalledTimes(2);
       expect(serverCloseSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("redacts sensitive query params and headers before logging unhandled /mcp errors to custom loggers", async () => {
+      const logger = createSpyLogger();
+      const worker = createWorkerHandler({ edgeCache: null, logger });
+
+      vi.spyOn(
+        WebStandardStreamableHTTPServerTransport.prototype,
+        "handleRequest",
+      ).mockRejectedValueOnce(
+        new Error(
+          "Upstream failed for https://api.example.de/v1?apikey=secret-query-123 with Authorization: Bearer secret-bearer-456 and X-Tankerkoenig-Api-Key: secret-tk-789",
+        ),
+      );
+
+      const response = await worker.fetch(
+        new Request(WORKER_MCP_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        }),
+      );
+
+      expect(response.status).toBe(500);
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      const loggedMeta = vi.mocked(logger.error).mock.calls[0]?.[1];
+      const loggedError = String(loggedMeta?.error ?? "");
+      expect(loggedError).toContain("[REDACTED]");
+      expect(loggedError).not.toContain("secret-query-123");
+      expect(loggedError).not.toContain("secret-bearer-456");
+      expect(loggedError).not.toContain("secret-tk-789");
     });
   });
 

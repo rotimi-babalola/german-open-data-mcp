@@ -172,6 +172,11 @@ export interface RegistrationSummary {
   availableWithKey: KeyedToolAvailability[];
 }
 
+export interface ToolPackRegistrationPlan {
+  toolsToRegister: AnyToolDefinition[];
+  summary: RegistrationSummary;
+}
+
 export interface RegisterToolPacksOptions {
   logger?: Logger;
   http?: HttpClient;
@@ -183,31 +188,15 @@ export function collectActiveSecrets(keys: ApiKeysConfig): string[] {
   );
 }
 
-export function registerToolPacks(
-  server: McpServer,
+export function planToolPackRegistration(
   packs: readonly ToolPack[],
   config: ServerConfig,
-  options: RegisterToolPacksOptions = {},
-): RegistrationSummary {
-  const activeSecrets = collectActiveSecrets(config.keys);
-  const logger = options.logger ?? createStderrLogger({ secrets: activeSecrets });
-  const http =
-    options.http ??
-    createHttpClient({
-      requestTimeoutMs: config.requestTimeoutMs,
-      logger,
-      secrets: activeSecrets,
-    });
-  const ctx: ToolContext = {
-    config,
-    logger,
-    http,
-  };
-
+): ToolPackRegistrationPlan {
   const activePacks: PackName[] = [];
   const skippedPacks: PackName[] = [];
   const registeredTools: string[] = [];
   const availableWithKey: KeyedToolAvailability[] = [];
+  const toolsToRegister: AnyToolDefinition[] = [];
 
   for (const pack of packs) {
     if (!config.enabledPacks.has(pack.id)) {
@@ -235,29 +224,7 @@ export function registerToolPacks(
         }
       }
 
-      server.registerTool(
-        tool.name,
-        {
-          title: tool.title,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-          annotations: { ...READ_ONLY_TOOL_ANNOTATIONS },
-        },
-        async (args) => {
-          try {
-            return await tool.execute(args as Record<string, unknown>, ctx);
-          } catch (error: unknown) {
-            const safeError = redactSecrets(collectErrorMessages(error), activeSecrets);
-            logger.error(`Tool "${tool.name}" failed`, { error: safeError });
-            return formatToolError(error, {
-              ...(tool.source !== undefined ? { source: tool.source } : {}),
-              secrets: activeSecrets,
-              maxResponseChars: config.maxResponseChars,
-            });
-          }
-        },
-      );
-
+      toolsToRegister.push(tool);
       registeredTools.push(tool.name);
       packRegisteredCount += 1;
     }
@@ -270,9 +237,63 @@ export function registerToolPacks(
   }
 
   return {
-    activePacks,
-    skippedPacks,
-    registeredTools,
-    availableWithKey,
+    toolsToRegister,
+    summary: {
+      activePacks,
+      skippedPacks,
+      registeredTools,
+      availableWithKey,
+    },
   };
+}
+
+export function registerToolPacks(
+  server: McpServer,
+  packs: readonly ToolPack[],
+  config: ServerConfig,
+  options: RegisterToolPacksOptions = {},
+): RegistrationSummary {
+  const activeSecrets = collectActiveSecrets(config.keys);
+  const logger = options.logger ?? createStderrLogger({ secrets: activeSecrets });
+  const http =
+    options.http ??
+    createHttpClient({
+      requestTimeoutMs: config.requestTimeoutMs,
+      logger,
+      secrets: activeSecrets,
+    });
+  const ctx: ToolContext = {
+    config,
+    logger,
+    http,
+  };
+
+  const plan = planToolPackRegistration(packs, config);
+
+  for (const tool of plan.toolsToRegister) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: { ...READ_ONLY_TOOL_ANNOTATIONS },
+      },
+      async (args) => {
+        try {
+          return await tool.execute(args as Record<string, unknown>, ctx);
+        } catch (error: unknown) {
+          const safeError = redactSecrets(collectErrorMessages(error), activeSecrets);
+          logger.error(`Tool "${tool.name}" failed`, { error: safeError });
+          return formatToolError(error, {
+            ...(tool.source !== undefined ? { source: tool.source } : {}),
+            secrets: activeSecrets,
+            maxResponseChars: config.maxResponseChars,
+          });
+        }
+      },
+    );
+  }
+
+  return plan.summary;
 }

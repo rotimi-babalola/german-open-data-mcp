@@ -8,6 +8,7 @@ import { DEFAULT_VERSION } from "../../src/core/http.js";
 import { HostRateLimiter } from "../../src/core/rate-limiter.js";
 import { SERVER_NAME, STATUS_RESOURCE_URI } from "../../src/server.js";
 import {
+  expectCorsHeaders,
   getToolText,
   jsonResponse,
   loadJsonFixture,
@@ -16,20 +17,6 @@ import {
 } from "../helpers/mcp-tool-harness.js";
 
 const realFetch = globalThis.fetch;
-
-const EXPECTED_CORS_HEADERS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-  "access-control-allow-headers":
-    "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, X-Tankerkoenig-Api-Key, X-Bundestag-Dip-Api-Key, X-Lobbyregister-Api-Key, X-Mcp-Packs",
-  "access-control-expose-headers": "Mcp-Session-Id",
-};
-
-function expectCorsHeaders(headers: Headers): void {
-  for (const [name, expected] of Object.entries(EXPECTED_CORS_HEADERS)) {
-    expect(headers.get(name)).toBe(expected);
-  }
-}
 
 async function connectHttpClient(
   mcpUrl: string | URL,

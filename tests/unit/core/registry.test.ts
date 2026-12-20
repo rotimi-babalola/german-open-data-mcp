@@ -9,6 +9,7 @@ import { formatToolResult } from "../../../src/core/format.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
   defineTool,
+  planToolPackRegistration,
   registerToolPacks,
   type HttpClient,
   type ToolPack,
@@ -199,6 +200,44 @@ async function connectTestServer(
     },
   };
 }
+
+describe("planToolPackRegistration", () => {
+  it("computes toolsToRegister and summary purely without constructing an McpServer", () => {
+    const packs = createFixturePacks();
+    const defaultPlan = planToolPackRegistration(packs, resolveRequestConfig());
+    expect(defaultPlan.toolsToRegister.map((t) => t.name)).toEqual([
+      "de_lookup_postcode",
+      "de_autobahn_status",
+    ]);
+    expect(defaultPlan.summary).toMatchObject({
+      activePacks: ["geo", "mobility"],
+      skippedPacks: ["keyed"],
+      registeredTools: ["de_lookup_postcode", "de_autobahn_status"],
+    });
+    expect(defaultPlan.summary.availableWithKey.map((item) => item.tool)).toEqual([
+      "de_fuel_prices",
+      "de_bundestag_bills",
+      "de_lobbyregister",
+    ]);
+
+    const unlockedPlan = planToolPackRegistration(
+      packs,
+      resolveRequestConfig({
+        headers: new Headers({ "X-Tankerkoenig-Api-Key": "tk-secret" }),
+      }),
+    );
+    expect(unlockedPlan.toolsToRegister.map((t) => t.name)).toEqual([
+      "de_lookup_postcode",
+      "de_autobahn_status",
+      "de_fuel_prices",
+    ]);
+    expect(unlockedPlan.summary.activePacks).toEqual(["geo", "mobility", "keyed"]);
+    expect(unlockedPlan.summary.availableWithKey.map((item) => item.tool)).toEqual([
+      "de_bundestag_bills",
+      "de_lobbyregister",
+    ]);
+  });
+});
 
 describe("registerToolPacks via real McpServer + InMemoryTransport", () => {
   it("registers only zero-key tools by default, enforces read-only annotations, and lists unconfigured keyed tools in availableWithKey", async () => {
