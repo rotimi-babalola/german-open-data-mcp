@@ -375,6 +375,8 @@ npm install
 
 No API key secrets need to be configured on Cloudflare—the deployed Worker exposes all 16 zero-key tools immediately, and callers can optionally pass their own `X-*-Api-Key` headers per request.
 
+For automated GitHub Actions CI/CD, least-privilege Cloudflare API token setup, custom domains, live smoke verification, and production rollback procedures, see [DEPLOYMENT.md](./DEPLOYMENT.md).
+
 ### Contributing
 
 Before contributing, read [AGENTS.md](./AGENTS.md) for cross-cutting invariants and [CAPABILITY-MAP.md](./CAPABILITY-MAP.md) for the module dependency graph and links to each `SPEC-*.md`. Every pull request should pass `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
