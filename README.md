@@ -457,23 +457,24 @@ opende-mcp/
 npm install
 ```
 
-| Command                 | Description                                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------------- |
-| `npm run dev`           | Run the local `stdio` MCP server via `tsx src/cli.ts`.                                              |
-| `npm run dev:http`      | Run the local Streamable HTTP MCP server on port `3333`.                                            |
-| `npm run dev:worker`    | Run the Cloudflare Worker locally with `wrangler dev`.                                              |
-| `npm run build`         | Bundle the executable CLI (`dist/cli.js` with `#!/usr/bin/env node`) via `tsup`.                    |
-| `npm run typecheck`     | Type-check both Worker (`tsconfig.worker.json`) and Node (`tsconfig.node.json`) TypeScript configs. |
-| `npm run lint`          | Run ESLint across the repo, including Web-Standard boundary rules.                                  |
-| `npm run format`        | Format repository files in place with Prettier.                                                     |
-| `npm run format:check`  | Verify formatting across the repository with Prettier without modifying files.                      |
-| `npm test`              | Run the Vitest unit and integration test suites once.                                               |
-| `npm run test:watch`    | Run Vitest in watch mode.                                                                           |
-| `npm run test:coverage` | Run tests with V8 coverage (≥ 85% line coverage gate across `src/core/**` and `src/packs/**`).      |
-| `npm run inspect`       | Launch `@modelcontextprotocol/inspector` against `dist/cli.js`.                                     |
-| `npm run cf-typegen`    | Regenerate Cloudflare Worker binding types (`src/types/worker-configuration.d.ts`) via Wrangler.    |
-| `npm run deploy:worker` | Deploy the Worker to Cloudflare with `wrangler deploy`.                                             |
-| `npm run smoke:worker`  | Run the post-deploy live smoke verifier (`scripts/smoke-worker.ts`) against a deployed Worker URL.  |
+| Command                  | Description                                                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `npm run dev`            | Run the local `stdio` MCP server via `tsx src/cli.ts`.                                              |
+| `npm run dev:http`       | Run the local Streamable HTTP MCP server on port `3333`.                                            |
+| `npm run dev:worker`     | Run the Cloudflare Worker locally with `wrangler dev`.                                              |
+| `npm run build`          | Bundle the executable CLI (`dist/cli.js` with `#!/usr/bin/env node`) via `tsup`.                    |
+| `npm run typecheck`      | Type-check both Worker (`tsconfig.worker.json`) and Node (`tsconfig.node.json`) TypeScript configs. |
+| `npm run lint`           | Run ESLint across the repo, including Web-Standard boundary rules.                                  |
+| `npm run format`         | Format repository files in place with Prettier.                                                     |
+| `npm run format:check`   | Verify formatting across the repository with Prettier without modifying files.                      |
+| `npm test`               | Run the Vitest unit and integration test suites once.                                               |
+| `npm run test:watch`     | Run Vitest in watch mode.                                                                           |
+| `npm run test:coverage`  | Run tests with V8 coverage (≥ 85% line coverage gate across `src/core/**` and `src/packs/**`).      |
+| `npm run inspect`        | Launch `@modelcontextprotocol/inspector` against `dist/cli.js`.                                     |
+| `npm run cf-typegen`     | Regenerate Cloudflare Worker binding types (`src/types/worker-configuration.d.ts`) via Wrangler.    |
+| `npm run deploy:worker`  | Deploy the Worker to Cloudflare with `wrangler deploy`.                                             |
+| `npm run smoke:worker`   | Run the post-deploy live smoke verifier (`scripts/smoke-worker.ts`) against a deployed Worker URL.  |
+| `npm run prepublishOnly` | Run typecheck, lint, tests, and CLI build automatically before `npm publish`.                       |
 
 ### Self-Hosting on Cloudflare Workers
 

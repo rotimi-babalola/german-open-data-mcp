@@ -42,6 +42,7 @@ const EXPECTED_PACK_ENTRIES = [
 const PackageManifestSchema = z.object({
   name: z.string(),
   version: z.string(),
+  mcpName: z.string().min(1),
   description: z.string().min(1),
   author: z.string().min(1),
   license: z.string(),
@@ -58,6 +59,7 @@ const PackageManifestSchema = z.object({
   engines: z.record(z.string(), z.string()),
   bin: z.record(z.string(), z.string()),
   files: z.array(z.string()),
+  scripts: z.record(z.string(), z.string()),
   dependencies: z.record(z.string(), z.string()),
 });
 
@@ -192,6 +194,18 @@ describe("npm package discovery metadata and tarball packaging contract", () => 
       expect(manifest.bin).toEqual({ [SERVER_NAME]: "dist/cli.js" });
       expect(manifest.files).toEqual([...EXPECTED_FILES_WHITELIST]);
       expect(Object.keys(manifest.dependencies).sort()).toEqual([...EXPECTED_RUNTIME_DEPENDENCIES]);
+    });
+
+    it("declares a valid MCP Registry mcpName and a prepublishOnly verification gate", () => {
+      const manifest = PackageManifestSchema.pick({
+        mcpName: true,
+        scripts: true,
+      }).parse(rawPackageJson);
+
+      expect(manifest.mcpName).toBe(`io.github.rotimi-babalola/${SERVER_NAME}`);
+      expect(manifest.scripts.prepublishOnly).toBe(
+        "npm run typecheck && npm run lint && npm test && npm run build",
+      );
     });
   });
 

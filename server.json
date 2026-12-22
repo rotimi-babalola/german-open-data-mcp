@@ -1,0 +1,82 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rotimi-babalola/opende-mcp",
+  "title": "OpenDE MCP",
+  "description": "Open German & EU public APIs for AI assistants: 16 zero-key tools plus 3 optional keyed tools.",
+  "websiteUrl": "https://opende.dev",
+  "repository": {
+    "url": "https://github.com/rotimi-babalola/opende-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://opende.dev/mcp",
+      "headers": [
+        {
+          "name": "X-Mcp-Packs",
+          "description": "Optional comma-separated tool pack filter (geo, weather, mobility, business, civic, keyed, or all).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "X-Tankerkoenig-Api-Key",
+          "description": "Optional Tankerkoenig API key to unlock de_fuel_prices.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "X-Bundestag-Dip-Api-Key",
+          "description": "Optional Bundestag DIP API key to unlock de_bundestag_bills.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "X-Lobbyregister-Api-Key",
+          "description": "Optional Lobbyregister API key to unlock de_lobbyregister.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "opende-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "DE_MCP_PACKS",
+          "description": "Optional comma-separated tool pack filter (geo, weather, mobility, business, civic, keyed, or all).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "TANKERKOENIG_API_KEY",
+          "description": "Optional Tankerkoenig API key to unlock de_fuel_prices.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "BUNDESTAG_DIP_API_KEY",
+          "description": "Optional Bundestag DIP API key to unlock de_bundestag_bills.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "LOBBYREGISTER_API_KEY",
+          "description": "Optional Lobbyregister API key to unlock de_lobbyregister.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
