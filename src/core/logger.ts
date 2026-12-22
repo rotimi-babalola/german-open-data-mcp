@@ -38,7 +38,7 @@ export function createStderrLogger(options: CreateStderrLoggerOptions = {}): Log
 
   const write = (level: LogLevel, message: string, meta?: Record<string, unknown>): void => {
     const cleanMessage = redactSecrets(message, secrets);
-    const prefix = `[german-open-data-mcp:${level}]`;
+    const prefix = `[opende-mcp:${level}]`;
     if (meta !== undefined && Object.keys(meta).length > 0) {
       console.error(`${prefix} ${cleanMessage} ${serializeRedactedJson(meta, secrets)}`);
       return;

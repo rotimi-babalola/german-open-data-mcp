@@ -1,8 +1,8 @@
-# AGENTS.md — `german-open-data-mcp`
+# AGENTS.md — `opende-mcp`
 
 Dual-runtime TypeScript MCP server wrapping open German & EU public APIs:
 1. **Cloudflare Workers (`src/worker.ts`)** — stateless remote Streamable HTTP MCP server (`/mcp`, `/healthz`), zero-install primary target.
-2. **Node.js 20+ CLI (`src/cli.ts`)** — `npx`-ready `german-open-data-mcp` binary supporting `stdio` and local Streamable HTTP.
+2. **Node.js 20+ CLI (`src/cli.ts`)** — `npx`-ready `opende-mcp` binary supporting `stdio` and local Streamable HTTP.
 
 Exposes **16 zero-key tools** across 5 default packs (`geo`, `weather`, `mobility`, `business`, `civic`) plus **3 opt-in keyed tools** (`keyed` pack, off by default unless unlocked via caller `X-*-Api-Key` HTTP headers or local env vars) and the `de://status` resource.
 

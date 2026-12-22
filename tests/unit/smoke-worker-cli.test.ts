@@ -44,7 +44,7 @@ function makePassResult(baseUrl = "https://mcp.example.dev"): WorkerSmokeResult 
       attempts: 1,
     },
     initialize: {
-      serverName: "german-open-data-mcp",
+      serverName: "opende-mcp",
       serverVersion: "0.1.0",
       protocolVersion: "2025-03-26",
       attempts: 1,

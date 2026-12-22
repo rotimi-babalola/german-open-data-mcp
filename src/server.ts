@@ -23,7 +23,7 @@ import { keyedOptionalPack } from "./packs/keyed-optional/index.js";
 import { mobilityEnergyPack } from "./packs/mobility-energy/index.js";
 import { weatherSafetyPack } from "./packs/weather-safety/index.js";
 
-export const SERVER_NAME = "german-open-data-mcp";
+export const SERVER_NAME = "opende-mcp";
 export const STATUS_RESOURCE_URI = "de://status";
 
 export const MCP_CORS_HEADERS: Readonly<Record<string, string>> = Object.freeze({
@@ -97,7 +97,7 @@ function registerStatusResource(
     "server-status",
     STATUS_RESOURCE_URI,
     {
-      title: "German Open Data MCP Server Status",
+      title: "OpenDE MCP Server Status",
       description:
         "Live server status including version, active/skipped tool packs, registered tools, cache metrics, and instructions for optional API-key-gated tools.",
       mimeType: "application/json",

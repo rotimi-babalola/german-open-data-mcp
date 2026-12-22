@@ -184,7 +184,7 @@ async function connectTestServer(
   config: ReturnType<typeof resolveRequestConfig>,
   options?: Parameters<typeof registerToolPacks>[3],
 ) {
-  const server = new McpServer({ name: "test-german-open-data", version: "0.1.0" });
+  const server = new McpServer({ name: "test-opende-mcp", version: "0.1.0" });
   const summary = registerToolPacks(server, createFixturePacks(), config, options);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test-client", version: "0.1.0" });

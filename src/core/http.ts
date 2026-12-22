@@ -27,10 +27,10 @@ import {
 } from "./redact.js";
 
 export const DEFAULT_VERSION = "0.1.0";
-export const PROJECT_REPO_URL = "https://github.com/rotimi-babalola/german-open-data-mcp";
+export const PROJECT_REPO_URL = "https://github.com/rotimi-babalola/opende-mcp";
 
 export function buildUserAgent(version: string = DEFAULT_VERSION): string {
-  return `german-open-data-mcp/${version} (+${PROJECT_REPO_URL})`;
+  return `opende-mcp/${version} (+${PROJECT_REPO_URL})`;
 }
 
 export interface FetchOptions {

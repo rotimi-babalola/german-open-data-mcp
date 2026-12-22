@@ -49,7 +49,7 @@ describe("createHttpClient (transport, timeouts, errors, and secret redaction)",
 
     const sentHeaders = new Headers(calledInit?.headers);
     expect(sentHeaders.get("user-agent")).toBe(
-      "german-open-data-mcp/0.1.0 (+https://github.com/rotimi-babalola/german-open-data-mcp)",
+      "opende-mcp/0.1.0 (+https://github.com/rotimi-babalola/opende-mcp)",
     );
     expect(sentHeaders.get("accept")).toBe("application/json");
     expect(sentHeaders.get("x-custom-header")).toBe("demo");
@@ -380,7 +380,7 @@ describe("createHttpClient (transport, timeouts, errors, and secret redaction)",
 
     const sentHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(sentHeaders.get("accept")).toBe("application/rss+xml, text/xml");
-    expect(sentHeaders.get("user-agent")).toContain("german-open-data-mcp/0.1.0");
+    expect(sentHeaders.get("user-agent")).toContain("opende-mcp/0.1.0");
 
     vi.advanceTimersByTime(60_000);
     const second = await client.fetchText(url, { ttlSeconds: 900 });

@@ -158,13 +158,13 @@ describe("redactHeaders and serializeRedactedJson", () => {
       redactHeaders({
         Authorization: "Bearer abc",
         "X-Lobbyregister-Api-Key": "lobby-999",
-        "User-Agent": "german-open-data-mcp/0.1.0",
+        "User-Agent": "opende-mcp/0.1.0",
         "X-Debug-Url": "https://api.test/?apikey=url-secret",
       }),
     ).toEqual({
       Authorization: "[REDACTED]",
       "X-Lobbyregister-Api-Key": "[REDACTED]",
-      "User-Agent": "german-open-data-mcp/0.1.0",
+      "User-Agent": "opende-mcp/0.1.0",
       "X-Debug-Url": "https://api.test/?apikey=[REDACTED]",
     });
   });

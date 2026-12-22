@@ -44,7 +44,7 @@ describe("CLI entrypoint guard (isMainModule)", () => {
     tempDirs.push(dir);
     const cliFile = join(dir, "cli.js");
     const otherFile = join(dir, "other.js");
-    const symlinkFile = join(dir, "german-open-data-mcp");
+    const symlinkFile = join(dir, "opende-mcp");
     writeFileSync(cliFile, "// cli\n");
     writeFileSync(otherFile, "// other\n");
     symlinkSync(cliFile, symlinkFile);
@@ -309,7 +309,7 @@ describe("CLI runner (runCli)", () => {
     expect(response.jsonrpc).toBe("2.0");
     expect(response.id).toBe(1);
     expect(response.result?.serverInfo).toEqual({
-      name: "german-open-data-mcp",
+      name: "opende-mcp",
       version: DEFAULT_VERSION,
     });
 

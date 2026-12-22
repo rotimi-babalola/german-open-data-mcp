@@ -37,7 +37,7 @@ interface ParsedCliArgs {
 
 export function formatSmokeHelpText(): string {
   return [
-    "Post-deploy live smoke verifier for the german-open-data-mcp Cloudflare Worker.",
+    "Post-deploy live smoke verifier for the opende-mcp Cloudflare Worker.",
     "",
     "Usage:",
     "  npm run smoke:worker -- <worker-base-url> [options]",

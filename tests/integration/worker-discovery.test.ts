@@ -62,7 +62,7 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
     it("honors version and docsUrl overrides on createWorkerHandler in JSON discovery", async () => {
       const worker = createWorkerHandler({
         version: "2.4.0",
-        docsUrl: "https://github.com/example/german-open-data-fork",
+        docsUrl: "https://github.com/example/opende-mcp-fork",
       });
 
       const response = await worker.fetch(
@@ -70,7 +70,7 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
       );
       await expectDiscoveryJsonResponse(response, {
         version: "2.4.0",
-        docsUrl: "https://github.com/example/german-open-data-fork",
+        docsUrl: "https://github.com/example/opende-mcp-fork",
       });
     });
 
@@ -249,7 +249,7 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
     });
 
     it("pre-populates the live deployment origin into valid JSON setup snippets for Antigravity, Claude Desktop, Cursor, and VS Code", async () => {
-      const liveOrigin = "https://german-open-data-mcp.my-fork.workers.dev";
+      const liveOrigin = "https://opende-mcp.my-fork.workers.dev";
       const expectedMcpUrl = `${liveOrigin}/mcp`;
       const response = await createWorkerHandler().fetch(
         new Request(`${liveOrigin}/`, {
@@ -267,18 +267,18 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
 
       const jsonSnippets = extractParsedJsonCodeBlocks(html);
       expect(jsonSnippets).toContainEqual({
-        mcpServers: { "german-open-data": { serverUrl: expectedMcpUrl } },
+        mcpServers: { opende: { serverUrl: expectedMcpUrl } },
       });
       expect(jsonSnippets).toContainEqual({
         mcpServers: {
-          "german-open-data": { command: "npx", args: ["-y", "mcp-remote", expectedMcpUrl] },
+          opende: { command: "npx", args: ["-y", "mcp-remote", expectedMcpUrl] },
         },
       });
       expect(jsonSnippets).toContainEqual({
-        mcpServers: { "german-open-data": { url: expectedMcpUrl } },
+        mcpServers: { opende: { url: expectedMcpUrl } },
       });
       expect(jsonSnippets).toContainEqual({
-        servers: { "german-open-data": { type: "http", url: expectedMcpUrl } },
+        servers: { opende: { type: "http", url: expectedMcpUrl } },
       });
     });
 
@@ -290,7 +290,7 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
       const jsonSnippets = extractParsedJsonCodeBlocks(await response.text());
 
       expect(jsonSnippets).toContainEqual({
-        mcpServers: { "german-open-data": { serverUrl: `${localOrigin}/mcp` } },
+        mcpServers: { opende: { serverUrl: `${localOrigin}/mcp` } },
       });
     });
 

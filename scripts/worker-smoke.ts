@@ -5,7 +5,7 @@ import { REDACTED, redactSecrets } from "../src/core/redact.js";
 export const EXPECTED_HEALTHZ_STATUS = "ok";
 export const EXPECTED_HEALTHZ_RUNTIME = "cloudflare-workers";
 export const EXPECTED_DEFAULT_TOOL_COUNT = 16;
-export const EXPECTED_SERVER_NAME = "german-open-data-mcp";
+export const EXPECTED_SERVER_NAME = "opende-mcp";
 export const FORBIDDEN_KEYED_TOOLS = [
   "de_fuel_prices",
   "de_bundestag_bills",
@@ -508,7 +508,7 @@ export async function verifyWorkerSmoke(
         params: {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: "german-open-data-mcp-smoke-verifier", version: DEFAULT_VERSION },
+          clientInfo: { name: "opende-mcp-smoke-verifier", version: DEFAULT_VERSION },
         },
       }),
     },

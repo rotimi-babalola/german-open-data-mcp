@@ -70,7 +70,7 @@ describe("built CLI & package script boundary", () => {
 
   beforeAll(() => {
     symlinkDir = mkdtempSync(join(tmpdir(), "de-mcp-bin-symlink-"));
-    distCliSymlinkPath = join(symlinkDir, "german-open-data-mcp");
+    distCliSymlinkPath = join(symlinkDir, "opende-mcp");
     symlinkSync(distCliPath, distCliSymlinkPath);
   });
 
