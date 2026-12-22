@@ -1,6 +1,7 @@
 {
   "name": "opende-mcp",
   "version": "0.1.0",
+  "mcpName": "io.github.rotimi-babalola/opende-mcp",
   "description": "Zero-install Cloudflare Workers remote MCP server and npx-ready TypeScript CLI wrapping open German & EU public APIs.",
   "author": "Rotimi Babalola",
   "license": "MIT",
@@ -53,7 +54,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "inspect": "npx @modelcontextprotocol/inspector node dist/cli.js"
+    "inspect": "npx @modelcontextprotocol/inspector node dist/cli.js",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
