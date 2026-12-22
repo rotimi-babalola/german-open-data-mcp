@@ -44,22 +44,6 @@ function formatJsonCodeBlock(payload: unknown): string {
   return `<pre><code>${escapeHtml(JSON.stringify(payload, null, 2))}</code></pre>`;
 }
 
-const BRAND_MARK_SVG = [
-  '<svg class="brand-mark" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">',
-  '<rect x="1.5" y="3.5" width="11" height="7" rx="3.5" fill="currentColor"/>',
-  '<rect x="9.5" y="11.5" width="11" height="7" rx="3.5" fill="var(--color-coral)"/>',
-  '<circle cx="17" cy="7" r="3" fill="var(--color-forest)"/>',
-  "</svg>",
-].join("");
-
-const BRAND_MARK_DARK_SVG = [
-  '<svg class="brand-mark" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">',
-  '<rect x="1.5" y="3.5" width="11" height="7" rx="3.5" fill="currentColor"/>',
-  '<rect x="9.5" y="11.5" width="11" height="7" rx="3.5" fill="var(--color-coral)"/>',
-  '<circle cx="17" cy="7" r="3" fill="var(--color-forest-soft)"/>',
-  "</svg>",
-].join("");
-
 const LANDING_PAGE_CSS = `/* Hallmark · theme: Cohere DESIGN.md (by request) · genre: modern-minimal · posture: full-palette · hero: Stage · nav: three-zone · footer: mast · redesign: full */
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · cut: removed pill clutter, card-in-card borders, and 3-column orphan layout in favor of Cohere surface bands */
 /* Hallmark · waive 1 · worker-discovery contract forbids external link tags · local Cohere font stack follows DESIGN.md with zero external requests */
@@ -221,7 +205,6 @@ p {
   color: var(--color-ink);
   white-space: nowrap;
 }
-.brand-mark { flex-shrink: 0; display: block; }
 .nav-links {
   display: flex;
   justify-content: center;
@@ -954,10 +937,7 @@ export function renderLandingPageHtml(options: LandingPageOptions): string {
 
   <header class="site-header">
     <div class="container nav-inner">
-      <a class="brand" href="#top" aria-label="${escapedName} home">
-        ${BRAND_MARK_SVG}
-        <span>${escapedName}</span>
-      </a>
+      <a class="brand" href="#top" aria-label="${escapedName} home">${escapedName}</a>
       <nav class="nav-links" aria-label="Page sections">
         <a href="#client-setup">Clients</a>
         <a href="#pack-filtering">Tool packs</a>
@@ -1207,10 +1187,7 @@ export function renderLandingPageHtml(options: LandingPageOptions): string {
     <div class="container">
       <div class="footer-grid">
         <div class="footer-brand">
-          <div class="footer-wordmark">
-            ${BRAND_MARK_DARK_SVG}
-            <span>${escapedName}</span>
-          </div>
+          <div class="footer-wordmark">${escapedName}</div>
           <p class="footer-summary">Zero-install remote Streamable HTTP MCP server wrapping open German and EU public datasets.</p>
         </div>
 

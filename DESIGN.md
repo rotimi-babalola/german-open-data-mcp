@@ -47,7 +47,7 @@ Zero external font requests are allowed on the self-contained Worker landing pag
 
 - **Container:** Capped at `1320px` (`--container`) with responsive side gutters (`20px` mobile → `48px` tablet → `64px` desktop).
 - **Spacing Scale:** Tokenized `8px`-anchored scale (`--space-3xs` 2px to `--space-4xl` 128px); generous vertical separation between bands.
-- **Navigation:** Three-zone Cohere header (wordmark + geometric mark left, section anchors centered, quiet `/healthz` link + near-black pill CTA right).
+- **Navigation:** Three-zone Cohere header (wordmark left, section anchors centered, quiet `/healthz` and GitHub links right).
 - **Hero:** Editorial copy above a signature **two-card composition** (`22px` radius): wide Deep Enterprise Green (`#003c33`) live MCP endpoint & quick-connect panel beside a Warm Mineral Oat (`#f0eee9`) 5-pack data directory.
 - **Buttons:** Primary CTA is a full pill (`999px` radius), min-height `44px`, near-black `#17171c` with `#ffffff` text on light surfaces; secondary actions are clean underlined links.
 - **Depth:** Flat surfaces, `22px` major container radii, `12px` inner code block radii, zero nested bordered cards, zero drop-shadow clutter.
