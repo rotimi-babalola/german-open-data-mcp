@@ -1,17 +1,17 @@
 {
-  "name": "german-open-data-mcp",
+  "name": "opende-mcp",
   "version": "0.1.0",
   "description": "Zero-install Cloudflare Workers remote MCP server and npx-ready TypeScript CLI wrapping open German & EU public APIs.",
   "author": "Rotimi Babalola",
   "license": "MIT",
   "type": "module",
-  "homepage": "https://github.com/rotimi-babalola/german-open-data-mcp#readme",
+  "homepage": "https://github.com/rotimi-babalola/opende-mcp#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rotimi-babalola/german-open-data-mcp.git"
+    "url": "git+https://github.com/rotimi-babalola/opende-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/rotimi-babalola/german-open-data-mcp/issues"
+    "url": "https://github.com/rotimi-babalola/opende-mcp/issues"
   },
   "keywords": [
     "mcp",
@@ -31,7 +31,7 @@
     "node": ">=20.0.0"
   },
   "bin": {
-    "german-open-data-mcp": "dist/cli.js"
+    "opende-mcp": "dist/cli.js"
   },
   "files": [
     "dist",

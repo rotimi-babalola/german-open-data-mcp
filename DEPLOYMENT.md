@@ -1,6 +1,6 @@
 # Cloudflare Workers Deployment & Rollback Guide
 
-This guide covers automated CI/CD deployment, least-privilege Cloudflare setup, custom domain routing, live smoke verification, and production rollback for the hosted `german-open-data-mcp` Cloudflare Worker (`src/worker.ts`, configured in `wrangler.jsonc`).
+This guide covers automated CI/CD deployment, least-privilege Cloudflare setup, custom domain routing, live smoke verification, and production rollback for the hosted `opende-mcp` Cloudflare Worker (`src/worker.ts`, configured in `wrangler.jsonc`).
 
 ## CI/CD Architecture Overview
 
@@ -97,11 +97,11 @@ The resolved value must be a valid `https://` base URL without query parameters,
 
 ### Default `workers.dev` Setup
 
-Leave `WORKER_URL` unset. On deployment, Wrangler publishes to `https://german-open-data-mcp.<your-subdomain>.workers.dev`, emits it as `deployment-url`, and the workflow runs live smoke verification against that URL automatically.
+Leave `WORKER_URL` unset. On deployment, Wrangler publishes to `https://opende-mcp.<your-subdomain>.workers.dev`, emits it as `deployment-url`, and the workflow runs live smoke verification against that URL automatically.
 
 ### Attaching a Custom Domain
 
-1. In the Cloudflare Dashboard, open **Workers & Pages -> `german-open-data-mcp` -> Settings -> Domains & Routes -> Add -> Custom Domain**.
+1. In the Cloudflare Dashboard, open **Workers & Pages -> `opende-mcp` -> Settings -> Domains & Routes -> Add -> Custom Domain**.
 2. Enter your hostname (for example, `mcp.example.com`) on a DNS zone managed by the same Cloudflare account. Cloudflare automatically creates the DNS record and provisions TLS.
 3. In GitHub (**Settings -> Secrets and variables -> Actions -> Variables**), set `WORKER_URL` to the base URL only:
    ```text
@@ -137,7 +137,7 @@ The same verifier executed by CD (`npm run smoke:worker`, backed by `scripts/smo
 npm run smoke:worker -- --url http://127.0.0.1:8787
 
 # Against a live production Worker URL
-npm run smoke:worker -- --url https://german-open-data-mcp.<your-subdomain>.workers.dev
+npm run smoke:worker -- --url https://opende-mcp.<your-subdomain>.workers.dev
 
 # Or using the WORKER_URL environment variable
 WORKER_URL=https://mcp.example.com npm run smoke:worker
@@ -148,19 +148,19 @@ Supported CLI options: `--url <url>`, `--max-attempts <n>` (default `4`), `--ret
 The verifier intentionally makes **zero** calls to upstream German/EU APIs so third-party outages do not break deployments. It checks:
 
 1. `GET /healthz` returns HTTP `200`, JSON, `status: "ok"`, `runtime: "cloudflare-workers"`, and `defaultTools: 16`.
-2. Unauthenticated `POST /mcp` (`initialize`) succeeds with `result.serverInfo.name === "german-open-data-mcp"` and `result.capabilities.tools` defined.
+2. Unauthenticated `POST /mcp` (`initialize`) succeeds with `result.serverInfo.name === "opende-mcp"` and `result.capabilities.tools` defined.
 3. Unauthenticated `POST /mcp` (`tools/list`) returns strictly `16` unique tools and zero keyed tools (`de_fuel_prices`, `de_bundestag_bills`, `de_lobbyregister`).
 
 ### Manual `curl` Verification
 
-Replace `https://german-open-data-mcp.<your-subdomain>.workers.dev` with your Worker base URL (or custom domain):
+Replace `https://opende-mcp.<your-subdomain>.workers.dev` with your Worker base URL (or custom domain):
 
 **1. Check liveness (`GET /healthz`):**
 
 ```bash
 curl -fsS \
   -H "Accept: application/json" \
-  https://german-open-data-mcp.<your-subdomain>.workers.dev/healthz
+  https://opende-mcp.<your-subdomain>.workers.dev/healthz
 ```
 
 Expected response (`200 OK`):
@@ -181,7 +181,7 @@ curl -fsS -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl-check","version":"1.0.0"}}}' \
-  https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp
+  https://opende-mcp.<your-subdomain>.workers.dev/mcp
 ```
 
 **3. Verify unauthenticated zero-key tool list (`POST /mcp` `tools/list`):**
@@ -191,7 +191,7 @@ curl -fsS -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  https://german-open-data-mcp.<your-subdomain>.workers.dev/mcp
+  https://opende-mcp.<your-subdomain>.workers.dev/mcp
 ```
 
 > **Why `Accept: application/json, text/event-stream` is mandatory:** The Worker's stateless `WebStandardStreamableHTTPServerTransport` implements the MCP Streamable HTTP specification, which requires clients to advertise both `application/json` and `text/event-stream`. Sending only `Accept: application/json` (or omitting `text/event-stream`) causes `POST /mcp` to return HTTP `406 Not Acceptable`.
@@ -229,7 +229,7 @@ If a deployment causes live errors or fails post-deploy smoke verification, rest
 4. **Confirm recovery against production using the live smoke verifier:**
 
    ```bash
-   npm run smoke:worker -- --url https://german-open-data-mcp.<your-subdomain>.workers.dev
+   npm run smoke:worker -- --url https://opende-mcp.<your-subdomain>.workers.dev
    ```
 
    _(Use your custom `WORKER_URL` if configured.)_

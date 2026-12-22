@@ -66,7 +66,7 @@ export interface FetchResult<T> {
 }
 ```
 - **Web-Standard Runtime Compatibility:** `src/core/**` uses strictly Web-Standard APIs (`fetch`, `URL`, `Headers`, `AbortSignal.timeout`, `crypto.subtle`) with zero `node:*` imports so it runs identically on Cloudflare Workers and Node.js 20+.
-- **User-Agent:** Sends descriptive `german-open-data-mcp/<version> (+https://github.com/...)` header so public German APIs can identify traffic politely.
+- **User-Agent:** Sends descriptive `opende-mcp/<version> (+https://github.com/...)` header so public German APIs can identify traffic politely.
 - **In-memory LRU + TTL Cache & Optional Cloudflare Edge Cache:** Bounded (max 500 entries) with automatic expiry; caches GET responses (JSON via `fetchJson` and XML/text via `fetchText`, always validated against the provided schema before writing to cache) and opt-in POST responses (e.g., VIES). When running on Cloudflare Workers, public **zero-key** GET requests also consult Cloudflare `caches.default` (respecting `ttlSeconds`) to survive cold starts and shield upstream APIs across isolates.
 - **Keyed Cache Isolation:** When a request uses an API key (from env or user HTTP header), `cacheKey` MUST incorporate a non-reversible Web Crypto SHA-256 fingerprint of the key (never the raw key), and keyed responses MUST NEVER be read from or written to shared Cloudflare `caches.default`—preventing cross-user cache leakage.
 - **Per-Host Token Bucket Rate Limiter:** Protects upstream fair-use ceilings:

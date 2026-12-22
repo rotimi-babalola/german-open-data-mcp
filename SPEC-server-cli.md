@@ -4,20 +4,20 @@
 **Map:** [CAPABILITY-MAP.md](./CAPABILITY-MAP.md)
 
 ## Objective
-Assemble the shared, runtime-agnostic `createMcpServer()` (`src/server.ts`) reused by both the hosted Cloudflare Workers server ([SPEC-cloudflare-worker.md](./SPEC-cloudflare-worker.md)) and the `npx`-ready local CLI (`german-open-data-mcp`), expose the live `de://status` resource, and provide copy-paste client setup documentation (hosted remote URL first, plus local `npx` fallback) for Antigravity, Claude Desktop, and Cursor.
+Assemble the shared, runtime-agnostic `createMcpServer()` (`src/server.ts`) reused by both the hosted Cloudflare Workers server ([SPEC-cloudflare-worker.md](./SPEC-cloudflare-worker.md)) and the `npx`-ready local CLI (`opende-mcp`), expose the live `de://status` resource, and provide copy-paste client setup documentation (hosted remote URL first, plus local `npx` fallback) for Antigravity, Claude Desktop, and Cursor.
 
 ## CLI Interface & Packaging
-- **Binary:** `"bin": { "german-open-data-mcp": "dist/cli.js" }` in `package.json` (`files: ["dist", "README.md", "LICENSE"]`).
+- **Binary:** `"bin": { "opende-mcp": "dist/cli.js" }` in `package.json` (`files: ["dist", "README.md", "LICENSE"]`).
 - **Usage:**
   ```bash
   # Zero-key default (stdio)
-  npx -y german-open-data-mcp
+  npx -y opende-mcp
 
   # Select specific packs to keep context lean
-  npx -y german-open-data-mcp --packs geo,weather,mobility
+  npx -y opende-mcp --packs geo,weather,mobility
 
   # Streamable HTTP transport for local/remote HTTP clients
-  npx -y german-open-data-mcp --transport http --port 3333
+  npx -y opende-mcp --transport http --port 3333
   ```
 - **Flags:**
   - `--packs <csv|all>`: Comma-separated pack filter (`geo`, `weather`, `mobility`, `business`, `civic`, `keyed`, or `all`). Default: `all`.
@@ -42,7 +42,7 @@ Must include ready-to-paste config snippets with **Zero-Install Hosted Cloud URL
    - Example `"headers"` snippet showing how users optionally pass `X-Tankerkoenig-Api-Key`, `X-Bundestag-Dip-Api-Key`, or `X-Lobbyregister-Api-Key` (off by default on the hosted server)
    - Pack filtering via URL query (`https://.../mcp?packs=geo,weather`) for minimal token overhead
 2. **Local / Self-Hosted `npx` Setup (Optional Fallback):**
-   - Config snippets for Antigravity, Claude Desktop, and Cursor running `npx -y german-open-data-mcp` (`--packs geo,weather`, `--transport http`)
+   - Config snippets for Antigravity, Claude Desktop, and Cursor running `npx -y opende-mcp` (`--packs geo,weather`, `--transport http`)
 3. **Optional API Key Registration:** Links to free registration for Tankerkönig, Bundestag DIP, and Lobbyregister.
 
 ## Testing & Success Criteria

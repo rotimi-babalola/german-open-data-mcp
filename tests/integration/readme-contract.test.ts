@@ -31,7 +31,7 @@ import { readStatusResource } from "../helpers/mcp-tool-harness.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const CANONICAL_RAW_PREFIX = `${PROJECT_REPO_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/`;
-const ENTRY_KEY = "german-open-data";
+const ENTRY_KEY = "opende";
 
 const StrMap = z.record(z.string(), z.string());
 const ManifestSchema = z.object({ files: z.array(z.string()), scripts: StrMap });
@@ -120,7 +120,7 @@ function parseMcpUrl(rawUrl: string): URL {
   expect(rawUrl.startsWith("https://")).toBe(true);
   expect(rawUrl).not.toContain("<your-subdomain>");
   const url = new URL(rawUrl);
-  expect(url.origin).toBe("https://german-open-data-mcp.tolurotimi.workers.dev");
+  expect(url.origin).toBe("https://opende.dev");
   expect(url.pathname).toBe("/mcp");
   return url;
 }
@@ -334,9 +334,7 @@ describe("README documentation contract", () => {
       expect(readme).toMatch(/###\s+Antigravity/i);
       expect(readme).toMatch(/Windsurf/i);
       expect(readme).toMatch(/###\s+OpenCode/i);
-      expect(readme).toContain(
-        "opencode mcp add german-open-data --url https://german-open-data-mcp.tolurotimi.workers.dev/mcp",
-      );
+      expect(readme).toContain("opencode mcp add opende --url https://opende.dev/mcp");
       expect(
         snippets.find(
           (s) =>

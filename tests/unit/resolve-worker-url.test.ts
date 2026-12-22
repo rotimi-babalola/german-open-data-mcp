@@ -42,7 +42,7 @@ describe("resolveWorkerUrl", () => {
     const resolved = resolveWorkerUrl({
       inputWorkerUrl: "  https://override.example.com///  ",
       varWorkerUrl: "https://var.example.com",
-      wranglerDeploymentUrl: "https://german-open-data-mcp.example.workers.dev",
+      wranglerDeploymentUrl: "https://opende-mcp.example.workers.dev",
     });
 
     expect(resolved).toEqual({
@@ -55,7 +55,7 @@ describe("resolveWorkerUrl", () => {
     const resolved = resolveWorkerUrl({
       inputWorkerUrl: "   ",
       varWorkerUrl: "https://custom.example.com/base/",
-      wranglerDeploymentUrl: "https://german-open-data-mcp.example.workers.dev",
+      wranglerDeploymentUrl: "https://opende-mcp.example.workers.dev",
     });
 
     expect(resolved).toEqual({
@@ -66,12 +66,12 @@ describe("resolveWorkerUrl", () => {
 
   it("falls back to wrangler-action deployment-url when no explicit override is set", () => {
     const resolved = resolveWorkerUrl({
-      wranglerDeploymentUrl: "https://german-open-data-mcp.example.workers.dev/",
+      wranglerDeploymentUrl: "https://opende-mcp.example.workers.dev/",
     });
 
     expect(resolved).toEqual({
       source: "wrangler-action deployment-url output",
-      url: "https://german-open-data-mcp.example.workers.dev",
+      url: "https://opende-mcp.example.workers.dev",
     });
   });
 
@@ -134,7 +134,7 @@ describe("runResolveWorkerUrlCli", () => {
           GITHUB_OUTPUT: outputFile,
           INPUT_WORKER_URL: "",
           VAR_WORKER_URL: "",
-          WRANGLER_DEPLOYMENT_URL: "https://german-open-data-mcp.example.workers.dev/",
+          WRANGLER_DEPLOYMENT_URL: "https://opende-mcp.example.workers.dev/",
         },
         io: buffered.io,
       });
@@ -142,10 +142,10 @@ describe("runResolveWorkerUrlCli", () => {
       expect(code).toBe(0);
       expect(buffered.getStderr()).toBe("");
       expect(buffered.getStdout()).toContain(
-        "Resolved live Worker URL (wrangler-action deployment-url output): https://german-open-data-mcp.example.workers.dev",
+        "Resolved live Worker URL (wrangler-action deployment-url output): https://opende-mcp.example.workers.dev",
       );
       expect(readFileSync(outputFile, "utf8")).toBe(
-        "worker_url=https://german-open-data-mcp.example.workers.dev\n",
+        "worker_url=https://opende-mcp.example.workers.dev\n",
       );
     });
   });
@@ -155,7 +155,7 @@ describe("runResolveWorkerUrlCli", () => {
     const code = runResolveWorkerUrlCli({
       argv: [],
       env: {
-        WRANGLER_DEPLOYMENT_URL: "https://german-open-data-mcp.example.workers.dev",
+        WRANGLER_DEPLOYMENT_URL: "https://opende-mcp.example.workers.dev",
       },
       io: buffered.io,
     });

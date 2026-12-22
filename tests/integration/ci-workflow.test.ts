@@ -216,7 +216,7 @@ describe(".github/workflows/ci.yml contract", () => {
       ).toBe(true);
     }
 
-    expect(pkg.bin?.["german-open-data-mcp"]).toBe("dist/cli.js");
+    expect(pkg.bin?.["opende-mcp"]).toBe("dist/cli.js");
     expect(pkg.engines?.node).toMatch(/^>=20(\.|$)/);
   });
 });

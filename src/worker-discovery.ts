@@ -164,28 +164,28 @@ export function renderLandingPageHtml(options: LandingPageOptions): string {
   const filteredMcpUrl = `${mcpUrl}?packs=geo,weather`;
 
   const antigravitySnippet = formatJsonCodeBlock({
-    mcpServers: { "german-open-data": { serverUrl: mcpUrl } },
+    mcpServers: { opende: { serverUrl: mcpUrl } },
   });
   const claudeDesktopSnippet = formatJsonCodeBlock({
-    mcpServers: { "german-open-data": { command: "npx", args: ["-y", "mcp-remote", mcpUrl] } },
+    mcpServers: { opende: { command: "npx", args: ["-y", "mcp-remote", mcpUrl] } },
   });
   const cursorSnippet = formatJsonCodeBlock({
-    mcpServers: { "german-open-data": { url: mcpUrl } },
+    mcpServers: { opende: { url: mcpUrl } },
   });
   const vsCodeSnippet = formatJsonCodeBlock({
-    servers: { "german-open-data": { type: "http", url: mcpUrl } },
+    servers: { opende: { type: "http", url: mcpUrl } },
   });
   const packsUrlSnippet = formatJsonCodeBlock({
-    mcpServers: { "german-open-data": { url: filteredMcpUrl } },
+    mcpServers: { opende: { url: filteredMcpUrl } },
   });
   const packsHeaderSnippet = formatJsonCodeBlock({
     mcpServers: {
-      "german-open-data": { url: mcpUrl, headers: { [PACKS_HEADER]: "geo,weather,mobility" } },
+      opende: { url: mcpUrl, headers: { [PACKS_HEADER]: "geo,weather,mobility" } },
     },
   });
   const keyedHeadersSnippet = formatJsonCodeBlock({
     mcpServers: {
-      "german-open-data": {
+      opende: {
         url: mcpUrl,
         headers: {
           [KEY_HEADERS.tankerkoenig]: "your-tankerkoenig-key",

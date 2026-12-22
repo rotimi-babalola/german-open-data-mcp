@@ -1,4 +1,4 @@
-# Capability Map: `german-open-data-mcp`
+# Capability Map: `opende-mcp`
 
 Zero-install Cloudflare Workers remote MCP server and `npx`-ready TypeScript CLI wrapping open German & EU government/public APIs with a zero-key core, default-off opt-in keyed packs (unlocked via user HTTP headers on the cloud or local env vars), TTL/edge caching, rate-limit hygiene, and `stdio` + Streamable HTTP transports.
 

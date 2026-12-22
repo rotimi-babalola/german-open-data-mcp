@@ -1,4 +1,4 @@
-# german-open-data-mcp
+# opende-mcp
 
 Give your AI assistant live, verified answers from **16 zero-key official German & EU public APIs**—returning compact, HTML-stripped JSON grounded with explicit `{ source, retrievedAt, cached }` attribution instead of hallucinated facts or stale web-search snippets.
 
@@ -11,7 +11,7 @@ Connect directly over **zero-install Cloudflare Workers Streamable HTTP** or run
 - **Journalists & civic-tech researchers** — query Tagesschau public news, Abgeordnetenwatch parliamentary roll-call votes and committees, and optional Bundestag DIP bills or Lobbyregister disclosures with primary-source attribution.
 - **AI agent builders** — drop in a compact, read-only (`readOnlyHint: true`), `zod`-validated German open-data layer capped at `16,000` characters per response with pack-level filtering (`?packs=`, `X-Mcp-Packs`, `--packs`) so you never bloat your model's context window.
 
-> **Kurzüberblick (Deutsch):** `german-open-data-mcp` ist ein **MCP-Server für offene deutsche & EU-Daten** (Cloudflare Workers Remote-MCP & lokales `npx`-CLI). **16 Werkzeuge funktionieren sofort ohne API-Key**: DWD Wetter (Bright Sky), NINA-Warnungen, Autobahn-Verkehrsmeldungen, SMARD Stromnetz & erneuerbare Energien, EU-VIES USt-IdNr.-Prüfung, EZB-Wechselkurse, OpenPLZ Postleitzahlen, Photon-Geocoding, gesetzliche Feiertage & Schulferien, PEGELONLINE Wasserstände, UBA Luftqualität, Lebensmittelwarnungen, Auswärtiges-Amt-Reisehinweise, Tagesschau-Nachrichten und Abgeordnetenwatch-Abstimmungen — plus 3 optionale API-Key-Tools (Tankerkönig, Bundestag DIP, Lobbyregister). Jede Antwort liefert kompaktes JSON mit `{ source, retrievedAt, cached }` Quellenangabe.
+> **Kurzüberblick (Deutsch):** `opende-mcp` ist ein **MCP-Server für offene deutsche & EU-Daten** (Cloudflare Workers Remote-MCP & lokales `npx`-CLI). **16 Werkzeuge funktionieren sofort ohne API-Key**: DWD Wetter (Bright Sky), NINA-Warnungen, Autobahn-Verkehrsmeldungen, SMARD Stromnetz & erneuerbare Energien, EU-VIES USt-IdNr.-Prüfung, EZB-Wechselkurse, OpenPLZ Postleitzahlen, Photon-Geocoding, gesetzliche Feiertage & Schulferien, PEGELONLINE Wasserstände, UBA Luftqualität, Lebensmittelwarnungen, Auswärtiges-Amt-Reisehinweise, Tagesschau-Nachrichten und Abgeordnetenwatch-Abstimmungen — plus 3 optionale API-Key-Tools (Tankerkönig, Bundestag DIP, Lobbyregister). Jede Antwort liefert kompaktes JSON mit `{ source, retrievedAt, cached }` Quellenangabe.
 
 ---
 
@@ -19,7 +19,7 @@ Connect directly over **zero-install Cloudflare Workers Streamable HTTP** or run
 
 Once connected, your assistant can chain multiple official data sources in a single turn. Copy and paste any prompt below:
 
-![Multi-tool MCP execution demo showing Road-Trip Co-Pilot calling de_autobahn_status, de_weather, and de_official_warnings in parallel](https://raw.githubusercontent.com/rotimi-babalola/german-open-data-mcp/main/docs/demo-multi-tool.svg)
+![Multi-tool MCP execution demo showing Road-Trip Co-Pilot calling de_autobahn_status, de_weather, and de_official_warnings in parallel](https://raw.githubusercontent.com/rotimi-babalola/opende-mcp/main/docs/demo-multi-tool.svg)
 
 1. **Road-Trip Co-Pilot** (`de_autobahn_status` + `de_weather` + `de_official_warnings` + optional `de_fuel_prices`)
 
@@ -51,15 +51,15 @@ Once connected, your assistant can chain multiple official data sources in a sin
 
 Connect directly to the hosted **Cloudflare Workers** deployment over **Streamable HTTP**—no Node.js installation, no API keys, and no local background process required.
 
-Use the hosted endpoint `https://german-open-data-mcp.tolurotimi.workers.dev/mcp` directly below (or substitute your own Worker URL if you self-host).
+Use the hosted endpoint `https://opende.dev/mcp` directly below (or substitute your own Worker URL if you self-host).
 
 ### Antigravity (`mcp_config.json`)
 
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
-      "serverUrl": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
+    "opende": {
+      "serverUrl": "https://opende.dev/mcp"
     }
   }
 }
@@ -70,23 +70,23 @@ Use the hosted endpoint `https://german-open-data-mcp.tolurotimi.workers.dev/mcp
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
+    "opende": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"]
+      "args": ["-y", "mcp-remote", "https://opende.dev/mcp"]
     }
   }
 }
 ```
 
-> **Native remote connectors:** If your Claude Desktop version supports native remote MCP connectors in **Settings → Connectors**, add `https://german-open-data-mcp.tolurotimi.workers.dev/mcp` directly without `mcp-remote`.
+> **Native remote connectors:** If your Claude Desktop version supports native remote MCP connectors in **Settings → Connectors**, add `https://opende.dev/mcp` directly without `mcp-remote`.
 
 ### Cursor (`.cursor/mcp.json`)
 
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
-      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
+    "opende": {
+      "url": "https://opende.dev/mcp"
     }
   }
 }
@@ -99,9 +99,9 @@ Use the hosted endpoint `https://german-open-data-mcp.tolurotimi.workers.dev/mcp
 ```json
 {
   "servers": {
-    "german-open-data": {
+    "opende": {
       "type": "http",
-      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
+      "url": "https://opende.dev/mcp"
     }
   }
 }
@@ -112,8 +112,8 @@ Use the hosted endpoint `https://german-open-data-mcp.tolurotimi.workers.dev/mcp
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
-      "serverUrl": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
+    "opende": {
+      "serverUrl": "https://opende.dev/mcp"
     }
   }
 }
@@ -125,10 +125,10 @@ Add via the OpenCode CLI:
 
 ```bash
 # Project-local config
-opencode mcp add german-open-data --url https://german-open-data-mcp.tolurotimi.workers.dev/mcp
+opencode mcp add opende --url https://opende.dev/mcp
 
 # Or globally across all projects
-opencode mcp add german-open-data --global --url https://german-open-data-mcp.tolurotimi.workers.dev/mcp
+opencode mcp add opende --global --url https://opende.dev/mcp
 ```
 
 Or add it manually to `opencode.json` (`opencode.jsonc`):
@@ -138,16 +138,16 @@ Or add it manually to `opencode.json` (`opencode.jsonc`):
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "german-open-data": {
+      "opende": {
         "type": "remote",
-        "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp"
+        "url": "https://opende.dev/mcp"
       }
     }
   }
 }
 ```
 
-> **OpenCode 1.x:** Place `"german-open-data"` directly under `"mcp"` (without the `"servers"` wrapper).
+> **OpenCode 1.x:** Place `"opende"` directly under `"mcp"` (without the `"servers"` wrapper).
 
 ### Filtering Packs for Lower Token Overhead
 
@@ -156,8 +156,8 @@ Expose only the tool packs your workflow needs to keep tool definitions lean in 
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
-      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp?packs=geo,weather"
+    "opende": {
+      "url": "https://opende.dev/mcp?packs=geo,weather"
     }
   }
 }
@@ -168,8 +168,8 @@ Or send the `X-Mcp-Packs` HTTP header:
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
-      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp",
+    "opende": {
+      "url": "https://opende.dev/mcp",
       "headers": {
         "X-Mcp-Packs": "geo,weather,mobility"
       }
@@ -185,8 +185,8 @@ The hosted Cloudflare Worker stores **zero** third-party API keys, and all 3 key
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
-      "url": "https://german-open-data-mcp.tolurotimi.workers.dev/mcp",
+    "opende": {
+      "url": "https://opende.dev/mcp",
       "headers": {
         "X-Tankerkoenig-Api-Key": "your-tankerkoenig-key",
         "X-Bundestag-Dip-Api-Key": "your-bundestag-dip-key",
@@ -212,13 +212,13 @@ Prefer running locally over `stdio` or hosting your own local Streamable HTTP en
 
 ```bash
 # Default zero-key stdio transport (16 tools)
-npx -y german-open-data-mcp
+npx -y opende-mcp
 
 # Filter to specific packs to keep context lean
-npx -y german-open-data-mcp --packs geo,weather,mobility
+npx -y opende-mcp --packs geo,weather,mobility
 
 # Run as a local Streamable HTTP server on http://127.0.0.1:3333/mcp
-npx -y german-open-data-mcp --transport http --port 3333
+npx -y opende-mcp --transport http --port 3333
 ```
 
 ### Antigravity (`mcp_config.json`)
@@ -226,9 +226,9 @@ npx -y german-open-data-mcp --transport http --port 3333
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
+    "opende": {
       "command": "npx",
-      "args": ["-y", "german-open-data-mcp"],
+      "args": ["-y", "opende-mcp"],
       "env": {
         "DE_MCP_PACKS": "all"
       }
@@ -242,9 +242,9 @@ npx -y german-open-data-mcp --transport http --port 3333
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
+    "opende": {
       "command": "npx",
-      "args": ["-y", "german-open-data-mcp", "--packs", "geo,weather,mobility,business,civic"]
+      "args": ["-y", "opende-mcp", "--packs", "geo,weather,mobility,business,civic"]
     }
   }
 }
@@ -255,9 +255,9 @@ npx -y german-open-data-mcp --transport http --port 3333
 ```json
 {
   "mcpServers": {
-    "german-open-data": {
+    "opende": {
       "command": "npx",
-      "args": ["-y", "german-open-data-mcp"],
+      "args": ["-y", "opende-mcp"],
       "env": {
         "TANKERKOENIG_API_KEY": "optional-tankerkoenig-key",
         "BUNDESTAG_DIP_API_KEY": "optional-bundestag-dip-key",
@@ -275,9 +275,9 @@ npx -y german-open-data-mcp --transport http --port 3333
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "german-open-data": {
+      "opende": {
         "type": "local",
-        "command": ["npx", "-y", "german-open-data-mcp"]
+        "command": ["npx", "-y", "opende-mcp"]
       }
     }
   }
@@ -405,7 +405,7 @@ Inspect live server capabilities at any time by reading the `de://status` MCP re
 ### Project Structure
 
 ```text
-german-open-data-mcp/
+opende-mcp/
 ├── docs/
 │   └── demo-multi-tool.svg  # Lightweight visual demo embedded via GitHub raw URL
 ├── src/
@@ -502,6 +502,6 @@ Before contributing, read [AGENTS.md](./AGENTS.md) for cross-cutting invariants 
 
 ## Data Attribution & License
 
-All data returned by `german-open-data-mcp` is retrieved live (or briefly cached per TTL) from the respective German federal, state, European Union, and community open-data providers listed above. Every tool response includes explicit `{ source, retrievedAt, cached }` attribution. Please respect each upstream provider's license and fair-use terms when reusing returned data.
+All data returned by `opende-mcp` is retrieved live (or briefly cached per TTL) from the respective German federal, state, European Union, and community open-data providers listed above. Every tool response includes explicit `{ source, retrievedAt, cached }` attribution. Please respect each upstream provider's license and fair-use terms when reusing returned data.
 
 Licensed under the [MIT License](./LICENSE).

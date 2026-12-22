@@ -39,7 +39,7 @@ function okInitializeResponse(id: unknown = 1): Response {
     result: {
       protocolVersion: "2025-03-26",
       capabilities: { tools: {} },
-      serverInfo: { name: "german-open-data-mcp", version: "0.1.0" },
+      serverInfo: { name: "opende-mcp", version: "0.1.0" },
     },
   });
 }
@@ -87,7 +87,7 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
         attempts: 1,
       });
       expect(result.initialize).toMatchObject({
-        serverName: "german-open-data-mcp",
+        serverName: "opende-mcp",
         attempts: 1,
       });
       expect(result.toolsList).toEqual({
@@ -454,7 +454,7 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
       );
 
       expect(err.check).toBe("initialize");
-      expect(err.reason).toContain('serverInfo.name === "german-open-data-mcp"');
+      expect(err.reason).toContain('serverInfo.name === "opende-mcp"');
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
@@ -471,7 +471,7 @@ describe("verifyWorkerSmoke (live Cloudflare Worker smoke verifier)", () => {
             id: 1,
             result: {
               capabilities,
-              serverInfo: { name: "german-open-data-mcp" },
+              serverInfo: { name: "opende-mcp" },
             },
           }),
         );

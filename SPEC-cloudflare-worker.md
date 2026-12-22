@@ -4,10 +4,10 @@
 **Map:** [CAPABILITY-MAP.md](./CAPABILITY-MAP.md)
 
 ## Objective
-Host `german-open-data-mcp` on **Cloudflare Workers** as a zero-install, publicly accessible remote MCP server (`https://<worker-domain>/mcp`) so users can connect directly from Antigravity, Claude Desktop, Cursor, or any MCP client by URL—without installing Node.js or running any local process.
+Host `opende-mcp` on **Cloudflare Workers** as a zero-install, publicly accessible remote MCP server (`https://<worker-domain>/mcp`) so users can connect directly from Antigravity, Claude Desktop, Cursor, or any MCP client by URL—without installing Node.js or running any local process.
 
 ## Runtime & Transport (`src/worker.ts`, `wrangler.jsonc`)
-- **Runtime:** Cloudflare Workers (V8 Web Standards runtime) configured via `wrangler.jsonc` (`name: "german-open-data-mcp"`, `main: "src/worker.ts"`).
+- **Runtime:** Cloudflare Workers (V8 Web Standards runtime) configured via `wrangler.jsonc` (`name: "opende-mcp"`, `main: "src/worker.ts"`).
 - **MCP Transport:** `@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js` (`WebStandardStreamableHTTPServerTransport`) running in **stateless per-request mode** (`sessionIdGenerator: undefined`), creating a lightweight request-scoped `McpServer` via `createMcpServer(requestConfig)` on each incoming request.
 - **Zero Extra Runtime Dependencies:** Reuses the shared Web-Standard `mcp-core`, `packs/*`, and `createMcpServer()` directly—no Durable Objects or additional runtime packages beyond `@modelcontextprotocol/sdk` and `zod` are required.
 
