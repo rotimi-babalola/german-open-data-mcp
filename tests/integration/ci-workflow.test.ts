@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   PackageManifestSchema,
   WorkflowJobSchema,
+  extractActionMajorVersion,
   extractNpmRunScripts,
 } from "../helpers/workflow-contract.js";
 import { parseWorkflowYaml } from "../helpers/workflow-yaml.js";
@@ -218,5 +219,22 @@ describe(".github/workflows/ci.yml contract", () => {
 
     expect(pkg.bin?.["opende-mcp"]).toBe("dist/cli.js");
     expect(pkg.engines?.node).toMatch(/^>=20(\.|$)/);
+  });
+
+  it("uses Node 24-compatible GitHub Action major versions across all jobs", () => {
+    const { doc } = loadCiWorkflow();
+    const usesList = Object.values(doc.jobs).flatMap((job) =>
+      job.steps.map((step) => step.uses).filter((uses): uses is string => Boolean(uses)),
+    );
+
+    expect(usesList.length).toBeGreaterThanOrEqual(3);
+    for (const uses of usesList) {
+      if (uses.startsWith("actions/checkout@") || uses.startsWith("actions/setup-node@")) {
+        expect(
+          extractActionMajorVersion(uses),
+          `Expected Node 24 action for ${uses}`,
+        ).toBeGreaterThanOrEqual(5);
+      }
+    }
   });
 });

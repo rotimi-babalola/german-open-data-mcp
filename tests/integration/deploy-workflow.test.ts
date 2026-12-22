@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   DeployWorkflowSchema,
   PackageManifestSchema,
+  extractActionMajorVersion,
   extractNpmRunScripts,
   normalizeNeeds,
   type DeployWorkflow,
@@ -49,11 +50,11 @@ function requireSecretCheckStep(doc: DeployWorkflow): WorkflowStep & { run: stri
 
 function requireDeployStep(doc: DeployWorkflow): WorkflowStep & { id: string } {
   const step = doc.jobs.deploy.steps.find(
-    (candidate) => candidate.uses === "cloudflare/wrangler-action@v3",
+    (candidate) => candidate.uses === "cloudflare/wrangler-action@v4",
   );
   if (!step || typeof step.id !== "string" || step.id.trim().length === 0) {
     throw new Error(
-      "Expected deploy workflow to define a cloudflare/wrangler-action@v3 step with a non-empty id",
+      "Expected deploy workflow to define a cloudflare/wrangler-action@v4 step with a non-empty id",
     );
   }
   return { ...step, id: step.id };
@@ -131,7 +132,7 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     const setupNodeIdx = steps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
     const npmCiIdx = steps.findIndex((step) => /\bnpm ci\b/.test(step.run ?? ""));
     const validateOverridesIdx = steps.findIndex((step) => step.id === "validate-url-overrides");
-    const deployIdx = steps.findIndex((step) => step.uses === "cloudflare/wrangler-action@v3");
+    const deployIdx = steps.findIndex((step) => step.uses === "cloudflare/wrangler-action@v4");
     const resolveUrlIdx = steps.findIndex((step) => step.id === "resolve-url");
     const smokeIdx = steps.findIndex((step) => /\bnpm run smoke:worker\b/.test(step.run ?? ""));
 
@@ -148,6 +149,9 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     expect(setupNodeStep?.with?.cache).toBe("npm");
     const nodeVersion = Number(setupNodeStep?.with?.["node-version"]);
     expect(Number.isFinite(nodeVersion) && nodeVersion >= 22).toBe(true);
+    expect(extractActionMajorVersion(steps[checkoutIdx]?.uses)).toBeGreaterThanOrEqual(5);
+    expect(extractActionMajorVersion(setupNodeStep?.uses)).toBeGreaterThanOrEqual(5);
+    expect(extractActionMajorVersion(steps[deployIdx]?.uses)).toBeGreaterThanOrEqual(4);
 
     for (const idx of [
       secretCheckIdx,
@@ -162,7 +166,7 @@ describe(".github/workflows/deploy-cloudflare.yml contract", () => {
     }
   });
 
-  it("deploys with cloudflare/wrangler-action@v3 using only Cloudflare credentials, zero keyed secrets, and no shell interpolation", () => {
+  it("deploys with cloudflare/wrangler-action@v4 using only Cloudflare credentials, zero keyed secrets, and no shell interpolation", () => {
     const { raw, doc } = loadDeployWorkflow();
     const deployStep = requireDeployStep(doc);
 
