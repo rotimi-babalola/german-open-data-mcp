@@ -27,7 +27,7 @@ Two GitHub Actions workflows work together with least-privilege permissions (`pe
      1. Calls `./.github/workflows/ci.yml` via `workflow_call` (no secrets forwarded) as a mandatory `quality` gate before any deploy.
      2. Fails fast if `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is missing or blank.
      3. Sets up Node.js 22, installs dependencies (`npm ci`), and validates any explicit `worker_url` / `WORKER_URL` override before deploying (`npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides`).
-     4. Deploys the Worker via `cloudflare/wrangler-action@v3` using only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+     4. Deploys the Worker via `cloudflare/wrangler-action@v4` using only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
      5. Resolves the live `https://` Worker base URL (`scripts/resolve-worker-url.ts`) and runs post-deploy live smoke verification (`npm run smoke:worker -- --url "$SMOKE_TARGET_URL"`).
 
 ---
@@ -64,8 +64,8 @@ In your GitHub repository, open **Settings -> Secrets and variables -> Actions**
 
 | Setting Name            | Location  | Required | Purpose                                                        |
 | ----------------------- | --------- | -------- | -------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Secrets   | Yes      | Scoped Cloudflare Workers edit token for `wrangler-action@v3`  |
-| `CLOUDFLARE_ACCOUNT_ID` | Secrets   | Yes      | Target Cloudflare account ID for `wrangler-action@v3`          |
+| `CLOUDFLARE_API_TOKEN`  | Secrets   | Yes      | Scoped Cloudflare Workers edit token for `wrangler-action@v4`  |
+| `CLOUDFLARE_ACCOUNT_ID` | Secrets   | Yes      | Target Cloudflare account ID for `wrangler-action@v4`          |
 | `WORKER_URL`            | Variables | No       | Custom `https://` Worker base URL for post-deploy smoke checks |
 
 ---
@@ -79,7 +79,7 @@ In your GitHub repository, open **Settings -> Secrets and variables -> Actions**
   - `X-Tankerkoenig-Api-Key` -> `de_fuel_prices`
   - `X-Bundestag-Dip-Api-Key` -> `de_bundestag_bills`
   - `X-Lobbyregister-Api-Key` -> `de_lobbyregister`
-- Defense in depth: `src/worker.ts` ignores Worker `env` bindings for MCP tool registration, `.github/workflows/deploy-cloudflare.yml` passes zero `secrets` to `cloudflare/wrangler-action@v3`, and the post-deploy smoke verifier fails the deployment if any keyed tool appears in unauthenticated `tools/list`.
+- Defense in depth: `src/worker.ts` ignores Worker `env` bindings for MCP tool registration, `.github/workflows/deploy-cloudflare.yml` passes zero `secrets` to `cloudflare/wrangler-action@v4`, and the post-deploy smoke verifier fails the deployment if any keyed tool appears in unauthenticated `tools/list`.
 
 ---
 
@@ -91,7 +91,7 @@ In your GitHub repository, open **Settings -> Secrets and variables -> Actions**
 
 1. Manual `workflow_dispatch` input `worker_url` (highest precedence)
 2. GitHub Actions repository variable `WORKER_URL`
-3. `cloudflare/wrangler-action@v3` `deployment-url` output (default `workers.dev` URL)
+3. `cloudflare/wrangler-action@v4` `deployment-url` output (default `workers.dev` URL)
 
 The resolved value must be a valid `https://` base URL without query parameters, hash fragments, or embedded credentials (trailing slashes are trimmed automatically). If no valid URL can be resolved, the workflow fails rather than skipping smoke verification.
 

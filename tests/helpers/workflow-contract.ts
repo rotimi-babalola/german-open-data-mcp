@@ -101,3 +101,8 @@ export function extractNpmRunScripts(command: string): string[] {
     Boolean,
   );
 }
+
+export function extractActionMajorVersion(uses: string | undefined): number {
+  const match = uses?.match(/@v(\d+)(?:\.\d+)*$/);
+  return match?.[1] ? Number(match[1]) : Number.NaN;
+}

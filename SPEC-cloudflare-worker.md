@@ -43,7 +43,7 @@ Host `opende-mcp` on **Cloudflare Workers** as a zero-install, publicly accessib
 
 ## CI/CD & Automated Deployment
 - **`.github/workflows/ci.yml`:** Runs on every PR and push to `main`: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (>= 85%), `npm run build`, and `npx wrangler deploy --dry-run`.
-- **`.github/workflows/deploy-cloudflare.yml`:** Deploys to Cloudflare Workers on push to `main` (and `workflow_dispatch`) via `cloudflare/wrangler-action@v3` authenticated by `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` GitHub repository secrets (with no keyed-pack secrets configured on Cloudflare). Runs an automated post-deploy smoke test against the live Worker URL verifying `GET /healthz` returns HTTP `200` and an unauthenticated `POST /mcp` (`tools/list`) returns the 16 zero-key tools.
+- **`.github/workflows/deploy-cloudflare.yml`:** Deploys to Cloudflare Workers on push to `main` (and `workflow_dispatch`) via `cloudflare/wrangler-action@v4` authenticated by `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` GitHub repository secrets (with no keyed-pack secrets configured on Cloudflare). Runs an automated post-deploy smoke test against the live Worker URL verifying `GET /healthz` returns HTTP `200` and an unauthenticated `POST /mcp` (`tools/list`) returns the 16 zero-key tools.
 
 ## Testing & Success Criteria
 - Integration tests (`tests/integration/worker.test.ts`):
