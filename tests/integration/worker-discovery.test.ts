@@ -368,5 +368,22 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
       expect(html).not.toContain("\"'<script>");
       expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     });
+
+    it("includes semantic landmarks, skip link, meta description, and Cohere design tokens with focus and reduced-motion rules", () => {
+      const html = renderLandingPageHtml({ origin: WORKER_ORIGIN });
+
+      expect(html).toContain('<meta name="description"');
+      expect(html).toContain('class="skip-link" href="#main-content"');
+      expect(html).toContain("<header");
+      expect(html).toContain('<main id="main-content">');
+      expect(html).toContain("<footer");
+      expect(html).toContain("--color-forest: #003c33");
+      expect(html).toContain("--color-mineral: #f0eee9");
+      expect(html).toContain("--color-coral: #ff7759");
+      expect(html).toContain("--color-ink: #17171c");
+      expect(html).toContain(":focus-visible");
+      expect(html).toContain("prefers-reduced-motion: reduce");
+      expect(html).toContain("overflow-x: clip");
+    });
   });
 });
