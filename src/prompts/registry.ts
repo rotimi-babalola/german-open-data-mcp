@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { GetPromptResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { PackName } from "../core/config.js";
-import type { RegistrationSummary } from "../core/registry.js";
+import type { KeyedToolAvailability, RegistrationSummary } from "../core/registry.js";
 
 export type PromptArgsShape = Record<string, z.ZodTypeAny>;
 
@@ -12,6 +12,12 @@ export type InferPromptArgs<TShape extends PromptArgsShape> = {
 
 export interface PromptRenderContext {
   readonly registeredTools: ReadonlySet<string>;
+  readonly availableWithKey: ReadonlyMap<string, KeyedToolAvailability>;
+}
+
+export interface OptionalKeyedToolSpec {
+  readonly tool: string;
+  readonly summary: string;
 }
 
 export interface BuiltInPromptConfig<TShape extends PromptArgsShape = PromptArgsShape> {
@@ -86,11 +92,42 @@ export function definePrompt<TShape extends PromptArgsShape>(
   };
 }
 
+export function buildKeyedAvailabilityNoteLines(
+  ctx: PromptRenderContext,
+  specs: readonly OptionalKeyedToolSpec[],
+): string[] {
+  const lockedLines: string[] = [];
+
+  for (const spec of specs) {
+    if (ctx.registeredTools.has(spec.tool)) {
+      continue;
+    }
+    const availability = ctx.availableWithKey.get(spec.tool);
+    if (availability === undefined) {
+      continue;
+    }
+    lockedLines.push(
+      `- ${availability.tool} (${spec.summary}): currently locked — do NOT call ${availability.tool}. Unlock via HTTP header ${availability.headerName} or environment variable ${availability.envVar}.`,
+    );
+  }
+
+  if (lockedLines.length === 0) {
+    return [];
+  }
+
+  return ["", "Optional keyed tools (currently unavailable — do NOT call):", ...lockedLines];
+}
+
 export function createPromptRenderContext(
-  summary: Pick<RegistrationSummary, "registeredTools">,
+  summary: Pick<RegistrationSummary, "registeredTools" | "availableWithKey">,
 ): PromptRenderContext {
+  const availableWithKey = new Map<string, KeyedToolAvailability>();
+  for (const item of summary.availableWithKey) {
+    availableWithKey.set(item.tool, { ...item });
+  }
   return {
     registeredTools: new Set<string>(summary.registeredTools),
+    availableWithKey,
   };
 }
 

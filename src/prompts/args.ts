@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidCalendarDate } from "../core/dates.js";
 import {
   BUNDESLAND_CODES,
   resolveBundeslandCode,
@@ -8,6 +9,7 @@ import {
 export const MAX_PROMPT_TEXT_LENGTH = 120;
 
 const ISO_4217_CURRENCY_REGEX = /^[A-Za-z]{3}$/;
+const AUTOBAHN_TOKEN_REGEX = /^[aA]\s*([1-9]\d{0,2})$/;
 
 function hasControlCharacters(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -71,6 +73,62 @@ export function createOptionalCurrencySchema(description: string) {
           "currency must be a 3-letter ISO-4217 alphabetic code (e.g. 'USD', 'CHF', 'JPY', 'EUR').",
         )
         .transform((value) => value.toUpperCase()),
+    )
+    .optional()
+    .describe(description);
+}
+
+export function createOptionalCalendarDateSchema(description: string) {
+  return createSingleLineTextSchema("date", 24)
+    .pipe(
+      z
+        .string()
+        .refine(
+          isValidCalendarDate,
+          "date must be a valid calendar date in YYYY-MM-DD format (e.g. '2026-07-15').",
+        ),
+    )
+    .optional()
+    .describe(description);
+}
+
+export function createOptionalAutobahnenSchema(description: string) {
+  return createSingleLineTextSchema("autobahnen")
+    .pipe(
+      z.string().transform((value, ctx): string[] => {
+        const seen = new Set<string>();
+        const normalized: string[] = [];
+
+        for (const rawToken of value.split(",")) {
+          const trimmed = rawToken.trim();
+          if (trimmed.length === 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message:
+                "autobahnen must not contain empty entries (use a comma-separated list like 'A9, A7').",
+            });
+            return z.NEVER;
+          }
+
+          const match = AUTOBAHN_TOKEN_REGEX.exec(trimmed);
+          const digits = match?.[1];
+          if (digits === undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `Invalid Autobahn identifier "${trimmed}". Use German Autobahn road IDs matching A<digits> (e.g. 'A3', 'A9', 'A100').`,
+            });
+            return z.NEVER;
+          }
+
+          const roadId = `A${digits}`;
+          if (!seen.has(roadId)) {
+            seen.add(roadId);
+            normalized.push(roadId);
+          }
+        }
+
+        return normalized;
+      }),
     )
     .optional()
     .describe(description);
