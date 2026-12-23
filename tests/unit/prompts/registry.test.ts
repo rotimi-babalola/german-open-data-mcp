@@ -21,24 +21,27 @@ import {
 } from "../../helpers/prompt-test-helpers.js";
 
 describe("built-in prompt registration planner and helpers", () => {
-  it("exports canonical built-in prompt registry in stable order", () => {
+  it("exports canonical built-in prompt registry in stable 5-prompt order", () => {
     expect(BUILT_IN_PROMPTS.map((p) => p.name)).toEqual([
       "de_morning_briefing",
       "de_road_trip_check",
+      "eu_invoice_check",
       "de_parliament_brief",
       "de_pre_trip_check",
     ]);
   });
 
-  it("plans all four built-in prompts in canonical relative order when default packs and core tools are registered", () => {
+  it("plans all five built-in prompts in canonical order when default packs and core tools are registered", () => {
     const summary = makeSummary(
       ["geo", "weather", "mobility", "business", "civic"],
       [
         ...WEATHER_CORE_TOOLS,
         "de_autobahn_status",
+        "de_public_holidays",
         "de_school_holidays",
         "de_politicians_votes",
         "de_news",
+        "eu_check_vat",
         "eu_exchange_rates",
       ],
       ["keyed"],
@@ -49,14 +52,27 @@ describe("built-in prompt registration planner and helpers", () => {
     expect(plan.promptsToRegister.map((p) => p.name)).toEqual([
       "de_morning_briefing",
       "de_road_trip_check",
+      "eu_invoice_check",
       "de_parliament_brief",
       "de_pre_trip_check",
     ]);
     expect(plan.renderContext.registeredTools.has("de_news")).toBe(true);
+    expect(plan.renderContext.registeredTools.has("de_public_holidays")).toBe(true);
     expect(plan.renderContext.registeredTools.has("eu_exchange_rates")).toBe(true);
     expect(plan.renderContext.availableWithKey.get("de_fuel_prices")).toEqual(FUEL_AVAILABILITY);
     expect(plan.renderContext.availableWithKey.get("de_bundestag_bills")).toEqual(DIP_AVAILABILITY);
     expect(plan.renderContext.availableWithKey.get("de_lobbyregister")).toEqual(LOBBY_AVAILABILITY);
+  });
+
+  it("omits eu_invoice_check when business pack or either core business tool is absent", () => {
+    const noBusinessPack = makeSummary(["geo"], ["eu_check_vat", "eu_exchange_rates"]);
+    expect(planBuiltInPrompts(noBusinessPack).promptsToRegister).toEqual([]);
+
+    const missingVat = makeSummary(["business"], ["eu_exchange_rates"]);
+    expect(planBuiltInPrompts(missingVat).promptsToRegister).toEqual([]);
+
+    const missingRates = makeSummary(["business"], ["eu_check_vat"]);
+    expect(planBuiltInPrompts(missingRates).promptsToRegister).toEqual([]);
   });
 
   it("omits de_road_trip_check when mobility pack or de_autobahn_status is absent", () => {
