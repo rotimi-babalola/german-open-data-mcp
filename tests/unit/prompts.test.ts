@@ -1,20 +1,28 @@
 import type { GetPromptResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import type { PackName } from "../../src/core/config.js";
 import type { RegistrationSummary } from "../../src/core/registry.js";
-import { BUNDESLAENDER, BUNDESLAND_CODES } from "../../src/packs/geo-calendar/bundesland.js";
 import {
+  TAGESSCHAU_REGION_NAMES,
+  resolveTagesschauRegionId,
+} from "../../src/packs/business-civic/index.js";
+import {
+  BUNDESLAENDER,
+  BUNDESLAND_CODES,
+  resolveBundeslandCode,
+} from "../../src/packs/geo-calendar/index.js";
+import {
+  BUILT_IN_PROMPTS,
   MAX_PROMPT_TEXT_LENGTH,
   createOptionalBundeslandSchema,
   createOptionalCurrencySchema,
   createOptionalPromptTextSchema,
+  createPromptRenderContext,
   createPromptTextSchema,
-  normalizeBundeslandInput,
-} from "../../src/prompts/args.js";
-import {
-  BUILT_IN_PROMPTS,
-  createPromptAvailabilityContext,
+  morningBriefingPrompt,
   planBuiltInPrompts,
+  preTripCheckPrompt,
 } from "../../src/prompts/index.js";
 
 function makeSummary(
@@ -36,14 +44,6 @@ function getUserMessageText(result: GetPromptResult): string {
   const content = result.messages[0]?.content;
   expect(content?.type).toBe("text");
   return content?.type === "text" ? content.text : "";
-}
-
-function getPromptByName(name: string) {
-  const prompt = BUILT_IN_PROMPTS.find((entry) => entry.name === name);
-  if (prompt === undefined) {
-    throw new Error(`Expected built-in prompt "${name}" to exist.`);
-  }
-  return prompt;
 }
 
 const WEATHER_CORE_TOOLS = [
@@ -112,13 +112,13 @@ describe("prompt argument validators and normalizers", () => {
     });
   });
 
-  describe("normalizeBundeslandInput / createOptionalBundeslandSchema", () => {
+  describe("resolveBundeslandCode / createOptionalBundeslandSchema", () => {
     const optionalState = createOptionalBundeslandSchema("Optional German federal state");
 
     it("accepts all 16 canonical two-letter codes case-insensitively", () => {
       for (const code of BUNDESLAND_CODES) {
-        expect(normalizeBundeslandInput(code)).toBe(code);
-        expect(normalizeBundeslandInput(code.toLowerCase())).toBe(code);
+        expect(resolveBundeslandCode(code)).toBe(code);
+        expect(resolveBundeslandCode(`  ${code.toLowerCase()}  `)).toBe(code);
         expect(optionalState.parse(`  ${code.toLowerCase()}  `)).toBe(code);
       }
     });
@@ -126,6 +126,8 @@ describe("prompt argument validators and normalizers", () => {
     it("accepts all 16 official German and English Bundesland names case-insensitively", () => {
       for (const code of BUNDESLAND_CODES) {
         const info = BUNDESLAENDER[code];
+        expect(resolveBundeslandCode(info.nameDe)).toBe(code);
+        expect(resolveBundeslandCode(`  ${info.nameEn.toUpperCase()}  `)).toBe(code);
         expect(optionalState.parse(info.nameDe)).toBe(code);
         expect(optionalState.parse(info.nameDe.toLowerCase())).toBe(code);
         expect(optionalState.parse(info.nameEn)).toBe(code);
@@ -150,6 +152,16 @@ describe("prompt argument validators and normalizers", () => {
       ["trailing tab", "Bayern\t"],
     ])("rejects invalid state (%s)", (_label, value) => {
       expect(optionalState.safeParse(value).success).toBe(false);
+    });
+
+    it.each([
+      ["empty string", ""],
+      ["spaces only", "   "],
+      ["unknown code", "XX"],
+      ["country code DE", "DE"],
+      ["unknown name", "Atlantis"],
+    ])("resolveBundeslandCode returns undefined for unrecognized values (%s)", (_label, value) => {
+      expect(resolveBundeslandCode(value)).toBeUndefined();
     });
   });
 
@@ -187,6 +199,13 @@ describe("prompt argument validators and normalizers", () => {
 });
 
 describe("built-in prompt registration planner", () => {
+  it("exports canonical built-in prompt registry in stable order", () => {
+    expect(BUILT_IN_PROMPTS.map((p) => p.name)).toEqual([
+      "de_morning_briefing",
+      "de_pre_trip_check",
+    ]);
+  });
+
   it("plans de_morning_briefing and de_pre_trip_check in canonical order when weather core tools are registered", () => {
     const summary = makeSummary(
       ["geo", "weather", "mobility", "business", "civic"],
@@ -195,16 +214,19 @@ describe("built-in prompt registration planner", () => {
     );
 
     const plan = planBuiltInPrompts(summary);
-    expect(plan.promptNames).toEqual(["de_morning_briefing", "de_pre_trip_check"]);
     expect(plan.promptsToRegister.map((p) => p.name)).toEqual([
       "de_morning_briefing",
       "de_pre_trip_check",
     ]);
+    expect(plan.renderContext.registeredTools.has("de_news")).toBe(true);
+    expect(plan.renderContext.registeredTools.has("eu_exchange_rates")).toBe(true);
   });
 
   it("omits de_morning_briefing when a required weather tool is absent while keeping de_pre_trip_check", () => {
     const summary = makeSummary(["weather"], ["de_weather", "de_travel_advisory"]);
-    expect(planBuiltInPrompts(summary).promptNames).toEqual(["de_pre_trip_check"]);
+    expect(planBuiltInPrompts(summary).promptsToRegister.map((p) => p.name)).toEqual([
+      "de_pre_trip_check",
+    ]);
   });
 
   it("omits de_pre_trip_check when de_travel_advisory is absent while keeping de_morning_briefing", () => {
@@ -218,33 +240,35 @@ describe("built-in prompt registration planner", () => {
         "de_river_levels",
       ],
     );
-    expect(planBuiltInPrompts(summary).promptNames).toEqual(["de_morning_briefing"]);
+    expect(planBuiltInPrompts(summary).promptsToRegister.map((p) => p.name)).toEqual([
+      "de_morning_briefing",
+    ]);
   });
 
   it("requires both activePacks and registeredTools to match (omits prompts if weather pack is inactive)", () => {
     const summary = makeSummary(["geo"], [...WEATHER_CORE_TOOLS]);
     const plan = planBuiltInPrompts(summary);
-    expect(plan.promptNames).toEqual([]);
     expect(plan.promptsToRegister).toEqual([]);
   });
 
   it("plans zero prompts when only geo or keyed packs are active", () => {
     expect(
-      planBuiltInPrompts(makeSummary(["geo"], ["de_lookup_postcode", "de_geocode"])).promptNames,
+      planBuiltInPrompts(makeSummary(["geo"], ["de_lookup_postcode", "de_geocode"]))
+        .promptsToRegister,
     ).toEqual([]);
-    expect(planBuiltInPrompts(makeSummary(["keyed"], ["de_fuel_prices"])).promptNames).toEqual([]);
+    expect(
+      planBuiltInPrompts(makeSummary(["keyed"], ["de_fuel_prices"])).promptsToRegister,
+    ).toEqual([]);
   });
 });
 
 describe("built-in zero-key prompt builders", () => {
   describe("de_morning_briefing", () => {
-    const prompt = getPromptByName("de_morning_briefing");
-
     it("builds a user-role message with all core tools, de_news when civic is active, state narrowing, waterway check, and attribution", () => {
-      const ctx = createPromptAvailabilityContext(
+      const ctx = createPromptRenderContext(
         makeSummary(["weather", "civic"], [...WEATHER_CORE_TOOLS, "de_news"]),
       );
-      const result = prompt.build({ city: "München", state: "BY" }, ctx);
+      const result = morningBriefingPrompt.build({ city: "  München  ", state: "Bavaria" }, ctx);
 
       expect(result.description).toContain("München");
       expect(result.description).toContain("BY");
@@ -266,9 +290,47 @@ describe("built-in zero-key prompt builders", () => {
       expect(text).toContain("retrievedAt");
     });
 
+    it("uses nationwide Tagesschau news guidance when de_news is active and state is omitted", () => {
+      const ctx = createPromptRenderContext(
+        makeSummary(["weather", "civic"], [...WEATHER_CORE_TOOLS, "de_news"]),
+      );
+      const result = morningBriefingPrompt.build({ city: "Berlin" }, ctx);
+
+      expect(result.description).toBe("Morning briefing workflow for Berlin");
+      const text = getUserMessageText(result);
+
+      expect(text).toContain('Call de_air_quality with city: "Berlin" (compact limit)');
+      expect(text).toContain("Call de_food_recalls (compact limit)");
+      expect(text).toContain("de_news");
+      expect(text).toContain('mode: "news", ressort: "inland", or mode: "homepage"');
+      expect(text).not.toContain("regionId:");
+    });
+
+    it("maps all 16 Bundesländer cleanly to unique Tagesschau region IDs 1..16", () => {
+      const ctx = createPromptRenderContext(
+        makeSummary(["weather", "civic"], [...WEATHER_CORE_TOOLS, "de_news"]),
+      );
+      const seenRegionIds = new Set<number>();
+
+      for (const code of BUNDESLAND_CODES) {
+        const regionId = resolveTagesschauRegionId(code);
+        seenRegionIds.add(regionId);
+        expect(TAGESSCHAU_REGION_NAMES[regionId]).toBe(BUNDESLAENDER[code].nameDe);
+
+        const text = getUserMessageText(
+          morningBriefingPrompt.build({ city: "Teststadt", state: code }, ctx),
+        );
+        expect(text).toContain(`regionId: ${regionId} (${BUNDESLAENDER[code].nameDe})`);
+      }
+
+      expect([...seenRegionIds].sort((a, b) => a - b)).toEqual(
+        Array.from({ length: 16 }, (_, index) => index + 1),
+      );
+    });
+
     it("omits de_news completely when civic pack / de_news is not registered", () => {
-      const ctx = createPromptAvailabilityContext(makeSummary(["weather"], WEATHER_CORE_TOOLS));
-      const text = getUserMessageText(prompt.build({ city: "Berlin" }, ctx));
+      const ctx = createPromptRenderContext(makeSummary(["weather"], WEATHER_CORE_TOOLS));
+      const text = getUserMessageText(morningBriefingPrompt.build({ city: "Berlin" }, ctx));
 
       expect(text).toContain("Berlin");
       expect(text).toContain("de_weather");
@@ -279,24 +341,40 @@ describe("built-in zero-key prompt builders", () => {
       expect(text).not.toContain("de_news");
       expect(text).not.toContain("Tagesschau");
     });
+
+    it("escapes embedded double quotes in city parameter literals", () => {
+      const ctx = createPromptRenderContext(makeSummary(["weather"], WEATHER_CORE_TOOLS));
+      const text = getUserMessageText(morningBriefingPrompt.build({ city: 'Berlin "Mitte"' }, ctx));
+
+      expect(text).toContain('city: "Berlin \\"Mitte\\""');
+      expect(text).toContain('query: "Berlin \\"Mitte\\""');
+    });
+
+    it("validates raw arguments via Zod when build() is called directly", () => {
+      const ctx = createPromptRenderContext(makeSummary(["weather"], WEATHER_CORE_TOOLS));
+
+      expect(() => morningBriefingPrompt.build({}, ctx)).toThrow(ZodError);
+      expect(() => morningBriefingPrompt.build({ city: "Berlin", state: "Atlantis" }, ctx)).toThrow(
+        ZodError,
+      );
+    });
   });
 
   describe("de_pre_trip_check", () => {
-    const prompt = getPromptByName("de_pre_trip_check");
-
     it("directs de_weather strictly to German departureCity and includes eu_exchange_rates when business is active", () => {
-      const ctx = createPromptAvailabilityContext(
+      const ctx = createPromptRenderContext(
         makeSummary(
           ["weather", "business"],
           ["de_travel_advisory", "de_weather", "eu_exchange_rates"],
         ),
       );
-      const result = prompt.build(
-        { country: "Japan", departureCity: "Frankfurt", currency: "JPY" },
+      const result = preTripCheckPrompt.build(
+        { country: "  Japan  ", departureCity: "  Frankfurt  ", currency: " jpy " },
         ctx,
       );
 
       expect(result.description).toContain("Japan");
+      expect(result.description).toContain("Frankfurt");
       const text = getUserMessageText(result);
 
       expect(text).toContain("Japan");
@@ -311,10 +389,10 @@ describe("built-in zero-key prompt builders", () => {
     });
 
     it("avoids querying de_weather for a foreign destination when departureCity is omitted and omits eu_exchange_rates when business is disabled", () => {
-      const ctx = createPromptAvailabilityContext(
+      const ctx = createPromptRenderContext(
         makeSummary(["weather"], ["de_travel_advisory", "de_weather"]),
       );
-      const text = getUserMessageText(prompt.build({ country: "JP" }, ctx));
+      const text = getUserMessageText(preTripCheckPrompt.build({ country: "JP" }, ctx));
 
       expect(text).toContain("JP");
       expect(text).toContain("de_travel_advisory");
@@ -322,17 +400,57 @@ describe("built-in zero-key prompt builders", () => {
       expect(text).not.toContain("eu_exchange_rates");
     });
 
-    it("notes EUR requires no conversion when currency is EUR and business pack is active", () => {
-      const ctx = createPromptAvailabilityContext(
+    it("instructs conditional eu_exchange_rates lookup when business is active and currency is omitted", () => {
+      const ctx = createPromptRenderContext(
         makeSummary(
           ["weather", "business"],
           ["de_travel_advisory", "de_weather", "eu_exchange_rates"],
         ),
       );
-      const text = getUserMessageText(prompt.build({ country: "France", currency: "EUR" }, ctx));
+      const text = getUserMessageText(preTripCheckPrompt.build({ country: "Switzerland" }, ctx));
+
+      expect(text).toContain('If "Switzerland" does not use EUR, call eu_exchange_rates');
+    });
+
+    it("notes EUR requires no conversion when currency is EUR and business pack is active", () => {
+      const ctx = createPromptRenderContext(
+        makeSummary(
+          ["weather", "business"],
+          ["de_travel_advisory", "de_weather", "eu_exchange_rates"],
+        ),
+      );
+      const text = getUserMessageText(
+        preTripCheckPrompt.build({ country: "France", currency: "eur" }, ctx),
+      );
 
       expect(text).toContain("EUR");
       expect(text).toMatch(/no.*conversion|eurozone|already.*EUR/i);
+    });
+
+    it("escapes embedded double quotes in country and departureCity parameter literals", () => {
+      const ctx = createPromptRenderContext(
+        makeSummary(["weather"], ["de_travel_advisory", "de_weather"]),
+      );
+      const text = getUserMessageText(
+        preTripCheckPrompt.build(
+          { country: 'Destination "X"', departureCity: 'Frankfurt "Main"' },
+          ctx,
+        ),
+      );
+
+      expect(text).toContain('for "Destination \\"X\\""');
+      expect(text).toContain('city "Frankfurt \\"Main\\""');
+    });
+
+    it("validates raw arguments via Zod when build() is called directly", () => {
+      const ctx = createPromptRenderContext(
+        makeSummary(["weather"], ["de_travel_advisory", "de_weather"]),
+      );
+
+      expect(() => preTripCheckPrompt.build({}, ctx)).toThrow(ZodError);
+      expect(() => preTripCheckPrompt.build({ country: "Japan", currency: "EURO" }, ctx)).toThrow(
+        ZodError,
+      );
     });
   });
 });

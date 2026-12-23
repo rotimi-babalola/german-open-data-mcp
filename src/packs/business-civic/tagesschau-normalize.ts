@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizeHttpUrl, stripHtmlToText } from "../../core/text.js";
+import type { BundeslandCode } from "../geo-calendar/index.js";
 
 export const TAGESSCHAU_MODES = ["homepage", "news", "search"] as const;
 export type TagesschauMode = (typeof TAGESSCHAU_MODES)[number];
@@ -27,6 +28,31 @@ export const TAGESSCHAU_REGION_NAMES = {
 } as const;
 
 export type TagesschauRegionId = keyof typeof TAGESSCHAU_REGION_NAMES;
+
+export const BUNDESLAND_TO_TAGESSCHAU_REGION_ID: Readonly<
+  Record<BundeslandCode, TagesschauRegionId>
+> = Object.freeze({
+  BW: 1,
+  BY: 2,
+  BE: 3,
+  BB: 4,
+  HB: 5,
+  HH: 6,
+  HE: 7,
+  MV: 8,
+  NI: 9,
+  NW: 10,
+  RP: 11,
+  SL: 12,
+  SN: 13,
+  ST: 14,
+  SH: 15,
+  TH: 16,
+});
+
+export function resolveTagesschauRegionId(code: BundeslandCode): TagesschauRegionId {
+  return BUNDESLAND_TO_TAGESSCHAU_REGION_ID[code];
+}
 
 export function isTagesschauRegionId(value: unknown): value is TagesschauRegionId {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 16;

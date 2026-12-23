@@ -53,6 +53,7 @@ export {
   type ExchangeRatesResponseData,
 } from "./frankfurter.js";
 export {
+  BUNDESLAND_TO_TAGESSCHAU_REGION_ID,
   DEFAULT_NEWS_LIMIT,
   MAX_NEWS_LIMIT,
   MAX_NEWS_QUERY_LENGTH,
@@ -64,6 +65,7 @@ export {
   TAGESSCHAU_SEARCH_PAGE_SIZE,
   TAGESSCHAU_SOURCE,
   newsTool,
+  resolveTagesschauRegionId,
   resolveTagesschauRegionName,
   type NewsResponseData,
   type NormalizedNewsItem,

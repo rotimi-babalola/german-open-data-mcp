@@ -117,6 +117,35 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     }
   });
 
+  it("executes prompts/get for de_morning_briefing with only city under default packs (nationwide de_news, zero upstream HTTP calls)", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { client, close } = await connectClient(cliConfig());
+    try {
+      const result = await client.getPrompt({
+        name: "de_morning_briefing",
+        arguments: { city: "Berlin" },
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(result.description).toBe("Morning briefing workflow for Berlin");
+
+      const text = getPromptMessageText(result);
+      expect(text).toContain("Berlin");
+      expect(text).toContain("de_weather");
+      expect(text).toContain("de_air_quality");
+      expect(text).toContain("de_official_warnings");
+      expect(text).toContain("de_food_recalls");
+      expect(text).toContain("de_river_levels");
+      expect(text).toContain("de_news");
+      expect(text).toContain('mode: "news", ressort: "inland", or mode: "homepage"');
+      expect(text).not.toContain("regionId:");
+    } finally {
+      await close();
+    }
+  });
+
   it("executes prompts/get for de_morning_briefing with zero upstream HTTP calls and normalizes English state names", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
     vi.stubGlobal("fetch", fetchMock);

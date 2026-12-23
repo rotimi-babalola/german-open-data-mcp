@@ -8,6 +8,7 @@ export {
   BUNDESLAENDER,
   BUNDESLAND_CODES,
   BundeslandCode,
+  resolveBundeslandCode,
   resolveBundeslandCodeFromAgsKey,
   resolveBundeslandCodeFromName,
   type BundeslandInfo,
