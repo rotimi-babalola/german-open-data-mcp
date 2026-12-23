@@ -22,6 +22,7 @@ import { geoCalendarPack } from "./packs/geo-calendar/index.js";
 import { keyedOptionalPack } from "./packs/keyed-optional/index.js";
 import { mobilityEnergyPack } from "./packs/mobility-energy/index.js";
 import { weatherSafetyPack } from "./packs/weather-safety/index.js";
+import { registerBuiltInPrompts } from "./prompts/index.js";
 
 export const SERVER_NAME = "opende-mcp";
 export const STATUS_RESOURCE_URI = "de://status";
@@ -67,6 +68,7 @@ export interface AssembledMcpServer {
   server: McpServer;
   summary: RegistrationSummary;
   version: string;
+  registeredPrompts: string[];
 }
 
 export interface ServerStatusPayload {
@@ -165,12 +167,15 @@ export function assembleMcpServer(
     http,
   });
 
+  const registeredPrompts = registerBuiltInPrompts(server, summary);
+
   registerStatusResource(server, version, summary, http);
 
   return {
     server,
     summary,
     version,
+    registeredPrompts,
   };
 }
 
