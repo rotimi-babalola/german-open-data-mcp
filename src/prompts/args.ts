@@ -115,7 +115,7 @@ export function createOptionalAutobahnenSchema(description: string) {
           if (digits === undefined) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
-              message: `Invalid Autobahn identifier "${trimmed}". Use German Autobahn road IDs matching A<digits> (e.g. 'A3', 'A9', 'A100').`,
+              message: `Invalid Autobahn identifier "${trimmed}". Use German Autobahn road IDs in A1–A999 (e.g. 'A3', 'A9', 'A100').`,
             });
             return z.NEVER;
           }

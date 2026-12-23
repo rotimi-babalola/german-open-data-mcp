@@ -4,30 +4,7 @@ import {
   createOptionalPromptTextSchema,
   createPromptTextSchema,
 } from "./args.js";
-import {
-  buildKeyedAvailabilityNoteLines,
-  buildUserPromptResult,
-  definePrompt,
-  type OptionalKeyedToolSpec,
-} from "./registry.js";
-
-const ROAD_TRIP_KEYED_SPECS: readonly OptionalKeyedToolSpec[] = [
-  {
-    tool: "de_fuel_prices",
-    summary: "live German fuel station prices via Tankerkönig",
-  },
-];
-
-const PARLIAMENT_KEYED_SPECS: readonly OptionalKeyedToolSpec[] = [
-  {
-    tool: "de_bundestag_bills",
-    summary: "official Bundestag DIP legislative proceedings and parliamentary papers",
-  },
-  {
-    tool: "de_lobbyregister",
-    summary: "Bundestag Lobbyregister lobbying disclosures and expenditure ranges",
-  },
-];
+import { buildUserPromptResult, definePrompt, resolveKeyedToolSteps } from "./registry.js";
 
 export const roadTripCheckPrompt = definePrompt({
   name: "de_road_trip_check",
@@ -101,11 +78,14 @@ export const roadTripCheckPrompt = definePrompt({
       );
     }
 
-    if (ctx.registeredTools.has("de_fuel_prices")) {
-      steps.push(
-        `Live fuel prices: Call de_fuel_prices for ${originLiteral} and/or ${destinationLiteral} (e.g. openOnly: true with a compact limit) to compare cheapest open gas stations along the trip.`,
-      );
-    }
+    const keyed = resolveKeyedToolSteps(ctx, [
+      {
+        tool: "de_fuel_prices",
+        summary: "live German fuel station prices via Tankerkönig",
+        step: `Live fuel prices: Call de_fuel_prices for ${originLiteral} and/or ${destinationLiteral} (e.g. openOnly: true with a compact limit) to compare cheapest open gas stations along the trip.`,
+      },
+    ]);
+    steps.push(...keyed.steps);
 
     const scopeParts = [`from ${originLiteral} to ${destinationLiteral}`];
     if (corridorList !== undefined) {
@@ -125,7 +105,7 @@ export const roadTripCheckPrompt = definePrompt({
       "- Keep tool calls compact and targeted to key corridors and route endpoints.",
       "- Lead with blocking closures and severe disruptions before summarizing roadworks and route conditions.",
       "- Cite { source, retrievedAt } attribution from every tool output included in the summary.",
-      ...buildKeyedAvailabilityNoteLines(ctx, ROAD_TRIP_KEYED_SPECS),
+      ...keyed.noteLines,
     ];
 
     return buildUserPromptResult(description, lines);
@@ -171,17 +151,19 @@ export const parliamentBriefPrompt = definePrompt({
       `Recent reporting (ARD Tagesschau): Make a single compact de_news call with mode: "search", query: ${topicLiteral}, and a small limit (e.g. 5) to capture recent public-broadcaster coverage while respecting Tagesschau fair-use rate limits.`,
     );
 
-    if (ctx.registeredTools.has("de_bundestag_bills")) {
-      steps.push(
-        `Bundestag legislation (DIP): Call de_bundestag_bills with entity: "vorgang", query: ${topicLiteral}, and a compact limit (e.g. 5) to review official legislative proceedings, status, and initiators (and optionally entity: "drucksache" for key parliamentary papers and PDF links).`,
-      );
-    }
-
-    if (ctx.registeredTools.has("de_lobbyregister")) {
-      steps.push(
-        `Lobbying disclosures (Lobbyregister): Call de_lobbyregister with query: ${topicLiteral} and a compact limit (e.g. 5) to identify active registered organizations, fields of interest, and disclosed financial expenditure ranges.`,
-      );
-    }
+    const keyed = resolveKeyedToolSteps(ctx, [
+      {
+        tool: "de_bundestag_bills",
+        summary: "official Bundestag DIP legislative proceedings and parliamentary papers",
+        step: `Bundestag legislation (DIP): Call de_bundestag_bills with entity: "vorgang", query: ${topicLiteral}, and a compact limit (e.g. 5) to review official legislative proceedings, status, and initiators (and optionally entity: "drucksache" for key parliamentary papers and PDF links).`,
+      },
+      {
+        tool: "de_lobbyregister",
+        summary: "Bundestag Lobbyregister lobbying disclosures and expenditure ranges",
+        step: `Lobbying disclosures (Lobbyregister): Call de_lobbyregister with query: ${topicLiteral} and a compact limit (e.g. 5) to identify active registered organizations, fields of interest, and disclosed financial expenditure ranges.`,
+      },
+    ]);
+    steps.push(...keyed.steps);
 
     const intro =
       politicianLiteral !== undefined
@@ -198,7 +180,7 @@ export const parliamentBriefPrompt = definePrompt({
       "- Keep calls compact and targeted to respect Tagesschau and Abgeordnetenwatch fair-use rate limits; avoid broad pagination sweeps.",
       "- Present a balanced, factual policy brief separating parliamentary voting records, journalistic coverage, and any official records checked.",
       "- Cite { source, retrievedAt } attribution from every tool output included in the briefing.",
-      ...buildKeyedAvailabilityNoteLines(ctx, PARLIAMENT_KEYED_SPECS),
+      ...keyed.noteLines,
     ];
 
     return buildUserPromptResult(description, lines);

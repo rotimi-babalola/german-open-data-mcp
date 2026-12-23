@@ -15,9 +15,18 @@ export interface PromptRenderContext {
   readonly availableWithKey: ReadonlyMap<string, KeyedToolAvailability>;
 }
 
-export interface OptionalKeyedToolSpec {
+export const KEYED_AVAILABILITY_NOTE_HEADING =
+  "Optional keyed tools (currently unavailable — do NOT call):";
+
+export interface OptionalKeyedToolStepSpec {
   readonly tool: string;
   readonly summary: string;
+  readonly step: string;
+}
+
+export interface ResolvedKeyedToolSteps {
+  readonly steps: readonly string[];
+  readonly noteLines: readonly string[];
 }
 
 export interface BuiltInPromptConfig<TShape extends PromptArgsShape = PromptArgsShape> {
@@ -92,14 +101,16 @@ export function definePrompt<TShape extends PromptArgsShape>(
   };
 }
 
-export function buildKeyedAvailabilityNoteLines(
+export function resolveKeyedToolSteps(
   ctx: PromptRenderContext,
-  specs: readonly OptionalKeyedToolSpec[],
-): string[] {
+  specs: readonly OptionalKeyedToolStepSpec[],
+): ResolvedKeyedToolSteps {
+  const steps: string[] = [];
   const lockedLines: string[] = [];
 
   for (const spec of specs) {
     if (ctx.registeredTools.has(spec.tool)) {
+      steps.push(spec.step);
       continue;
     }
     const availability = ctx.availableWithKey.get(spec.tool);
@@ -111,11 +122,10 @@ export function buildKeyedAvailabilityNoteLines(
     );
   }
 
-  if (lockedLines.length === 0) {
-    return [];
-  }
+  const noteLines =
+    lockedLines.length === 0 ? [] : ["", KEYED_AVAILABILITY_NOTE_HEADING, ...lockedLines];
 
-  return ["", "Optional keyed tools (currently unavailable — do NOT call):", ...lockedLines];
+  return { steps, noteLines };
 }
 
 export function createPromptRenderContext(

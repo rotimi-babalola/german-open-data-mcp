@@ -19,19 +19,21 @@ export {
   createPromptTextSchema,
 } from "./args.js";
 export {
-  buildKeyedAvailabilityNoteLines,
+  KEYED_AVAILABILITY_NOTE_HEADING,
   buildUserPromptResult,
   createPromptRenderContext,
   definePrompt,
   planPrompts,
   registerPrompts,
+  resolveKeyedToolSteps,
   type BuiltInPromptConfig,
   type BuiltInPromptDefinition,
   type BuiltInPromptRegistrationPlan,
   type InferPromptArgs,
-  type OptionalKeyedToolSpec,
+  type OptionalKeyedToolStepSpec,
   type PromptArgsShape,
   type PromptRenderContext,
+  type ResolvedKeyedToolSteps,
 } from "./registry.js";
 export { parliamentBriefPrompt, roadTripCheckPrompt } from "./mobility-civic.js";
 export { morningBriefingPrompt, preTripCheckPrompt } from "./weather-travel.js";
