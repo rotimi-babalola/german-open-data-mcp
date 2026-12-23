@@ -88,6 +88,7 @@ export function shouldServeHtml(acceptHeader: string | null, userAgent?: string 
   }
 
   let htmlQuality: number | undefined;
+  let textWildcardQuality: number | undefined;
   let explicitJsonQuality: number | undefined;
   let applicationWildcardQuality: number | undefined;
   let anyWildcardQuality: number | undefined;
@@ -99,6 +100,8 @@ export function shouldServeHtml(acceptHeader: string | null, userAgent?: string 
     }
     if (parsed.mediaType === "text/html") {
       htmlQuality = updateMaxQuality(htmlQuality, parsed.q);
+    } else if (parsed.mediaType === "text/*") {
+      textWildcardQuality = updateMaxQuality(textWildcardQuality, parsed.q);
     } else if (parsed.mediaType === "application/json") {
       explicitJsonQuality = updateMaxQuality(explicitJsonQuality, parsed.q);
     } else if (parsed.mediaType === "application/*") {
@@ -124,7 +127,11 @@ export function shouldServeHtml(acceptHeader: string | null, userAgent?: string 
     return false;
   }
 
-  return isLinkPreviewOrCrawlerUserAgent(userAgent);
+  const acceptsHtmlWildcard =
+    (textWildcardQuality !== undefined && textWildcardQuality > 0) ||
+    (anyWildcardQuality !== undefined && anyWildcardQuality > 0);
+
+  return acceptsHtmlWildcard && isLinkPreviewOrCrawlerUserAgent(userAgent);
 }
 
 export function buildDiscoveryDocument(options: DiscoveryDocumentOptions = {}): DiscoveryDocument {

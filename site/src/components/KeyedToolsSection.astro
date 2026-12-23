@@ -1,0 +1,153 @@
+---
+import { CLIENT_SNIPPETS } from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
+import CodeSnippet from "./CodeSnippet.astro";
+import InlineCodeText from "./InlineCodeText.astro";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<section class="band band-canvas" aria-labelledby="keyed-tools">
+  <div class="container">
+    <div class="section-head">
+      <h2 class="section-title" id="keyed-tools">{content.keyed.heading}</h2>
+      <p class="section-lead">{content.keyed.lead}</p>
+    </div>
+
+    <div class="keyed-layout">
+      <div>
+        <table class="keyed-table">
+          <thead>
+            <tr>
+              <th scope="col">{content.keyed.colTool}</th>
+              <th scope="col">{content.keyed.colHeader}</th>
+              <th scope="col">{content.keyed.colApi}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              content.keyed.rows.map((row) => (
+                <tr>
+                  <td class="keyed-tool">
+                    <code>{row.tool}</code>
+                  </td>
+                  <td class="keyed-header">
+                    <code>{row.header}</code>
+                  </td>
+                  <td class="keyed-source">{row.source}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+        <p class="inline-note keyed-note">
+          <InlineCodeText text={content.keyed.statusNote} />
+        </p>
+      </div>
+
+      <div class="snippet-block">
+        <h3>{content.keyed.snippetHeading}</h3>
+        <CodeSnippet
+          code={CLIENT_SNIPPETS.keyedHeaders}
+          tone="dark"
+          copyLabel={content.ui.copy}
+          copiedLabel={content.ui.copied}
+          ariaLabel={`${content.a11y.copySnippet}: ${content.keyed.snippetHeading}`}
+        />
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .keyed-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+    gap: var(--space-2xl);
+    align-items: start;
+  }
+
+  .keyed-layout > * {
+    min-width: 0;
+  }
+
+  .keyed-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .keyed-table th,
+  .keyed-table td {
+    text-align: left;
+    padding-block: var(--space-md);
+    padding-inline: 0 var(--space-md);
+    border-bottom: 1px solid var(--color-hairline);
+    vertical-align: top;
+  }
+
+  .keyed-table th {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    white-space: nowrap;
+  }
+
+  .keyed-table td:last-child,
+  .keyed-table th:last-child {
+    padding-right: 0;
+  }
+
+  .keyed-tool {
+    font-weight: 500;
+    color: var(--color-ink);
+    white-space: nowrap;
+  }
+
+  .keyed-header {
+    color: var(--color-coral-ink);
+    overflow-wrap: anywhere;
+  }
+
+  .keyed-source {
+    color: var(--color-muted);
+    font-size: 0.9375rem;
+  }
+
+  .keyed-note {
+    margin-top: var(--space-lg);
+  }
+
+  @media (max-width: 1024px) {
+    .keyed-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .keyed-table thead {
+      display: none;
+    }
+
+    .keyed-table,
+    .keyed-table tbody,
+    .keyed-table tr,
+    .keyed-table td {
+      display: block;
+      width: 100%;
+    }
+
+    .keyed-table tr {
+      padding-block: var(--space-md);
+      border-bottom: 1px solid var(--color-hairline);
+    }
+
+    .keyed-table td {
+      border-bottom: 0;
+      padding: var(--space-2xs) 0;
+    }
+  }
+</style>

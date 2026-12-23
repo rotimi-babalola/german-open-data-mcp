@@ -464,7 +464,9 @@ npm install
 | `npm run dev:worker`     | Run the Cloudflare Worker locally with `wrangler dev`.                                              |
 | `npm run site:dev`       | Run the Astro bilingual (`/` EN, `/de/` DE) landing site dev server locally.                        |
 | `npm run site:build`     | Build the Astro static landing site into `site/dist` for Cloudflare Workers Static Assets.          |
-| `npm run build`          | Bundle the executable CLI (`dist/cli.js`) via `tsup` and build the static site (`site/dist`).       |
+| `npm run site:check`     | Type-check Astro templates and site TypeScript modules with `astro check`.                          |
+| `npm run build:worker`   | Build the static site assets (`site/dist`) required for Cloudflare Workers deployments.             |
+| `npm run build`          | Bundle the executable CLI (`dist/cli.js` with `#!/usr/bin/env node`) via `tsup`.                    |
 | `npm run typecheck`      | Type-check both Worker (`tsconfig.worker.json`) and Node (`tsconfig.node.json`) TypeScript configs. |
 | `npm run lint`           | Run ESLint across the repo, including Web-Standard boundary rules.                                  |
 | `npm run format`         | Format repository files in place with Prettier.                                                     |

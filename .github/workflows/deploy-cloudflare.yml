@@ -57,6 +57,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -74,7 +77,7 @@ jobs:
       - name: Build static site
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
-        run: npm run site:build
+        run: npm run build:worker
 
       - name: Deploy Worker to Cloudflare
         id: wrangler-deploy

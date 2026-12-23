@@ -13,7 +13,6 @@ export default tseslint.config(
       "site/.astro/**",
       "site/node_modules/**",
       "site/**/*.astro",
-      "site/scripts/**",
       "coverage/**",
       ".wrangler/**",
       "node_modules/**",
@@ -23,6 +22,16 @@ export default tseslint.config(
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    files: ["site/scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        Buffer: "readonly",
+        console: "readonly",
+        process: "readonly",
+      },
+    },
+  },
   {
     files: ["src/**/*.ts"],
     ignores: ["src/worker.ts"],

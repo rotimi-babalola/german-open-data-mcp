@@ -45,11 +45,48 @@ export interface WorkerHandler {
 const DEFAULT_ZERO_KEY_TOOL_COUNT =
   summarizeServerTools(resolveRequestConfig()).registeredTools.length;
 
+const ROOT_VARY_HEADER = "Accept, User-Agent";
+const ROOT_ALLOWED_METHODS = ["GET", "HEAD"] as const;
+const HEALTHZ_ALLOWED_METHODS = ["GET"] as const;
+
+function mergeVaryHeader(headers: Headers, incomingValue: string): void {
+  const existingRaw = headers.get("vary");
+  const combined = [existingRaw, incomingValue]
+    .filter((part): part is string => part !== null && part.trim().length > 0)
+    .flatMap((part) => part.split(","))
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+
+  if (combined.includes("*")) {
+    headers.set("Vary", "*");
+    return;
+  }
+
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const token of combined) {
+    const lower = token.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      unique.push(token);
+    }
+  }
+
+  if (unique.length > 0) {
+    headers.set("Vary", unique.join(", "));
+  }
+}
+
 function buildCorsHeaders(extra?: Readonly<Record<string, string>>): Headers {
   const headers = new Headers(MCP_CORS_HEADERS);
+  headers.set("X-Content-Type-Options", "nosniff");
   if (extra) {
     for (const [name, value] of Object.entries(extra)) {
-      headers.set(name, value);
+      if (name.toLowerCase() === "vary") {
+        mergeVaryHeader(headers, value);
+      } else {
+        headers.set(name, value);
+      }
     }
   }
   return headers;
@@ -63,9 +100,16 @@ function withCorsHeaders(
   for (const [name, value] of Object.entries(MCP_CORS_HEADERS)) {
     headers.set(name, value);
   }
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
   if (extraHeaders) {
     for (const [name, value] of Object.entries(extraHeaders)) {
-      headers.set(name, value);
+      if (name.toLowerCase() === "vary") {
+        mergeVaryHeader(headers, value);
+      } else {
+        headers.set(name, value);
+      }
     }
   }
   return new Response(response.body, {
@@ -92,22 +136,16 @@ function corsPreflightResponse(): Response {
   return new Response(null, { status: 204, headers: buildCorsHeaders() });
 }
 
-function getOnlyGuardResponse(method: string): Response | null {
+function methodGuardResponse(method: string, allowedMethods: readonly string[]): Response | null {
   if (method === "OPTIONS") {
     return corsPreflightResponse();
   }
-  if (method !== "GET") {
-    return jsonResponse(405, { error: "Method Not Allowed" }, { Allow: "GET, OPTIONS" });
-  }
-  return null;
-}
-
-function rootMethodGuardResponse(method: string): Response | null {
-  if (method === "OPTIONS") {
-    return corsPreflightResponse();
-  }
-  if (method !== "GET" && method !== "HEAD") {
-    return jsonResponse(405, { error: "Method Not Allowed" }, { Allow: "GET, HEAD, OPTIONS" });
+  if (!allowedMethods.includes(method)) {
+    return jsonResponse(
+      405,
+      { error: "Method Not Allowed" },
+      { Allow: [...allowedMethods, "OPTIONS"].join(", ") },
+    );
   }
   return null;
 }
@@ -144,21 +182,29 @@ function logInternalServerError(logger: Logger, message: string, error: unknown)
   return jsonRpcErrorResponse(500, -32603, "Internal server error");
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 function buildFallbackLandingHtmlResponse(
   discovery: ReturnType<typeof buildDiscoveryDocument>,
   method: string,
 ): Response {
-  const escapedDocsUrl = discovery.docsUrl
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${discovery.name}</title></head><body><h1>${discovery.name}</h1><p>Remote MCP endpoint: <code>${discovery.mcpEndpoint}</code></p><p><a href="${escapedDocsUrl}">Documentation</a></p></body></html>`;
+  const escapedName = escapeHtml(discovery.name);
+  const escapedEndpoint = escapeHtml(discovery.mcpEndpoint);
+  const escapedDocsUrl = escapeHtml(discovery.docsUrl);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapedName}</title></head><body><h1>${escapedName}</h1><p>Remote MCP endpoint: <code>${escapedEndpoint}</code></p><p><a href="${escapedDocsUrl}">Documentation</a></p></body></html>`;
   return new Response(method === "HEAD" ? null : html, {
     status: 200,
     headers: buildCorsHeaders({
       "Content-Type": "text/html; charset=utf-8",
-      Vary: "Accept",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      Vary: ROOT_VARY_HEADER,
     }),
   });
 }
@@ -308,14 +354,20 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
       }
 
       if (url.pathname === "/") {
-        const guard = rootMethodGuardResponse(request.method);
+        const guard = methodGuardResponse(request.method, ROOT_ALLOWED_METHODS);
         if (guard !== null) {
           return guard;
         }
         if (shouldServeHtml(request.headers.get("accept"), request.headers.get("user-agent"))) {
           if (env?.ASSETS !== undefined) {
-            const assetResponse = await env.ASSETS.fetch(request);
-            return withCorsHeaders(assetResponse, { Vary: "Accept" });
+            try {
+              const assetResponse = await env.ASSETS.fetch(request);
+              return withCorsHeaders(assetResponse, { Vary: ROOT_VARY_HEADER });
+            } catch (error: unknown) {
+              createRequestLogger([]).error("Failed to fetch landing asset from env.ASSETS", {
+                error: collectErrorMessages(error),
+              });
+            }
           }
           return buildFallbackLandingHtmlResponse(
             buildDiscoveryDocument({ version, docsUrl }),
@@ -325,13 +377,13 @@ export function createWorkerHandler(options: CreateWorkerHandlerOptions = {}): W
         return jsonResponse(
           200,
           buildDiscoveryDocument({ version, docsUrl }),
-          { Vary: "Accept" },
+          { Vary: ROOT_VARY_HEADER },
           request.method,
         );
       }
 
       if (url.pathname === "/healthz") {
-        const guard = getOnlyGuardResponse(request.method);
+        const guard = methodGuardResponse(request.method, HEALTHZ_ALLOWED_METHODS);
         if (guard !== null) {
           return guard;
         }

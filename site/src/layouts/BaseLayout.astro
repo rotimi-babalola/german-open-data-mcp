@@ -1,11 +1,6 @@
 ---
-import {
-  PROJECT_REPO_URL,
-  SERVER_NAME,
-  SERVER_VERSION,
-  SITE_ORIGIN,
-  type LocaleContent,
-} from "../i18n/messages";
+import { PROJECT_REPO_URL, SERVER_NAME, SERVER_VERSION, SITE_ORIGIN } from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
 import "../styles/global.css";
 
 interface Props {
@@ -13,17 +8,18 @@ interface Props {
 }
 
 const { content } = Astro.props;
-const canonicalUrl = new URL(content.canonicalPath, SITE_ORIGIN).toString();
-const enUrl = new URL("/", SITE_ORIGIN).toString();
-const deUrl = new URL("/de/", SITE_ORIGIN).toString();
-const ogImageUrl = new URL(content.ogImagePath, SITE_ORIGIN).toString();
+const siteOrigin = Astro.site?.origin ?? SITE_ORIGIN;
+const canonicalUrl = new URL(content.canonicalPath, siteOrigin).toString();
+const enUrl = new URL("/", siteOrigin).toString();
+const deUrl = new URL("/de/", siteOrigin).toString();
+const ogImageUrl = new URL(content.ogImagePath, siteOrigin).toString();
 
 const structuredData = {
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "WebSite",
-      "@id": `${SITE_ORIGIN}/#website`,
+      "@id": `${siteOrigin}/#website`,
       name: SERVER_NAME,
       url: canonicalUrl,
       inLanguage: content.htmlLang,
@@ -31,7 +27,7 @@ const structuredData = {
     },
     {
       "@type": "SoftwareApplication",
-      "@id": `${SITE_ORIGIN}/#software`,
+      "@id": `${siteOrigin}/#software`,
       name: SERVER_NAME,
       alternateName: "OpenDE MCP",
       applicationCategory: "DeveloperApplication",

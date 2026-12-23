@@ -1,8 +1,9 @@
 import sitemap from "@astrojs/sitemap";
 import { defineConfig } from "astro/config";
+import siteConfig from "./site.config.json" with { type: "json" };
 
 export default defineConfig({
-  site: "https://opende.dev",
+  site: siteConfig.origin,
   output: "static",
   trailingSlash: "always",
   build: {

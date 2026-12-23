@@ -1,15 +1,72 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { KEY_HEADERS, PACKS_HEADER } from "../../src/core/config.js";
 import { DEFAULT_VERSION, PROJECT_REPO_URL } from "../../src/core/http.js";
 import { SERVER_NAME } from "../../src/server.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SITE_DIST_DIR = resolve(REPO_ROOT, "site/dist");
+const SITE_DIR = resolve(REPO_ROOT, "site");
+const SITE_DIST_DIR = resolve(SITE_DIR, "dist");
 const SITE_ORIGIN = "https://opende.dev";
 const EXPECTED_MCP_URL = `${SITE_ORIGIN}/mcp`;
+
+function latestMtimeMs(targetPath: string): number {
+  if (!existsSync(targetPath)) {
+    return 0;
+  }
+  const stat = statSync(targetPath);
+  if (!stat.isDirectory()) {
+    return stat.mtimeMs;
+  }
+  let latest = stat.mtimeMs;
+  for (const entry of readdirSync(targetPath, { withFileTypes: true })) {
+    const childLatest = latestMtimeMs(resolve(targetPath, entry.name));
+    if (childLatest > latest) {
+      latest = childLatest;
+    }
+  }
+  return latest;
+}
+
+function ensureFreshSiteBuild(): void {
+  const indexHtmlPath = resolve(SITE_DIST_DIR, "index.html");
+  const builtMtime = existsSync(indexHtmlPath) ? statSync(indexHtmlPath).mtimeMs : 0;
+  const sourceInputs = [
+    resolve(SITE_DIR, "src"),
+    resolve(SITE_DIR, "public"),
+    resolve(SITE_DIR, "astro.config.mjs"),
+    resolve(SITE_DIR, "site.config.json"),
+    resolve(REPO_ROOT, "src/core/config.ts"),
+    resolve(REPO_ROOT, "src/core/http.ts"),
+    resolve(REPO_ROOT, "src/server.ts"),
+  ];
+  const latestSourceMtime = Math.max(...sourceInputs.map(latestMtimeMs));
+  if (builtMtime >= latestSourceMtime && builtMtime > 0) {
+    return;
+  }
+
+  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+  const result = spawnSync(npmBin, ["run", "site:build"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    shell: process.platform === "win32",
+    env: {
+      ...process.env,
+      ASTRO_TELEMETRY_DISABLED: "1",
+    },
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Failed to build Astro site before contract tests (exit ${String(result.status)}):\n${result.stdout}\n${result.stderr}`,
+    );
+  }
+}
 
 function readDistText(relativePath: string): string {
   const fullPath = resolve(SITE_DIST_DIR, relativePath);
@@ -58,6 +115,10 @@ function readPngDimensions(relativePath: string): { width: number; height: numbe
 }
 
 describe("Astro static site build contract (EN + DE, unfurling, SEO, Cohere design)", () => {
+  beforeAll(() => {
+    ensureFreshSiteBuild();
+  }, 60_000);
+
   describe("English (/) and German (/de/) locale pages", () => {
     it("renders English home page at /index.html with lang='en', switcher, and English copy", () => {
       const html = readDistText("index.html");
@@ -70,6 +131,10 @@ describe("Astro static site build contract (EN + DE, unfurling, SEO, Cohere desi
       expect(html).toContain("Sample prompts");
       expect(html).toContain('href="/" hreflang="en" lang="en" aria-current="page"');
       expect(html).toContain('href="/de/" hreflang="de" lang="de"');
+      expect(html).toContain("header (<code>?packs=</code> takes precedence)");
+      expect(html).toContain('aria-label="Copy CLI command: OpenCode CLI"');
+      expect(html).not.toContain('aria-label="Copy JSON configuration snippet: OpenCode CLI"');
+      expect(html).not.toContain("})();\n})();");
       expect(html).toContain(SERVER_NAME);
       expect(html).toContain(`v${DEFAULT_VERSION}`);
     });
@@ -87,6 +152,8 @@ describe("Astro static site build contract (EN + DE, unfurling, SEO, Cohere desi
       expect(html).toContain("München");
       expect(html).toContain('href="/de/" hreflang="de" lang="de" aria-current="page"');
       expect(html).toContain('href="/" hreflang="en" lang="en"');
+      expect(html).toContain("auswählst (<code>?packs=</code> hat Vorrang)");
+      expect(html).toContain('aria-label="CLI-Befehl kopieren: OpenCode CLI"');
       expect(html).toContain(SERVER_NAME);
       expect(html).toContain(`v${DEFAULT_VERSION}`);
     });

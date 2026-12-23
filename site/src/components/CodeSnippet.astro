@@ -25,3 +25,56 @@ const buttonClass = tone === "forest" ? "copy-btn copy-btn-forest" : "copy-btn";
   </button>
   <pre><code>{code}</code></pre>
 </div>
+
+<style>
+  .code-shell {
+    position: relative;
+  }
+
+  .code-shell .copy-btn {
+    position: absolute;
+    top: var(--space-sm);
+    right: var(--space-sm);
+  }
+
+  .code-shell pre {
+    padding-right: 96px;
+  }
+
+  .code-dark pre {
+    margin: 0;
+    padding: var(--space-lg);
+    padding-right: 96px;
+    background-color: var(--color-ink);
+    color: var(--color-code-ink);
+    border-radius: var(--radius-code);
+    overflow-x: auto;
+    line-height: 1.55;
+  }
+
+  .code-dark pre code {
+    font-size: 0.84rem;
+    color: var(--color-code-ink);
+  }
+
+  .code-dark button:focus-visible {
+    outline-color: var(--color-focus-dark);
+  }
+
+  .code-forest pre {
+    margin: 0;
+    padding: var(--space-lg);
+    padding-right: 96px;
+    background-color: var(--color-forest-deep);
+    color: var(--color-code-forest);
+    border: 1px solid var(--color-hairline-forest);
+    border-radius: var(--radius-code);
+    overflow-x: auto;
+    line-height: 1.55;
+  }
+
+  .code-forest pre code {
+    font-size: 0.84rem;
+    color: var(--color-code-forest);
+  }
+</style>

@@ -2,9 +2,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import siteConfig from "../site.config.json" with { type: "json" };
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const publicDir = resolve(scriptDir, "../public");
+const mcpEndpointUrl = `${siteConfig.origin}/mcp`;
 
 function escapeXml(text) {
   return text
@@ -64,7 +66,7 @@ function buildOgCardSvg({
   <!-- Recessed MCP endpoint box -->
   <rect x="64" y="400" width="608" height="106" rx="16" fill="#072a24" stroke="#1e5b50" stroke-width="1.5"/>
   <text x="92" y="438" font-family="Helvetica Neue, Arial, sans-serif" font-size="16" fill="#d0ddd8">${escapeXml(endpointLabel)}</text>
-  <text x="92" y="479" font-family="Menlo, Monaco, Consolas, monospace" font-size="28" font-weight="600" fill="#ffffff">https://opende.dev/mcp</text>
+  <text x="92" y="479" font-family="Menlo, Monaco, Consolas, monospace" font-size="28" font-weight="600" fill="#ffffff">${escapeXml(mcpEndpointUrl)}</text>
 
   <!-- Bottom note -->
   <circle cx="72" cy="554" r="5" fill="#ff7759"/>

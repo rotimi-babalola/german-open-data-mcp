@@ -14,7 +14,10 @@ const WORKER_ROOT_URL = `${WORKER_ORIGIN}/`;
 const MOCK_ASTRO_HTML =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>opende-mcp</title></head><body><main id="main-content">Astro landing page</main></body></html>';
 
-function createMockAssetsEnv(html = MOCK_ASTRO_HTML): {
+function createMockAssetsEnv(
+  html = MOCK_ASTRO_HTML,
+  extraHeaders?: Readonly<Record<string, string>>,
+): {
   env: Env;
   fetchSpy: ReturnType<typeof vi.fn>;
 } {
@@ -24,6 +27,7 @@ function createMockAssetsEnv(html = MOCK_ASTRO_HTML): {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
+        ...extraHeaders,
       },
     });
   });
@@ -44,7 +48,8 @@ async function expectDiscoveryJsonResponse(
 ): Promise<void> {
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
-  expect(response.headers.get("vary")).toBe("Accept");
+  expect(response.headers.get("vary")).toBe("Accept, User-Agent");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   expectCorsHeaders(response.headers);
   expect(await response.json()).toEqual({
     name: SERVER_NAME,
@@ -69,7 +74,8 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
 
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
-      expect(response.headers.get("vary")).toBe("Accept");
+      expect(response.headers.get("vary")).toBe("Accept, User-Agent");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expectCorsHeaders(response.headers);
       expect(await response.text()).toBe("");
     });
@@ -160,7 +166,8 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
       );
       expect(htmlRes.status).toBe(200);
       expect(htmlRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      expect(htmlRes.headers.get("vary")).toBe("Accept");
+      expect(htmlRes.headers.get("vary")).toBe("Accept, User-Agent");
+      expect(htmlRes.headers.get("x-content-type-options")).toBe("nosniff");
       expectCorsHeaders(htmlRes.headers);
 
       const optionsRes = await worker.fetch(
@@ -218,9 +225,23 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      expect(response.headers.get("vary")).toBe("Accept");
+      expect(response.headers.get("vary")).toBe("Accept, User-Agent");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expectCorsHeaders(response.headers);
       expect(await response.text()).toBe(MOCK_ASTRO_HTML);
+    });
+
+    it("preserves upstream Vary tokens from env.ASSETS without duplicating Accept or User-Agent", async () => {
+      const { env } = createMockAssetsEnv(MOCK_ASTRO_HTML, {
+        Vary: "Accept-Encoding, accept",
+      });
+      const response = await createWorkerHandler().fetch(
+        new Request(WORKER_ROOT_URL, { headers: { Accept: "text/html" } }),
+        env,
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("vary")).toBe("Accept-Encoding, accept, User-Agent");
     });
 
     it.each([
@@ -297,34 +318,49 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
         expect(fetchSpy).toHaveBeenCalledTimes(1);
         expect(response.status).toBe(200);
         expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
-        expect(response.headers.get("vary")).toBe("Accept");
+        expect(response.headers.get("vary")).toBe("Accept, User-Agent");
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
         expectCorsHeaders(response.headers);
         expect(await response.text()).toBe(MOCK_ASTRO_HTML);
       },
     );
 
-    it("still honors explicit Accept: application/json or text/html;q=0 for crawler user-agents", async () => {
+    it("honors explicit non-HTML or q=0 Accept headers even for crawler user-agents", async () => {
       const { env, fetchSpy } = createMockAssetsEnv();
 
-      const jsonRes = await createWorkerHandler().fetch(
-        new Request(WORKER_ROOT_URL, {
-          headers: { "User-Agent": "Twitterbot/1.0", Accept: "application/json" },
-        }),
-        env,
-      );
-      await expectDiscoveryJsonResponse(jsonRes);
+      for (const accept of [
+        "application/json",
+        "text/html;q=0, */*;q=0.8",
+        "text/plain",
+        "application/xml",
+        "text/*;q=0",
+        "*/*;q=0",
+      ]) {
+        const res = await createWorkerHandler().fetch(
+          new Request(WORKER_ROOT_URL, {
+            headers: { "User-Agent": "Twitterbot/1.0", Accept: accept },
+          }),
+          env,
+        );
+        await expectDiscoveryJsonResponse(res);
+      }
 
-      const rejectedHtmlRes = await createWorkerHandler().fetch(
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("serves HTML from ASSETS for crawlers sending positive text/* wildcard", async () => {
+      const { env, fetchSpy } = createMockAssetsEnv();
+      const response = await createWorkerHandler().fetch(
         new Request(WORKER_ROOT_URL, {
-          headers: {
-            "User-Agent": "Slackbot-LinkExpanding 1.0",
-            Accept: "text/html;q=0, */*;q=0.8",
-          },
+          headers: { "User-Agent": "Twitterbot/1.0", Accept: "text/*" },
         }),
         env,
       );
-      await expectDiscoveryJsonResponse(rejectedHtmlRes);
-      expect(fetchSpy).not.toHaveBeenCalled();
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(response.headers.get("vary")).toBe("Accept, User-Agent");
     });
 
     it("supports HEAD / for HTML browsers and link unfurlers via ASSETS", async () => {
@@ -340,24 +376,47 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      expect(response.headers.get("vary")).toBe("Accept");
+      expect(response.headers.get("vary")).toBe("Accept, User-Agent");
       expectCorsHeaders(response.headers);
       expect(await response.text()).toBe("");
     });
 
-    it("returns a safe minimal HTML fallback when env.ASSETS is omitted", async () => {
-      const response = await createWorkerHandler().fetch(
+    it("returns a safe minimal HTML fallback when env.ASSETS is omitted or throws", async () => {
+      const missingRes = await createWorkerHandler().fetch(
         new Request(WORKER_ROOT_URL, { headers: { Accept: "text/html" } }),
       );
 
-      expect(response.status).toBe(200);
-      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      expect(response.headers.get("vary")).toBe("Accept");
-      expectCorsHeaders(response.headers);
-      const html = await response.text();
+      expect(missingRes.status).toBe(200);
+      expect(missingRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(missingRes.headers.get("vary")).toBe("Accept, User-Agent");
+      expect(missingRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(missingRes.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+      expectCorsHeaders(missingRes.headers);
+      const html = await missingRes.text();
       expect(html).toContain("<!doctype html>");
       expect(html).toContain(SERVER_NAME);
       expect(html).toContain("/mcp");
+
+      const failingAssetsEnv: Env = {
+        ASSETS: {
+          fetch: vi.fn().mockRejectedValueOnce(new Error("assets binding unavailable")),
+        } as unknown as Fetcher,
+      };
+      const errorSpy = vi.fn();
+      const fallbackRes = await createWorkerHandler({
+        logger: { error: errorSpy, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+      }).fetch(
+        new Request(WORKER_ROOT_URL, { headers: { Accept: "text/html" } }),
+        failingAssetsEnv,
+      );
+
+      expect(fallbackRes.status).toBe(200);
+      expect(fallbackRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(fallbackRes.headers.get("vary")).toBe("Accept, User-Agent");
+      expect(errorSpy).toHaveBeenCalledWith(
+        "Failed to fetch landing asset from env.ASSETS",
+        expect.objectContaining({ error: expect.stringContaining("assets binding unavailable") }),
+      );
     });
   });
 });
