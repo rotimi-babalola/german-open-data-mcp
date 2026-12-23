@@ -289,6 +289,13 @@ describe("README documentation contract", () => {
         expect(svg).toContain("</svg>");
       }
     });
+
+    it("includes the Serverdex listing badge near the top of README.md", () => {
+      const top = readReadme().slice(0, 1_000);
+      expect(top).toContain(
+        "[![OpenDE MCP – listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-rotimi-babalola-opende-mcp?utm_source=badge)",
+      );
+    });
   });
 
   describe("setup ordering and fenced JSON client config snippets", () => {

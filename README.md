@@ -1,5 +1,7 @@
 # opende-mcp
 
+[![OpenDE MCP – listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-rotimi-babalola-opende-mcp?utm_source=badge)
+
 Give your AI assistant live, verified answers from **16 zero-key official German & EU public APIs**—returning compact, HTML-stripped JSON grounded with explicit `{ source, retrievedAt, cached }` attribution instead of hallucinated facts or stale web-search snippets.
 
 Connect directly over **zero-install Cloudflare Workers Streamable HTTP** or run locally with **`npx`** (Node.js 20+). Need fuel prices, Bundestag legislative bills, or Lobbyregister disclosures too? Unlock **3 optional keyed tools** per request with your own free API key—off by default, never stored on the server.

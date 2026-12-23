@@ -278,6 +278,26 @@ describe("Astro static site build contract (EN + DE, unfurling, SEO, Cohere desi
       },
     );
 
+    it.each(["index.html", "de/index.html"])(
+      "renders the dofollow Serverdex listing badge in the footer on %s",
+      (file) => {
+        const html = readDistText(file);
+        const anchorMatch = html.match(
+          /<a\b[^>]*href="https:\/\/serverdex\.io\/server\/io-github-rotimi-babalola-opende-mcp\?utm_source=badge"[^>]*>([\s\S]*?)<\/a>/i,
+        );
+        expect(anchorMatch, `Expected Serverdex badge anchor in ${file}`).toBeTruthy();
+
+        const fullAnchor = anchorMatch![0];
+        const innerHtml = anchorMatch![1] ?? "";
+        expect(fullAnchor).not.toMatch(/\brel="[^"]*\bnofollow\b/i);
+        expect(innerHtml).toContain('src="https://serverdex.io/brand/badge.svg"');
+        expect(innerHtml).toContain('alt="OpenDE MCP – listed on Serverdex"');
+        expect(innerHtml).toContain('width="123"');
+        expect(innerHtml).toContain('height="40"');
+        expect(innerHtml).toContain('loading="lazy"');
+      },
+    );
+
     it("preserves semantic landmarks, skip link, and Cohere design tokens in built CSS", () => {
       for (const file of ["index.html", "de/index.html"]) {
         const html = readDistText(file);
