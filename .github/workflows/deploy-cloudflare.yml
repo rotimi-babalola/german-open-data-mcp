@@ -57,6 +57,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -67,6 +70,14 @@ jobs:
           INPUT_WORKER_URL: ${{ inputs.worker_url }}
           VAR_WORKER_URL: ${{ vars.WORKER_URL }}
         run: npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides
+
+      - name: Install site dependencies
+        run: npm --prefix site ci
+
+      - name: Build static site
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: npm run build:worker
 
       - name: Deploy Worker to Cloudflare
         id: wrangler-deploy

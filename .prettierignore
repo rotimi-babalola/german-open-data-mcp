@@ -1,4 +1,9 @@
 dist/
+site/dist/
+site/.astro/
+site/node_modules/
+site/package-lock.json
+site/src/**/*.astro
 coverage/
 .wrangler/
 node_modules/

@@ -1,0 +1,409 @@
+---
+import {
+  DEFAULT_PACK_COUNT,
+  DEFAULT_TOOL_COUNT,
+  MCP_ENDPOINT_URL,
+  PROJECT_REPO_URL,
+  SERVER_VERSION,
+} from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<section class="hero" aria-labelledby="hero-heading">
+  <div class="container">
+    <div class="hero-head">
+      <h1 class="hero-title" id="hero-heading">{content.hero.title}</h1>
+      <div class="hero-copy">
+        <p class="hero-lead">{content.hero.lead}</p>
+        <div class="hero-actions">
+          <a class="btn-primary" href="#client-setup">{content.hero.primaryCta}</a>
+          <a class="link-secondary" href={PROJECT_REPO_URL} rel="noopener noreferrer"
+            >{content.hero.secondaryCta}</a
+          >
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-stage">
+      <div class="panel-forest">
+        <div class="panel-meta">
+          <span>{content.hero.panelMeta}</span>
+          <span class="panel-version">v{SERVER_VERSION}</span>
+        </div>
+
+        <div class="endpoint-well">
+          <div class="endpoint-well-head">
+            <span class="endpoint-label">{content.hero.endpointLabel}</span>
+            <button
+              type="button"
+              class="copy-btn copy-btn-forest"
+              data-copy-text={MCP_ENDPOINT_URL}
+              data-copy-label={content.ui.copy}
+              data-copied-label={content.ui.copied}
+              aria-label={content.a11y.copyEndpoint}
+            >
+              {content.ui.copy}
+            </button>
+          </div>
+          <code class="endpoint-url">{MCP_ENDPOINT_URL}</code>
+        </div>
+
+        <div class="spec-strip">
+          <div class="spec-item">
+            <span class="spec-value">{DEFAULT_TOOL_COUNT}</span>
+            <span class="spec-caption">{content.hero.specToolsCaption}</span>
+          </div>
+          <div class="spec-item">
+            <span class="spec-value">{DEFAULT_PACK_COUNT}</span>
+            <span class="spec-caption">{content.hero.specPacksCaption}</span>
+          </div>
+          <div class="spec-item">
+            <span class="spec-value">{content.hero.specRuntimeValue}</span>
+            <span class="spec-caption">{content.hero.specRuntimeCaption}</span>
+          </div>
+        </div>
+
+        <nav class="panel-links" aria-label={content.a11y.serverEndpoints}>
+          <a href="/healthz">{content.hero.healthLink}</a>
+          <a href="/mcp">{content.hero.mcpLink}</a>
+        </nav>
+      </div>
+
+      <aside class="panel-mineral" aria-label={content.a11y.defaultToolPacks}>
+        <div class="panel-mineral-head">
+          <p class="panel-mineral-title">{content.hero.directoryTitle}</p>
+          <span class="panel-mineral-tag">{content.hero.directoryTag}</span>
+        </div>
+        <ul class="pack-directory">
+          {
+            content.hero.packs.map((pack) => (
+              <li>
+                <span class="pack-name">{pack.name}</span>
+                <span class="pack-desc">{pack.description}</span>
+              </li>
+            ))
+          }
+        </ul>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<style>
+  .hero {
+    padding-block: var(--space-xl) var(--space-3xl);
+    background-color: var(--color-canvas);
+  }
+
+  .hero-head {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    align-items: end;
+    gap: var(--space-xl) var(--space-2xl);
+  }
+
+  .hero-title {
+    font-size: clamp(2.5rem, 4.4vw, 3.85rem);
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    max-width: 18ch;
+  }
+
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-lg);
+    padding-bottom: var(--space-2xs);
+  }
+
+  .hero-lead {
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    color: var(--color-muted);
+    max-width: 46ch;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-lg);
+  }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: var(--space-sm) var(--space-lg);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-ink);
+    color: var(--color-on-dark);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      background-color var(--dur-micro) var(--ease-out),
+      transform var(--dur-micro) var(--ease-out);
+  }
+
+  .btn-primary:hover {
+    background-color: var(--color-ink-hover);
+    transform: translateY(-1px);
+  }
+
+  .btn-primary:active {
+    transform: translateY(0);
+  }
+
+  .link-secondary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--color-ink);
+    text-decoration: underline;
+    white-space: nowrap;
+  }
+
+  .link-secondary:hover {
+    color: var(--color-forest);
+  }
+
+  .hero-stage {
+    margin-top: var(--space-xl);
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--space-lg);
+    align-items: stretch;
+  }
+
+  .panel-forest {
+    background-color: var(--color-forest);
+    color: var(--color-on-dark);
+    border-radius: var(--radius-card);
+    padding: var(--space-lg) var(--space-xl);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-md);
+    min-width: 0;
+  }
+
+  .panel-forest a {
+    color: var(--color-on-dark);
+    text-decoration: underline;
+  }
+
+  .panel-forest a:hover {
+    color: var(--color-coral-soft);
+  }
+
+  .panel-forest a:focus-visible,
+  .panel-forest button:focus-visible {
+    outline-color: var(--color-focus-dark);
+  }
+
+  .panel-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-sm);
+    padding-bottom: var(--space-md);
+    border-bottom: 1px solid var(--color-hairline-forest);
+    font-size: 0.9375rem;
+    color: var(--color-on-dark-muted);
+  }
+
+  .panel-version {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    color: var(--color-coral-soft);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .endpoint-well {
+    background-color: var(--color-forest-deep);
+    border: 1px solid var(--color-hairline-forest);
+    border-radius: var(--radius-code);
+    padding: var(--space-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+  }
+
+  .endpoint-well-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+  }
+
+  .endpoint-label {
+    font-size: 0.875rem;
+    color: var(--color-on-dark-muted);
+  }
+
+  .endpoint-url {
+    font-size: 1.0625rem;
+    color: var(--color-on-dark);
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+  }
+
+  .spec-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-md);
+    padding-top: var(--space-lg);
+    border-top: 1px solid var(--color-hairline-forest);
+  }
+
+  .spec-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+    min-width: 0;
+  }
+
+  .spec-value {
+    font-family: var(--font-display);
+    font-size: 1.625rem;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--color-on-dark);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .spec-caption {
+    font-size: 0.875rem;
+    color: var(--color-on-dark-muted);
+  }
+
+  .panel-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-lg);
+    padding-top: var(--space-xs);
+    font-size: 0.9375rem;
+  }
+
+  .panel-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .panel-mineral {
+    background-color: var(--color-mineral);
+    color: var(--color-ink);
+    border-radius: var(--radius-card);
+    padding: var(--space-lg) var(--space-xl);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-md);
+    min-width: 0;
+  }
+
+  .panel-mineral-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-sm);
+    padding-bottom: var(--space-md);
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .panel-mineral-title {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    line-height: 1.25;
+    color: var(--color-ink);
+  }
+
+  .panel-mineral-tag {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-coral-ink);
+    white-space: nowrap;
+  }
+
+  .pack-directory {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pack-directory li {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-md);
+    padding-block: var(--space-sm);
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .pack-directory li:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .pack-name {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+
+  .pack-desc {
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    color: var(--color-muted-mineral);
+  }
+
+  @media (max-width: 1024px) {
+    .hero-head,
+    .hero-stage {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .hero {
+      padding-block: var(--space-xl) var(--space-2xl);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .spec-value {
+      font-size: 1.375rem;
+    }
+
+    .pack-directory li {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-2xs);
+    }
+
+    .panel-forest,
+    .panel-mineral {
+      padding: var(--space-lg);
+    }
+  }
+
+  @media (max-width: 360px) {
+    .spec-strip {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

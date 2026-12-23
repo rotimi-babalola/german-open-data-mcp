@@ -1,0 +1,136 @@
+---
+import { CLIENT_SNIPPETS, STANDARD_CLIENT_CARDS } from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
+import CodeSnippet from "./CodeSnippet.astro";
+import InlineCodeText from "./InlineCodeText.astro";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<section class="band band-canvas" aria-labelledby="client-setup">
+  <div class="container">
+    <div class="section-head">
+      <h2 class="section-title" id="client-setup">{content.clients.heading}</h2>
+      <p class="section-lead">{content.clients.lead}</p>
+    </div>
+
+    <div class="clients-grid">
+      {
+        STANDARD_CLIENT_CARDS.map((card) => (
+          <article class="client-item">
+            <div class="client-head">
+              <h3>{card.name}</h3>
+              <code class="client-file">{card.configFile}</code>
+            </div>
+            <CodeSnippet
+              code={card.code}
+              tone="dark"
+              copyLabel={content.ui.copy}
+              copiedLabel={content.ui.copied}
+              ariaLabel={`${content.a11y.copySnippet}: ${card.name}`}
+            />
+            {card.showClaudeConnectorNote && (
+              <p class="inline-note">
+                <InlineCodeText text={content.clients.claudeConnectorNote} />
+              </p>
+            )}
+          </article>
+        ))
+      }
+
+      <article class="client-item client-item-wide">
+        <div class="client-head">
+          <h3>OpenCode</h3>
+          <code class="client-file">opencode.json</code>
+        </div>
+        <div class="client-item-wide-body">
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.openCode}
+            tone="dark"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: OpenCode`}
+          />
+          <div class="client-item-wide-side">
+            <p class="inline-note">{content.clients.openCodeCliLabel}</p>
+            <CodeSnippet
+              code={CLIENT_SNIPPETS.openCodeCli}
+              tone="dark"
+              copyLabel={content.ui.copy}
+              copiedLabel={content.ui.copied}
+              ariaLabel={`${content.a11y.copyCommand}: OpenCode CLI`}
+            />
+            <p class="inline-note">
+              <InlineCodeText text={content.clients.openCodeV1Note} />
+            </p>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<style>
+  .clients-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2xl) var(--space-xl);
+  }
+
+  .client-item {
+    border-top: 1px solid var(--color-hairline);
+    padding-top: var(--space-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+    min-width: 0;
+  }
+
+  .client-item-wide {
+    grid-column: 1 / -1;
+  }
+
+  .client-item-wide-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-xl);
+    align-items: start;
+  }
+
+  .client-item-wide-side {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+    min-width: 0;
+  }
+
+  .client-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-sm);
+  }
+
+  .client-head h3 {
+    font-size: 1.375rem;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+  }
+
+  .client-file {
+    font-size: 0.875rem;
+    color: var(--color-muted);
+  }
+
+  @media (max-width: 860px) {
+    .clients-grid,
+    .client-item-wide-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

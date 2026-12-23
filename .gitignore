@@ -3,6 +3,8 @@ node_modules/
 
 # Build & distribution artifacts
 dist/
+site/dist/
+site/.astro/
 *.tsbuildinfo
 
 # Test coverage

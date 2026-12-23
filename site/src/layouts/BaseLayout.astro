@@ -1,0 +1,105 @@
+---
+import { PROJECT_REPO_URL, SERVER_NAME, SERVER_VERSION, SITE_ORIGIN } from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
+import "../styles/global.css";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+const siteOrigin = Astro.site?.origin ?? SITE_ORIGIN;
+const canonicalUrl = new URL(content.canonicalPath, siteOrigin).toString();
+const enUrl = new URL("/", siteOrigin).toString();
+const deUrl = new URL("/de/", siteOrigin).toString();
+const ogImageUrl = new URL(content.ogImagePath, siteOrigin).toString();
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${siteOrigin}/#website`,
+      name: SERVER_NAME,
+      url: canonicalUrl,
+      inLanguage: content.htmlLang,
+      description: content.seo.description,
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${siteOrigin}/#software`,
+      name: SERVER_NAME,
+      alternateName: "OpenDE MCP",
+      applicationCategory: "DeveloperApplication",
+      operatingSystem: "Cross-platform",
+      softwareVersion: SERVER_VERSION,
+      url: canonicalUrl,
+      codeRepository: PROJECT_REPO_URL,
+      downloadUrl: "https://www.npmjs.com/package/opende-mcp",
+      license: "https://opensource.org/licenses/MIT",
+      inLanguage: ["en", "de"],
+      isAccessibleForFree: true,
+      description: content.seo.schemaDescription,
+      featureList: content.seo.featureList,
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "EUR",
+      },
+      author: {
+        "@type": "Person",
+        name: "Rotimi Babalola",
+        url: "https://github.com/rotimi-babalola",
+      },
+    },
+  ],
+};
+
+const jsonLd = JSON.stringify(structuredData).replaceAll("</", "<\\/");
+---
+
+<!doctype html>
+<html lang={content.htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{content.seo.title}</title>
+    <meta name="description" content={content.seo.description} />
+    <meta name="keywords" content={content.seo.keywords} />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#003c33" />
+
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="alternate" hreflang="en" href={enUrl} />
+    <link rel="alternate" hreflang="de" href={deUrl} />
+    <link rel="alternate" hreflang="x-default" href={enUrl} />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={SERVER_NAME} />
+    <meta property="og:title" content={content.seo.title} />
+    <meta property="og:description" content={content.seo.description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:locale" content={content.ogLocale} />
+    <meta property="og:locale:alternate" content={content.ogLocaleAlternate} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={content.ogImageAlt} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={content.seo.title} />
+    <meta name="twitter:description" content={content.seo.description} />
+    <meta name="twitter:image" content={ogImageUrl} />
+    <meta name="twitter:image:alt" content={content.ogImageAlt} />
+
+    <script is:inline type="application/ld+json" set:html={jsonLd} />
+  </head>
+  <body id="top">
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,11 @@
+---
+import LandingPage from "../../components/LandingPage.astro";
+import { MESSAGES } from "../../i18n";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+
+const content = MESSAGES.de;
+---
+
+<BaseLayout content={content}>
+  <LandingPage content={content} />
+</BaseLayout>

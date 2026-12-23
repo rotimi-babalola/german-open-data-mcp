@@ -1,0 +1,96 @@
+---
+import type { LocaleContent } from "../i18n";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<section class="band band-mineral" aria-labelledby="sample-prompts">
+  <div class="container prompts-layout">
+    <div class="prompts-intro">
+      <h2 class="section-title" id="sample-prompts">{content.prompts.heading}</h2>
+      <p class="section-lead">{content.prompts.lead}</p>
+    </div>
+
+    <ul class="prompt-list">
+      {
+        content.prompts.items.map((item) => (
+          <li>
+            <span class="prompt-quote">{item.quote}</span>
+            <span class="prompt-pack">{item.pack}</span>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>
+
+<style>
+  .prompts-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    gap: var(--space-2xl);
+    align-items: start;
+  }
+
+  .prompts-layout > * {
+    min-width: 0;
+  }
+
+  .prompts-intro {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+  }
+
+  .prompts-intro .section-lead {
+    color: var(--color-muted-mineral);
+  }
+
+  .prompt-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .prompt-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: var(--space-lg);
+    padding-block: var(--space-lg);
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .prompt-quote {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    color: var(--color-ink);
+  }
+
+  .prompt-pack {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    color: var(--color-coral-ink);
+    white-space: nowrap;
+  }
+
+  @media (max-width: 1024px) {
+    .prompts-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .prompt-list li {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-xs);
+    }
+  }
+</style>

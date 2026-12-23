@@ -1,0 +1,71 @@
+---
+import type { LocaleContent } from "../i18n";
+import ClientSetupSection from "./ClientSetupSection.astro";
+import HeroSection from "./HeroSection.astro";
+import KeyedToolsSection from "./KeyedToolsSection.astro";
+import PackFilteringSection from "./PackFilteringSection.astro";
+import SamplePromptsSection from "./SamplePromptsSection.astro";
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<a class="skip-link" href="#main-content">{content.a11y.skipToContent}</a>
+<div class="sr-only" role="status" aria-live="polite" data-copy-live></div>
+
+<SiteHeader content={content} />
+
+<main id="main-content">
+  <HeroSection content={content} />
+  <ClientSetupSection content={content} />
+  <PackFilteringSection content={content} />
+  <KeyedToolsSection content={content} />
+  <SamplePromptsSection content={content} />
+</main>
+
+<SiteFooter content={content} />
+
+<script is:inline define:vars={{ copiedStatusText: content.a11y.copiedStatus }}>
+  const liveRegion = document.querySelector("[data-copy-live]");
+  const timers = new WeakMap();
+
+  document.addEventListener("click", async (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const button = target.closest("[data-copy-text]");
+    if (!(button instanceof HTMLButtonElement)) return;
+
+    const text = button.dataset.copyText;
+    if (!text || !navigator.clipboard?.writeText) return;
+
+    try {
+      await navigator.clipboard.writeText(text);
+      const defaultLabel = button.dataset.copyLabel ?? "Copy";
+      const copiedLabel = button.dataset.copiedLabel ?? "Copied";
+      button.textContent = copiedLabel;
+      button.dataset.copied = "true";
+      if (liveRegion) {
+        liveRegion.textContent = "";
+        window.requestAnimationFrame(() => {
+          liveRegion.textContent = copiedStatusText;
+        });
+      }
+      const existingTimer = timers.get(button);
+      if (existingTimer) window.clearTimeout(existingTimer);
+      timers.set(
+        button,
+        window.setTimeout(() => {
+          button.textContent = defaultLabel;
+          delete button.dataset.copied;
+        }, 1800),
+      );
+    } catch {
+      // Clipboard permission denied or unavailable; code remains selectable.
+    }
+  });
+</script>

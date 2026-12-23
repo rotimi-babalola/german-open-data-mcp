@@ -9,6 +9,10 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      "site/dist/**",
+      "site/.astro/**",
+      "site/node_modules/**",
+      "site/**/*.astro",
       "coverage/**",
       ".wrangler/**",
       "node_modules/**",
@@ -18,6 +22,16 @@ export default tseslint.config(
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    files: ["site/scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        Buffer: "readonly",
+        console: "readonly",
+        process: "readonly",
+      },
+    },
+  },
   {
     files: ["src/**/*.ts"],
     ignores: ["src/worker.ts"],

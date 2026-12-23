@@ -1,0 +1,11 @@
+---
+import { parseInlineCode } from "../i18n/inline-code";
+
+interface Props {
+  text: string;
+}
+
+const segments = parseInlineCode(Astro.props.text);
+---
+
+{segments.map((segment) => (segment.kind === "code" ? <code>{segment.value}</code> : segment.value))}

@@ -1,0 +1,104 @@
+---
+import { CLIENT_SNIPPETS, PACKS_HEADER, SUPPORTED_PACKS } from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
+import CodeSnippet from "./CodeSnippet.astro";
+import InlineCodeText from "./InlineCodeText.astro";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<section class="band band-forest" aria-labelledby="pack-filtering">
+  <div class="container split-band">
+    <div class="split-copy">
+      <h2 class="section-title" id="pack-filtering">{content.filtering.heading}</h2>
+      <p class="section-lead">
+        <InlineCodeText text={content.filtering.lead} />
+      </p>
+      <ul class="pack-chips" aria-label={content.a11y.supportedPackValues}>
+        {SUPPORTED_PACKS.map((pack) => <li>{pack}</li>)}
+      </ul>
+    </div>
+
+    <div class="snippet-stack">
+      <article class="snippet-block">
+        <h3>
+          <InlineCodeText text={content.filtering.viaQueryHeading} />
+        </h3>
+        <CodeSnippet
+          code={CLIENT_SNIPPETS.packsUrl}
+          tone="forest"
+          copyLabel={content.ui.copy}
+          copiedLabel={content.ui.copied}
+          ariaLabel={`${content.a11y.copySnippet}: ?packs=`}
+        />
+      </article>
+
+      <article class="snippet-block">
+        <h3>
+          <InlineCodeText text={content.filtering.viaHeaderHeading} />
+        </h3>
+        <CodeSnippet
+          code={CLIENT_SNIPPETS.packsHeader}
+          tone="forest"
+          copyLabel={content.ui.copy}
+          copiedLabel={content.ui.copied}
+          ariaLabel={`${content.a11y.copySnippet}: ${PACKS_HEADER}`}
+        />
+      </article>
+    </div>
+  </div>
+</section>
+
+<style>
+  .split-band {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--space-2xl);
+    align-items: start;
+  }
+
+  .split-band > * {
+    min-width: 0;
+  }
+
+  .split-copy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-lg);
+  }
+
+  .pack-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .pack-chips li {
+    padding: var(--space-xs) var(--space-md);
+    border: 1px solid var(--color-hairline-forest);
+    border-radius: var(--radius-pill);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    color: var(--color-on-dark);
+  }
+
+  .snippet-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xl);
+    min-width: 0;
+  }
+
+  @media (max-width: 1024px) {
+    .split-band {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

@@ -34,9 +34,20 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install site dependencies
+        run: npm --prefix site ci
+
+      - name: Build static site
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: npm run site:build
 
       - name: Format check
         run: npm run format:check
@@ -46,6 +57,9 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Site typecheck
+        run: npm run site:check
 
       - name: Run tests with coverage
         run: npm run test:coverage
@@ -86,7 +100,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           non_fixture_lines=$(
-            git diff --numstat "$BASE_SHA...HEAD" -- . ':!tests/fixtures/**' ':!package-lock.json' \
+            git diff --numstat "$BASE_SHA...HEAD" -- . ':!tests/fixtures/**' ':!package-lock.json' ':!site/package-lock.json' \
               | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { total += $1 + $2 } END { print total + 0 }'
           )
           commit_bodies=$(git log --format='%b' "$BASE_SHA..HEAD" | tr -d '[:space:]')

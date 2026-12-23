@@ -1,0 +1,185 @@
+---
+import { PROJECT_REPO_URL, SERVER_NAME } from "../data/site-meta";
+import type { LocaleContent } from "../i18n";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<header class="site-header">
+  <div class="container nav-inner">
+    <a class="brand" href="#top" aria-label={content.a11y.homeLabel}>{SERVER_NAME}</a>
+    <nav class="nav-links" aria-label={content.a11y.navSections}>
+      <a href="#client-setup">{content.nav.clients}</a>
+      <a href="#pack-filtering">{content.nav.packs}</a>
+      <a href="#keyed-tools">{content.nav.keyed}</a>
+      <a href="#sample-prompts">{content.nav.prompts}</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="nav-quiet-link" href="/healthz">{content.nav.health}</a>
+      <a class="nav-quiet-link" href={PROJECT_REPO_URL} rel="noopener noreferrer"
+        >{content.nav.github}</a
+      >
+      <nav class="lang-switcher" aria-label={content.a11y.languageSwitcher}>
+        <a
+          href="/"
+          hreflang="en"
+          lang="en"
+          aria-current={content.locale === "en" ? "page" : undefined}
+        >
+          EN
+        </a>
+        <a
+          href="/de/"
+          hreflang="de"
+          lang="de"
+          aria-current={content.locale === "de" ? "page" : undefined}
+        >
+          DE
+        </a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<style>
+  .site-header {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky-nav);
+    background-color: var(--color-canvas);
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+
+  .nav-inner {
+    min-height: 72px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-lg);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-height: 44px;
+    text-decoration: none;
+    font-family: var(--font-display);
+    font-size: 1.125rem;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: var(--color-ink);
+    white-space: nowrap;
+  }
+
+  .nav-links {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: var(--space-xl);
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .nav-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9375rem;
+    color: var(--color-muted);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .nav-links a:hover {
+    color: var(--color-ink);
+  }
+
+  .nav-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-lg);
+  }
+
+  .nav-quiet-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9375rem;
+    color: var(--color-ink);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .nav-quiet-link:hover {
+    text-decoration: underline;
+  }
+
+  .lang-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-mineral);
+  }
+
+  .lang-switcher a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    min-height: 32px;
+    padding-inline: 10px;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    text-decoration: none;
+    color: var(--color-muted-mineral);
+    transition:
+      background-color var(--dur-micro) var(--ease-out),
+      color var(--dur-micro) var(--ease-out);
+  }
+
+  .lang-switcher a:hover {
+    color: var(--color-ink);
+  }
+
+  .lang-switcher a[aria-current="page"] {
+    background-color: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  @media (max-width: 860px) {
+    .nav-inner {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: var(--space-xs) var(--space-md);
+      padding-block: var(--space-xs);
+    }
+
+    .nav-links {
+      grid-column: 1 / -1;
+      order: 3;
+      justify-content: flex-start;
+      gap: var(--space-md);
+      padding-top: var(--space-xs);
+      border-top: 1px solid var(--color-border-subtle);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .nav-links a {
+      font-size: 0.875rem;
+    }
+
+    .nav-actions {
+      gap: var(--space-sm);
+    }
+  }
+</style>
