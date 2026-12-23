@@ -301,6 +301,12 @@ describe("Cloudflare Worker root discovery endpoint (GET /)", () => {
         "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
         "*/*",
       ],
+      [
+        "Serverdex backlink checker with wildcard Accept",
+        "Serverdex/1.0 (+https://serverdex.io)",
+        "*/*",
+      ],
+      ["ServerdexBot without Accept", "ServerdexBot/1.0 (+https://serverdex.io)", null],
     ])(
       "serves HTML from ASSETS for %s so link unfurling and SEO work reliably",
       async (_label, userAgent, accept) => {

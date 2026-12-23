@@ -19,7 +19,7 @@ const Q_VALUE_PATTERN = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
 
 // Link unfurlers and search crawlers that often send Accept: */* or omit Accept.
 const LINK_PREVIEW_OR_CRAWLER_UA_PATTERN =
-  /\b(?:Twitterbot|Slackbot|Discordbot|LinkedInBot|WhatsApp|facebookexternalhit|Facebot|TelegramBot|Applebot|Googlebot|bingbot|DuckDuckBot|Bluesky|Mastodon|SkypeUriPreview|Embedly|Iframely|Pinterest|vkShare|ChatGPT-User|OAI-SearchBot|ClaudeBot|PerplexityBot)\b/i;
+  /\b(?:Twitterbot|Slackbot|Discordbot|LinkedInBot|WhatsApp|facebookexternalhit|Facebot|TelegramBot|Applebot|Googlebot|bingbot|DuckDuckBot|Bluesky|Mastodon|SkypeUriPreview|Embedly|Iframely|Pinterest|vkShare|ChatGPT-User|OAI-SearchBot|ClaudeBot|PerplexityBot|Serverdex(?:Bot)?)\b/i;
 
 export function resolveSafeHttpUrl(rawUrl: string | undefined, fallback: string): string {
   if (rawUrl === undefined) {

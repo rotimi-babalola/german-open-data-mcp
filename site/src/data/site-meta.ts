@@ -11,6 +11,10 @@ import siteConfig from "../../site.config.json";
 export const SITE_ORIGIN = siteConfig.origin;
 export const MCP_ENDPOINT_URL = `${SITE_ORIGIN}/mcp`;
 export const FILTERED_MCP_URL = `${MCP_ENDPOINT_URL}?packs=geo,weather`;
+export const SERVERDEX_LISTING_URL =
+  "https://serverdex.io/server/io-github-rotimi-babalola-opende-mcp?utm_source=badge";
+export const SERVERDEX_BADGE_URL = "https://serverdex.io/brand/badge.svg";
+export const SERVERDEX_BADGE_ALT = "OpenDE MCP – listed on Serverdex";
 export const SERVER_VERSION = DEFAULT_VERSION;
 export const DEFAULT_TOOL_COUNT =
   summarizeServerTools(resolveRequestConfig()).registeredTools.length;

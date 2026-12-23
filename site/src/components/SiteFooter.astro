@@ -3,6 +3,9 @@ import {
   PROJECT_REPO_URL,
   SERVER_NAME,
   SERVER_VERSION,
+  SERVERDEX_BADGE_ALT,
+  SERVERDEX_BADGE_URL,
+  SERVERDEX_LISTING_URL,
   STATUS_RESOURCE_URI,
 } from "../data/site-meta";
 import type { LocaleContent } from "../i18n";
@@ -20,6 +23,15 @@ const { content } = Astro.props;
       <div class="footer-brand">
         <div class="footer-wordmark">{SERVER_NAME}</div>
         <p class="footer-summary">{content.footer.summary}</p>
+        <a class="footer-badge" href={SERVERDEX_LISTING_URL}>
+          <img
+            src={SERVERDEX_BADGE_URL}
+            alt={SERVERDEX_BADGE_ALT}
+            width="123"
+            height="40"
+            loading="lazy"
+          />
+        </a>
       </div>
 
       <div class="footer-col">
@@ -102,6 +114,25 @@ const { content } = Astro.props;
     line-height: 1.6;
     color: var(--color-on-ink-muted);
     max-width: 44ch;
+  }
+
+  .footer-badge {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    min-height: 44px;
+    border-radius: var(--radius-sm);
+  }
+
+  .footer-badge:hover {
+    opacity: 0.9;
+    text-decoration: none;
+  }
+
+  .footer-badge img {
+    display: block;
+    width: 123px;
+    height: 40px;
   }
 
   .footer-col {
