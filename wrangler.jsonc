@@ -2,7 +2,14 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "opende-mcp",
   "main": "src/worker.ts",
-  "compatibility_date": "2026-12-20",
+  "compatibility_date": "2026-12-23",
+  "assets": {
+    "directory": "./site/dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": ["/", "/mcp", "/healthz"],
+  },
   "observability": {
     "enabled": true,
     "logs": {

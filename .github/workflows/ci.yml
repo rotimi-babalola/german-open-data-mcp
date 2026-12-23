@@ -38,6 +38,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install site dependencies
+        run: npm --prefix site ci
+
+      - name: Build static site
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: npm run site:build
+
       - name: Format check
         run: npm run format:check
 

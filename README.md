@@ -462,6 +462,8 @@ npm install
 | `npm run dev`            | Run the local `stdio` MCP server via `tsx src/cli.ts`.                                              |
 | `npm run dev:http`       | Run the local Streamable HTTP MCP server on port `3333`.                                            |
 | `npm run dev:worker`     | Run the Cloudflare Worker locally with `wrangler dev`.                                              |
+| `npm run site:dev`       | Run the Astro bilingual (`/` EN, `/de/` DE) landing site dev server locally.                        |
+| `npm run site:build`     | Build the Astro static landing site into `site/dist` for Cloudflare Workers Static Assets.          |
 | `npm run build`          | Bundle the executable CLI (`dist/cli.js` with `#!/usr/bin/env node`) via `tsup`.                    |
 | `npm run typecheck`      | Type-check both Worker (`tsconfig.worker.json`) and Node (`tsconfig.node.json`) TypeScript configs. |
 | `npm run lint`           | Run ESLint across the repo, including Web-Standard boundary rules.                                  |

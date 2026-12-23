@@ -1,6 +1,6 @@
 # Design System — Cohere Editorial Enterprise (`DESIGN.md`)
 
-Adapted from the Cohere `DESIGN.md` profile in `VoltAgent/awesome-design-md` for the `opende-mcp` Cloudflare Workers landing page (`GET /`).
+Adapted from the Cohere `DESIGN.md` profile in `VoltAgent/awesome-design-md` for the `opende-mcp` bilingual (`/` EN, `/de/` DE) Astro static site (`site/`) served by Cloudflare Workers Static Assets (`wrangler.jsonc` `assets`).
 
 ## 1. Visual Theme & Atmosphere
 
@@ -33,7 +33,7 @@ Calm, authoritative enterprise-AI editorial aesthetic built on crisp contrast an
 
 ## 3. Typography Rules
 
-Zero external font requests are allowed on the self-contained Worker landing page (`<link>` and `url(http...)` are forbidden by contract tests). The system preserves Cohere's font stack with high-legibility local fallbacks:
+Zero external third-party font requests are made on the landing site (self-hosted local assets only). The system preserves Cohere's font stack with high-legibility system fallbacks:
 
 - **Display:** `--font-display: "CohereText", "Suisse Intl", "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
   - Weight `400`–`500`, tight tracking (`-0.025em` to `-0.03em`), balanced wrapping (`text-wrap: balance`), `line-height: 1.05`–`1.14`.
@@ -47,8 +47,8 @@ Zero external font requests are allowed on the self-contained Worker landing pag
 
 - **Container:** Capped at `1320px` (`--container`) with responsive side gutters (`20px` mobile → `48px` tablet → `64px` desktop).
 - **Spacing Scale:** Tokenized `8px`-anchored scale (`--space-3xs` 2px to `--space-4xl` 128px); generous vertical separation between bands.
-- **Navigation:** Three-zone Cohere header (wordmark left, section anchors centered, quiet `/healthz` and GitHub links right).
+- **Navigation:** Three-zone Cohere header (wordmark left, section anchors centered, quiet `/healthz`, GitHub, and `EN`/`DE` locale switcher right).
 - **Hero:** Editorial copy above a signature **two-card composition** (`22px` radius): wide Deep Enterprise Green (`#003c33`) live MCP endpoint & quick-connect panel beside a Warm Mineral Oat (`#f0eee9`) 5-pack data directory.
-- **Buttons:** Primary CTA is a full pill (`999px` radius), min-height `44px`, near-black `#17171c` with `#ffffff` text on light surfaces; secondary actions are clean underlined links.
+- **Buttons:** Primary CTA is a full pill (`999px` radius), min-height `44px`, near-black `#17171c` with `#ffffff` text on light surfaces; secondary actions are clean underlined links; progressive-enhancement copy buttons sit inside the endpoint well and code blocks.
 - **Depth:** Flat surfaces, `22px` major container radii, `12px` inner code block radii, zero nested bordered cards, zero drop-shadow clutter.
-- **Accessibility & Runtime:** Pure semantic HTML5 + inline CSS, zero `<script>`, `:focus-visible` instant high-contrast outlines, skip-to-content link, `overflow-x: clip`, `prefers-reduced-motion: reduce` fallback, WCAG AA/AAA contrast across every band.
+- **Accessibility, SEO & Unfurling:** Semantic HTML5 + Astro static build, `:focus-visible` instant high-contrast outlines, skip-to-content link, `overflow-x: clip`, `prefers-reduced-motion: reduce` fallback, WCAG AA/AAA contrast across every band, localized Open Graph / Twitter Card `1200×630` PNG previews (`/og-en.png`, `/og-de.png`), `canonical` + `hreflang` alternates, JSON-LD structured data, `robots.txt`, and `sitemap-index.xml`.

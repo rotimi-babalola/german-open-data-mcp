@@ -1,0 +1,27 @@
+---
+interface Props {
+  code: string;
+  tone: "dark" | "forest";
+  copyLabel: string;
+  copiedLabel: string;
+  ariaLabel: string;
+}
+
+const { code, tone, copyLabel, copiedLabel, ariaLabel } = Astro.props;
+const wrapperClass = tone === "forest" ? "code-forest code-shell" : "code-dark code-shell";
+const buttonClass = tone === "forest" ? "copy-btn copy-btn-forest" : "copy-btn";
+---
+
+<div class={wrapperClass}>
+  <button
+    type="button"
+    class={buttonClass}
+    data-copy-text={code}
+    data-copy-label={copyLabel}
+    data-copied-label={copiedLabel}
+    aria-label={ariaLabel}
+  >
+    {copyLabel}
+  </button>
+  <pre><code>{code}</code></pre>
+</div>

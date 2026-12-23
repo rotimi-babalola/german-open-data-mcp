@@ -68,6 +68,14 @@ jobs:
           VAR_WORKER_URL: ${{ vars.WORKER_URL }}
         run: npx --no-install tsx scripts/resolve-worker-url.ts --validate-overrides
 
+      - name: Install site dependencies
+        run: npm --prefix site ci
+
+      - name: Build static site
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: npm run site:build
+
       - name: Deploy Worker to Cloudflare
         id: wrangler-deploy
         uses: cloudflare/wrangler-action@v4

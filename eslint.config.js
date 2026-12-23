@@ -9,6 +9,11 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      "site/dist/**",
+      "site/.astro/**",
+      "site/node_modules/**",
+      "site/**/*.astro",
+      "site/scripts/**",
       "coverage/**",
       ".wrangler/**",
       "node_modules/**",

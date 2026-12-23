@@ -1,0 +1,403 @@
+---
+import {
+  CLIENT_SNIPPETS,
+  DEFAULT_TOOL_COUNT,
+  MCP_ENDPOINT_URL,
+  PACKS_HEADER,
+  PROJECT_REPO_URL,
+  SERVER_NAME,
+  SERVER_VERSION,
+  SUPPORTED_PACKS,
+  type LocaleContent,
+} from "../i18n/messages";
+import CodeSnippet from "./CodeSnippet.astro";
+
+interface Props {
+  content: LocaleContent;
+}
+
+const { content } = Astro.props;
+---
+
+<a class="skip-link" href="#main-content">{content.a11y.skipToContent}</a>
+<div class="sr-only" role="status" aria-live="polite" data-copy-live></div>
+
+<header class="site-header">
+  <div class="container nav-inner">
+    <a class="brand" href="#top" aria-label={content.a11y.homeLabel}>{SERVER_NAME}</a>
+    <nav class="nav-links" aria-label={content.a11y.navSections}>
+      <a href="#client-setup">{content.nav.clients}</a>
+      <a href="#pack-filtering">{content.nav.packs}</a>
+      <a href="#keyed-tools">{content.nav.keyed}</a>
+      <a href="#sample-prompts">{content.nav.prompts}</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="nav-quiet-link" href="/healthz">{content.nav.health}</a>
+      <a class="nav-quiet-link" href={PROJECT_REPO_URL} rel="noopener noreferrer"
+        >{content.nav.github}</a
+      >
+      <nav class="lang-switcher" aria-label={content.a11y.languageSwitcher}>
+        <a
+          href="/"
+          hreflang="en"
+          lang="en"
+          aria-current={content.locale === "en" ? "page" : undefined}
+        >
+          EN
+        </a>
+        <a
+          href="/de/"
+          hreflang="de"
+          lang="de"
+          aria-current={content.locale === "de" ? "page" : undefined}
+        >
+          DE
+        </a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main id="main-content">
+  <section class="hero" aria-labelledby="hero-heading">
+    <div class="container">
+      <div class="hero-head">
+        <h1 class="hero-title" id="hero-heading">{content.hero.title}</h1>
+        <div class="hero-copy">
+          <p class="hero-lead">{content.hero.lead}</p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="#client-setup">{content.hero.primaryCta}</a>
+            <a class="link-secondary" href={PROJECT_REPO_URL} rel="noopener noreferrer"
+              >{content.hero.secondaryCta}</a
+            >
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-stage">
+        <div class="panel-forest">
+          <div class="panel-meta">
+            <span>{content.hero.panelMeta}</span>
+            <span class="panel-version">v{SERVER_VERSION}</span>
+          </div>
+
+          <div class="endpoint-well">
+            <div class="endpoint-well-head">
+              <span class="endpoint-label">{content.hero.endpointLabel}</span>
+              <button
+                type="button"
+                class="copy-btn copy-btn-forest"
+                data-copy-text={MCP_ENDPOINT_URL}
+                data-copy-label={content.ui.copy}
+                data-copied-label={content.ui.copied}
+                aria-label={content.a11y.copyEndpoint}
+              >
+                {content.ui.copy}
+              </button>
+            </div>
+            <code class="endpoint-url">{MCP_ENDPOINT_URL}</code>
+          </div>
+
+          <div class="spec-strip">
+            <div class="spec-item">
+              <span class="spec-value">{DEFAULT_TOOL_COUNT}</span>
+              <span class="spec-caption">{content.hero.specToolsCaption}</span>
+            </div>
+            <div class="spec-item">
+              <span class="spec-value">{content.hero.specPacksValue}</span>
+              <span class="spec-caption">{content.hero.specPacksCaption}</span>
+            </div>
+            <div class="spec-item">
+              <span class="spec-value">{content.hero.specRuntimeValue}</span>
+              <span class="spec-caption">{content.hero.specRuntimeCaption}</span>
+            </div>
+          </div>
+
+          <nav class="panel-links" aria-label={content.a11y.serverEndpoints}>
+            <a href="/healthz">{content.hero.healthLink}</a>
+            <a href="/mcp">{content.hero.mcpLink}</a>
+          </nav>
+        </div>
+
+        <aside class="panel-mineral" aria-label={content.a11y.defaultToolPacks}>
+          <div class="panel-mineral-head">
+            <p class="panel-mineral-title">{content.hero.directoryTitle}</p>
+            <span class="panel-mineral-tag">{content.hero.directoryTag}</span>
+          </div>
+          <ul class="pack-directory">
+            {
+              content.hero.packs.map((pack) => (
+                <li>
+                  <span class="pack-name">{pack.name}</span>
+                  <span class="pack-desc">{pack.description}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-canvas" aria-labelledby="client-setup">
+    <div class="container">
+      <div class="section-head">
+        <h2 class="section-title" id="client-setup">{content.clients.heading}</h2>
+        <p class="section-lead">{content.clients.lead}</p>
+      </div>
+
+      <div class="clients-grid">
+        <article class="client-item">
+          <div class="client-head">
+            <h3>Antigravity</h3>
+            <code class="client-file">mcp_config.json</code>
+          </div>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.antigravity}
+            tone="dark"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: Antigravity`}
+          />
+        </article>
+
+        <article class="client-item">
+          <div class="client-head">
+            <h3>Claude Desktop</h3>
+            <code class="client-file">claude_desktop_config.json</code>
+          </div>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.claudeDesktop}
+            tone="dark"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: Claude Desktop`}
+          />
+          <p class="inline-note">
+            {content.clients.claudeConnectorPrefix}{" "}
+            <code>{MCP_ENDPOINT_URL}</code>{" "}
+            {content.clients.claudeConnectorSuffix}
+          </p>
+        </article>
+
+        <article class="client-item">
+          <div class="client-head">
+            <h3>Cursor</h3>
+            <code class="client-file">.cursor/mcp.json</code>
+          </div>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.cursor}
+            tone="dark"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: Cursor`}
+          />
+        </article>
+
+        <article class="client-item">
+          <div class="client-head">
+            <h3>VS Code</h3>
+            <code class="client-file">.vscode/mcp.json</code>
+          </div>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.vsCode}
+            tone="dark"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: VS Code`}
+          />
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-forest" aria-labelledby="pack-filtering">
+    <div class="container split-band">
+      <div class="split-copy">
+        <h2 class="section-title" id="pack-filtering">{content.filtering.heading}</h2>
+        <p class="section-lead">
+          {content.filtering.leadParts.beforeQuery} <code>?packs=</code>{" "}
+          {content.filtering.leadParts.betweenQueryAndHeader} <code>{PACKS_HEADER}</code>{" "}
+          {content.filtering.leadParts.betweenHeaderAndPrecedence}
+          <code>?packs=</code> {content.filtering.leadParts.afterPrecedence}
+        </p>
+        <ul class="pack-chips" aria-label={content.a11y.supportedPackValues}>
+          {SUPPORTED_PACKS.map((pack) => <li>{pack}</li>)}
+        </ul>
+      </div>
+
+      <div class="snippet-stack">
+        <article class="snippet-block">
+          <h3>
+            {content.filtering.viaQueryHeading} (<code>?packs=</code>)
+          </h3>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.packsUrl}
+            tone="forest"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: ?packs=`}
+          />
+        </article>
+
+        <article class="snippet-block">
+          <h3>
+            {content.filtering.viaHeaderHeading} (<code>{PACKS_HEADER}</code>)
+          </h3>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.packsHeader}
+            tone="forest"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: ${PACKS_HEADER}`}
+          />
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-canvas" aria-labelledby="keyed-tools">
+    <div class="container">
+      <div class="section-head">
+        <h2 class="section-title" id="keyed-tools">{content.keyed.heading}</h2>
+        <p class="section-lead">{content.keyed.lead}</p>
+      </div>
+
+      <div class="keyed-layout">
+        <div>
+          <table class="keyed-table">
+            <thead>
+              <tr>
+                <th scope="col">{content.keyed.colTool}</th>
+                <th scope="col">{content.keyed.colHeader}</th>
+                <th scope="col">{content.keyed.colApi}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                content.keyed.rows.map((row) => (
+                  <tr>
+                    <td class="keyed-tool">
+                      <code>{row.tool}</code>
+                    </td>
+                    <td class="keyed-header">
+                      <code>{row.header}</code>
+                    </td>
+                    <td class="keyed-source">{row.source}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+          <p class="inline-note keyed-note">
+            {content.keyed.statusNotePrefix} <code>de://status</code>{" "}
+            {content.keyed.statusNoteSuffix}
+          </p>
+        </div>
+
+        <div class="snippet-block">
+          <h3>{content.keyed.snippetHeading}</h3>
+          <CodeSnippet
+            code={CLIENT_SNIPPETS.keyedHeaders}
+            tone="dark"
+            copyLabel={content.ui.copy}
+            copiedLabel={content.ui.copied}
+            ariaLabel={`${content.a11y.copySnippet}: ${content.keyed.snippetHeading}`}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-mineral" aria-labelledby="sample-prompts">
+    <div class="container prompts-layout">
+      <div class="prompts-intro">
+        <h2 class="section-title" id="sample-prompts">{content.prompts.heading}</h2>
+        <p class="section-lead">{content.prompts.lead}</p>
+      </div>
+
+      <ul class="prompt-list">
+        {
+          content.prompts.items.map((item) => (
+            <li>
+              <span class="prompt-quote">{item.quote}</span>
+              <span class="prompt-pack">{item.pack}</span>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <div class="footer-wordmark">{SERVER_NAME}</div>
+        <p class="footer-summary">{content.footer.summary}</p>
+      </div>
+
+      <div class="footer-col">
+        <p class="footer-heading">{content.footer.endpointsHeading}</p>
+        <a href="/healthz">{content.footer.healthLink}</a>
+        <a href="/mcp">{content.footer.mcpLink}</a>
+      </div>
+
+      <div class="footer-col">
+        <p class="footer-heading">{content.footer.resourcesHeading}</p>
+        <a href={PROJECT_REPO_URL} rel="noopener noreferrer">{content.footer.githubLink}</a>
+        <a href={content.alternatePath} hreflang={content.locale === "en" ? "de" : "en"}>
+          {content.footer.switchLocaleLink}
+        </a>
+        <span class="footer-meta-text"
+          >{content.footer.statusResourceLabel}&nbsp;<code>de://status</code></span
+        >
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <span>{SERVER_NAME} v{SERVER_VERSION}</span>
+      <span>{content.footer.runtimeLabel}</span>
+    </div>
+  </div>
+</footer>
+
+<script is:inline define:vars={{ copiedStatusText: content.a11y.copiedStatus }}>
+  (() => {
+    const liveRegion = document.querySelector("[data-copy-live]");
+    const timers = new WeakMap();
+
+    document.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const button = target.closest("[data-copy-text]");
+      if (!(button instanceof HTMLButtonElement)) return;
+
+      const text = button.dataset.copyText;
+      if (!text || !navigator.clipboard?.writeText) return;
+
+      try {
+        await navigator.clipboard.writeText(text);
+        const defaultLabel = button.dataset.copyLabel ?? "Copy";
+        const copiedLabel = button.dataset.copiedLabel ?? "Copied";
+        button.textContent = copiedLabel;
+        button.dataset.copied = "true";
+        if (liveRegion) {
+          liveRegion.textContent = copiedStatusText;
+        }
+        const existingTimer = timers.get(button);
+        if (existingTimer) window.clearTimeout(existingTimer);
+        timers.set(
+          button,
+          window.setTimeout(() => {
+            button.textContent = defaultLabel;
+            delete button.dataset.copied;
+          }, 1800),
+        );
+      } catch {
+        // Clipboard permission denied or unavailable; code remains selectable.
+      }
+    });
+  })();
+</script>
