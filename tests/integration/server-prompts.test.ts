@@ -1,11 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { parseCliConfig, type ServerConfig } from "../../src/core/config.js";
 import type { ToolPack } from "../../src/core/registry.js";
 import { travelAdvisoryTool, weatherTool } from "../../src/packs/weather-safety/index.js";
-import { MAX_PROMPT_TEXT_LENGTH } from "../../src/prompts/index.js";
+import {
+  MAX_PROMPT_TEXT_LENGTH,
+  buildUserPromptResult,
+  definePrompt,
+  registerPrompts,
+} from "../../src/prompts/index.js";
 import {
   assembleMcpServer,
   createMcpServer,
@@ -358,6 +365,84 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
       expect(client.getServerCapabilities()?.prompts).toBeUndefined();
     } finally {
       await close();
+    }
+  });
+
+  it("invokes prompts with non-idempotent string-to-number transforms via registerPrompts without double-parsing", async () => {
+    let radiusTransformCalls = 0;
+    let limitTransformCalls = 0;
+    let buildCalls = 0;
+
+    const radiusPrompt = definePrompt({
+      name: "de_radius_check",
+      title: "Radius Check",
+      description: "Regression prompt verifying single-pass string-to-number transform",
+      requiredPacks: ["weather"],
+      requiredTools: ["de_weather"],
+      argsSchema: {
+        radiusKm: z
+          .string()
+          .regex(/^\d+$/, "radiusKm must be a non-negative integer string.")
+          .transform((value) => {
+            radiusTransformCalls += 1;
+            return Number.parseInt(value, 10);
+          })
+          .describe("Search radius in kilometers"),
+        limit: z
+          .string()
+          .regex(/^\d+$/, "limit must be a non-negative integer string.")
+          .transform((value) => {
+            limitTransformCalls += 1;
+            return Number.parseInt(value, 10);
+          })
+          .optional()
+          .describe("Optional result limit"),
+      },
+      build({ radiusKm, limit }) {
+        buildCalls += 1;
+        return buildUserPromptResult(`Radius check (${radiusKm} km)`, [
+          `radiusKm=${radiusKm} (${typeof radiusKm})`,
+          `limit=${limit === undefined ? "unset" : `${limit} (${typeof limit})`}`,
+        ]);
+      },
+    });
+
+    const server = new McpServer({ name: "prompts-transform-test", version: "0.1.0" });
+    const registered = registerPrompts(server, [radiusPrompt], {
+      activePacks: ["weather"],
+      skippedPacks: [],
+      registeredTools: ["de_weather"],
+      availableWithKey: [],
+    });
+    expect(registered).toEqual(["de_radius_check"]);
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "prompts-transform-client", version: "0.1.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const result = await client.getPrompt({
+        name: "de_radius_check",
+        arguments: { radiusKm: "15", limit: "3" },
+      });
+
+      expect(radiusTransformCalls).toBe(1);
+      expect(limitTransformCalls).toBe(1);
+      expect(buildCalls).toBe(1);
+      expect(result.description).toBe("Radius check (15 km)");
+      expect(getPromptMessageText(result)).toBe("radiusKm=15 (number)\nlimit=3 (number)");
+
+      await expect(
+        client.getPrompt({
+          name: "de_radius_check",
+          arguments: { radiusKm: "not-a-number" },
+        }),
+      ).rejects.toSatisfy((error: unknown) => {
+        return error instanceof McpError && error.code === ErrorCode.InvalidParams;
+      });
+      expect(buildCalls).toBe(1);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
     }
   });
 

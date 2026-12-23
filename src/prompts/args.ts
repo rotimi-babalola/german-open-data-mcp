@@ -44,28 +44,34 @@ export function createOptionalPromptTextSchema(fieldName: string, description: s
 
 export function createOptionalBundeslandSchema(description: string) {
   return createSingleLineTextSchema("state")
-    .transform((value, ctx): BundeslandCode => {
-      const normalized = resolveBundeslandCode(value);
-      if (normalized === undefined) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `Unrecognized German federal state "${value}". Use a 2-letter Bundesland code (${BUNDESLAND_CODES.join(", ")}) or its official German/English name.`,
-        });
-        return z.NEVER;
-      }
-      return normalized;
-    })
+    .pipe(
+      z.string().transform((value, ctx): BundeslandCode => {
+        const normalized = resolveBundeslandCode(value);
+        if (normalized === undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Unrecognized German federal state "${value}". Use a 2-letter Bundesland code (${BUNDESLAND_CODES.join(", ")}) or its official German/English name.`,
+          });
+          return z.NEVER;
+        }
+        return normalized;
+      }),
+    )
     .optional()
     .describe(description);
 }
 
 export function createOptionalCurrencySchema(description: string) {
   return createSingleLineTextSchema("currency", 16)
-    .refine(
-      (value) => ISO_4217_CURRENCY_REGEX.test(value),
-      "currency must be a 3-letter ISO-4217 alphabetic code (e.g. 'USD', 'CHF', 'JPY', 'EUR').",
+    .pipe(
+      z
+        .string()
+        .regex(
+          ISO_4217_CURRENCY_REGEX,
+          "currency must be a 3-letter ISO-4217 alphabetic code (e.g. 'USD', 'CHF', 'JPY', 'EUR').",
+        )
+        .transform((value) => value.toUpperCase()),
     )
-    .transform((value) => value.toUpperCase())
     .optional()
     .describe(description);
 }

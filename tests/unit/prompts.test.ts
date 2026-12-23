@@ -1,6 +1,6 @@
 import type { GetPromptResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
 import type { PackName } from "../../src/core/config.js";
 import type { RegistrationSummary } from "../../src/core/registry.js";
 import {
@@ -15,11 +15,13 @@ import {
 import {
   BUILT_IN_PROMPTS,
   MAX_PROMPT_TEXT_LENGTH,
+  buildUserPromptResult,
   createOptionalBundeslandSchema,
   createOptionalCurrencySchema,
   createOptionalPromptTextSchema,
   createPromptRenderContext,
   createPromptTextSchema,
+  definePrompt,
   morningBriefingPrompt,
   planBuiltInPrompts,
   preTripCheckPrompt,
@@ -154,6 +156,22 @@ describe("prompt argument validators and normalizers", () => {
       expect(optionalState.safeParse(value).success).toBe(false);
     });
 
+    it("short-circuits whitespace-only and control-char state inputs with a single validation issue", () => {
+      const blankResult = optionalState.safeParse("   ");
+      expect(blankResult.success).toBe(false);
+      if (!blankResult.success) {
+        expect(blankResult.error.issues).toHaveLength(1);
+        expect(blankResult.error.issues[0]?.message).toContain("empty or whitespace-only");
+      }
+
+      const newlineResult = optionalState.safeParse("XX\n");
+      expect(newlineResult.success).toBe(false);
+      if (!newlineResult.success) {
+        expect(newlineResult.error.issues).toHaveLength(1);
+        expect(newlineResult.error.issues[0]?.message).toContain("control characters or newlines");
+      }
+    });
+
     it.each([
       ["empty string", ""],
       ["spaces only", "   "],
@@ -194,6 +212,22 @@ describe("prompt argument validators and normalizers", () => {
       ["overlong padded currency", `${" ".repeat(20)}USD`],
     ])("rejects invalid currency (%s)", (_label, value) => {
       expect(optionalCurrency.safeParse(value).success).toBe(false);
+    });
+
+    it("short-circuits whitespace-only and control-char currency inputs with a single validation issue", () => {
+      const blankResult = optionalCurrency.safeParse("   ");
+      expect(blankResult.success).toBe(false);
+      if (!blankResult.success) {
+        expect(blankResult.error.issues).toHaveLength(1);
+        expect(blankResult.error.issues[0]?.message).toContain("empty or whitespace-only");
+      }
+
+      const newlineResult = optionalCurrency.safeParse("123\n");
+      expect(newlineResult.success).toBe(false);
+      if (!newlineResult.success) {
+        expect(newlineResult.error.issues).toHaveLength(1);
+        expect(newlineResult.error.issues[0]?.message).toContain("control characters or newlines");
+      }
     });
   });
 });
@@ -451,6 +485,41 @@ describe("built-in zero-key prompt builders", () => {
       expect(() => preTripCheckPrompt.build({ country: "Japan", currency: "EURO" }, ctx)).toThrow(
         ZodError,
       );
+    });
+  });
+
+  describe("definePrompt non-idempotent transform support", () => {
+    it("parses and transforms string-to-number arguments once on direct build() calls", () => {
+      let transformCalls = 0;
+      const numericPrompt = definePrompt({
+        name: "de_numeric_test",
+        title: "Numeric Transform Test",
+        description: "Test prompt with string-to-number transform",
+        requiredPacks: ["weather"],
+        requiredTools: ["de_weather"],
+        argsSchema: {
+          radiusKm: z
+            .string()
+            .regex(/^\d+$/)
+            .transform((value) => {
+              transformCalls += 1;
+              return Number.parseInt(value, 10);
+            })
+            .describe("Radius in km"),
+        },
+        build({ radiusKm }) {
+          return buildUserPromptResult("Numeric test", [
+            `radiusKm=${radiusKm} (${typeof radiusKm})`,
+          ]);
+        },
+      });
+
+      const ctx = createPromptRenderContext(makeSummary(["weather"], ["de_weather"]));
+      const result = numericPrompt.build({ radiusKm: "25" }, ctx);
+
+      expect(transformCalls).toBe(1);
+      expect(getUserMessageText(result)).toBe("radiusKm=25 (number)");
+      expect(() => numericPrompt.build({ radiusKm: "abc" }, ctx)).toThrow(ZodError);
     });
   });
 });

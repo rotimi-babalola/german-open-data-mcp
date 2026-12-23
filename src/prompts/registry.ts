@@ -60,13 +60,7 @@ export function buildUserPromptResult(
 export function definePrompt<TShape extends PromptArgsShape>(
   definition: BuiltInPromptConfig<TShape>,
 ): BuiltInPromptDefinition {
-  const argsSchema: PromptArgsShape = definition.argsSchema;
   const argsObjectSchema = z.object(definition.argsSchema);
-
-  const build = (rawArgs: Record<string, unknown>, ctx: PromptRenderContext): GetPromptResult => {
-    const parsed = argsObjectSchema.parse(rawArgs);
-    return definition.build(parsed, ctx);
-  };
 
   return {
     name: definition.name,
@@ -74,16 +68,19 @@ export function definePrompt<TShape extends PromptArgsShape>(
     description: definition.description,
     requiredPacks: definition.requiredPacks,
     requiredTools: definition.requiredTools,
-    build,
+    build(rawArgs, ctx) {
+      const parsed = argsObjectSchema.parse(rawArgs);
+      return definition.build(parsed, ctx);
+    },
     register(server, ctx) {
-      server.registerPrompt(
+      server.registerPrompt<PromptArgsShape>(
         definition.name,
         {
           title: definition.title,
           description: definition.description,
-          argsSchema,
+          argsSchema: definition.argsSchema,
         },
-        (args) => build(args, ctx),
+        (args) => definition.build(args as InferPromptArgs<TShape>, ctx),
       );
     },
   };

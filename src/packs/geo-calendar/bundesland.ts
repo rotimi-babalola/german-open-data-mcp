@@ -156,15 +156,8 @@ const NAME_TO_CODE: ReadonlyMap<string, BundeslandCode> = new Map(
   }),
 );
 
-const CODE_OR_NAME_TO_CODE: ReadonlyMap<string, BundeslandCode> = new Map(
-  BUNDESLAND_CODES.flatMap((code) => {
-    const info = BUNDESLAENDER[code];
-    return [
-      [code.toLowerCase(), code] as const,
-      [info.nameDe.toLowerCase(), code] as const,
-      [info.nameEn.toLowerCase(), code] as const,
-    ];
-  }),
+const CODE_TO_CODE: ReadonlyMap<string, BundeslandCode> = new Map(
+  BUNDESLAND_CODES.map((code) => [code.toLowerCase(), code]),
 );
 
 export function resolveBundeslandCodeFromAgsKey(agsKey: string): BundeslandCode | undefined {
@@ -176,5 +169,6 @@ export function resolveBundeslandCodeFromName(name: string): BundeslandCode | un
 }
 
 export function resolveBundeslandCode(input: string): BundeslandCode | undefined {
-  return CODE_OR_NAME_TO_CODE.get(input.trim().toLowerCase());
+  const normalized = input.trim().toLowerCase();
+  return CODE_TO_CODE.get(normalized) ?? NAME_TO_CODE.get(normalized);
 }
