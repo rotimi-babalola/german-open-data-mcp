@@ -207,6 +207,37 @@ const { content } = Astro.props;
             ariaLabel={`${content.a11y.copySnippet}: VS Code`}
           />
         </article>
+
+        <article class="client-item client-item-wide">
+          <div class="client-head">
+            <h3>OpenCode</h3>
+            <code class="client-file">opencode.json</code>
+          </div>
+          <div class="client-item-wide-body">
+            <CodeSnippet
+              code={CLIENT_SNIPPETS.openCode}
+              tone="dark"
+              copyLabel={content.ui.copy}
+              copiedLabel={content.ui.copied}
+              ariaLabel={`${content.a11y.copySnippet}: OpenCode`}
+            />
+            <div class="client-item-wide-side">
+              <p class="inline-note">{content.clients.openCodeCliLabel}</p>
+              <CodeSnippet
+                code={CLIENT_SNIPPETS.openCodeCli}
+                tone="dark"
+                copyLabel={content.ui.copy}
+                copiedLabel={content.ui.copied}
+                ariaLabel={`${content.a11y.copySnippet}: OpenCode CLI`}
+              />
+              <p class="inline-note">
+                {content.clients.openCodeV1Prefix} <code>"opende"</code>{" "}
+                {content.clients.openCodeV1Between} <code>"mcp"</code>{" "}
+                {content.clients.openCodeV1Suffix}
+              </p>
+            </div>
+          </div>
+        </article>
       </div>
     </div>
   </section>

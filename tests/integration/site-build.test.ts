@@ -214,6 +214,18 @@ describe("Astro static site build contract (EN + DE, unfurling, SEO, Cohere desi
         expect(snippets).toContainEqual({
           servers: { opende: { type: "http", url: EXPECTED_MCP_URL } },
         });
+        expect(snippets).toContainEqual({
+          $schema: "https://opencode.ai/config.json",
+          mcp: {
+            servers: {
+              opende: {
+                type: "remote",
+                url: EXPECTED_MCP_URL,
+              },
+            },
+          },
+        });
+        expect(html).toContain(`opencode mcp add opende --url ${EXPECTED_MCP_URL}`);
         expect(snippets.some((snippet) => JSON.stringify(snippet).includes(PACKS_HEADER))).toBe(
           true,
         );

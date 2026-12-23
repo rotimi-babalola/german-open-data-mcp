@@ -692,6 +692,24 @@ p {
   min-width: 0;
 }
 
+.client-item-wide {
+  grid-column: 1 / -1;
+}
+
+.client-item-wide-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xl);
+  align-items: start;
+}
+
+.client-item-wide-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
 .client-head {
   display: flex;
   flex-wrap: wrap;
@@ -1051,7 +1069,8 @@ p {
     border-top: 1px solid var(--color-border-subtle);
   }
 
-  .clients-grid {
+  .clients-grid,
+  .client-item-wide-body {
     grid-template-columns: minmax(0, 1fr);
   }
 }

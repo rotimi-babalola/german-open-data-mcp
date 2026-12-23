@@ -104,6 +104,10 @@ export interface LocaleContent {
     lead: string;
     claudeConnectorPrefix: string;
     claudeConnectorSuffix: string;
+    openCodeCliLabel: string;
+    openCodeV1Prefix: string;
+    openCodeV1Between: string;
+    openCodeV1Suffix: string;
   };
   filtering: {
     heading: string;
@@ -241,6 +245,10 @@ export const MESSAGES: Record<Locale, LocaleContent> = {
       lead: "Copy a snippet below to connect directly to this deployment without installing Node.js.",
       claudeConnectorPrefix: "Or add",
       claudeConnectorSuffix: "directly in Settings → Connectors if supported.",
+      openCodeCliLabel: "Or add via OpenCode CLI:",
+      openCodeV1Prefix: "OpenCode 1.x: place",
+      openCodeV1Between: "directly under",
+      openCodeV1Suffix: "without the servers wrapper.",
     },
     filtering: {
       heading: "Filter tool packs",
@@ -418,6 +426,10 @@ export const MESSAGES: Record<Locale, LocaleContent> = {
       lead: "Kopiere das passende Snippet, um dich direkt ohne Node.js-Installation mit diesem Deployment zu verbinden.",
       claudeConnectorPrefix: "Oder füge",
       claudeConnectorSuffix: "direkt unter Einstellungen → Connectors hinzu, sofern unterstützt.",
+      openCodeCliLabel: "Oder direkt per OpenCode-CLI hinzufügen:",
+      openCodeV1Prefix: "OpenCode 1.x: Platziere",
+      openCodeV1Between: "direkt unter",
+      openCodeV1Suffix: "ohne den servers-Wrapper.",
     },
     filtering: {
       heading: "Tool-Pakete filtern",
@@ -512,6 +524,22 @@ export const CLIENT_SNIPPETS = {
   ),
   cursor: JSON.stringify({ mcpServers: { opende: { url: MCP_ENDPOINT_URL } } }, null, 2),
   vsCode: JSON.stringify({ servers: { opende: { type: "http", url: MCP_ENDPOINT_URL } } }, null, 2),
+  openCode: JSON.stringify(
+    {
+      $schema: "https://opencode.ai/config.json",
+      mcp: {
+        servers: {
+          opende: {
+            type: "remote",
+            url: MCP_ENDPOINT_URL,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  ),
+  openCodeCli: `opencode mcp add opende --url ${MCP_ENDPOINT_URL}`,
   packsUrl: JSON.stringify({ mcpServers: { opende: { url: FILTERED_MCP_URL } } }, null, 2),
   packsHeader: JSON.stringify(
     {
