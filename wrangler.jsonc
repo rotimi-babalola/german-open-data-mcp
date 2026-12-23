@@ -3,6 +3,9 @@
   "name": "opende-mcp",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-22",
+  "build": {
+    "command": "npm run site:build -- --if-stale",
+  },
   "assets": {
     "directory": "./site/dist",
     "binding": "ASSETS",

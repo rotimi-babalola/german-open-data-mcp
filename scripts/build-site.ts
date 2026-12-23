@@ -1,26 +1,73 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, "..");
-const astroMarker = resolve(repoRoot, "site/node_modules/astro/package.json");
-const siteLockfile = resolve(repoRoot, "site/package-lock.json");
-const installedLockfile = resolve(repoRoot, "site/node_modules/.package-lock.json");
+const siteDir = resolve(repoRoot, "site");
+const siteDistIndex = resolve(siteDir, "dist/index.html");
+const astroMarker = resolve(siteDir, "node_modules/astro/package.json");
+const siteLockfile = resolve(siteDir, "package-lock.json");
+const installedLockfile = resolve(siteDir, "node_modules/.package-lock.json");
 const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
 
 type SiteScriptAction = "build" | "check";
 
-function parseAction(rawAction: string | undefined): SiteScriptAction {
-  if (rawAction === undefined || rawAction === "build") {
-    return "build";
+function parseArgs(argv: readonly string[]): { action: SiteScriptAction; ifStale: boolean } {
+  let action: SiteScriptAction = "build";
+  let ifStale = false;
+
+  for (const arg of argv) {
+    if (arg === "build" || arg === "check") {
+      action = arg;
+    } else if (arg === "--if-stale") {
+      ifStale = true;
+    } else {
+      console.error(
+        `Unsupported site script argument "${arg}". Expected build, check, or --if-stale.`,
+      );
+      process.exit(1);
+    }
   }
-  if (rawAction === "check") {
-    return "check";
+
+  return { action, ifStale };
+}
+
+function latestMtimeMs(targetPath: string): number {
+  if (!existsSync(targetPath)) {
+    return 0;
   }
-  console.error(`Unsupported site action "${rawAction}". Expected "build" or "check".`);
-  process.exit(1);
+  const stat = statSync(targetPath);
+  if (!stat.isDirectory()) {
+    return stat.mtimeMs;
+  }
+  let latest = stat.mtimeMs;
+  for (const entry of readdirSync(targetPath, { withFileTypes: true })) {
+    const childLatest = latestMtimeMs(resolve(targetPath, entry.name));
+    if (childLatest > latest) {
+      latest = childLatest;
+    }
+  }
+  return latest;
+}
+
+function isSiteDistFresh(): boolean {
+  if (!existsSync(siteDistIndex)) {
+    return false;
+  }
+  const builtMtime = statSync(siteDistIndex).mtimeMs;
+  const sourceInputs = [
+    resolve(siteDir, "src"),
+    resolve(siteDir, "public"),
+    resolve(siteDir, "astro.config.mjs"),
+    resolve(siteDir, "site.config.json"),
+    siteLockfile,
+    resolve(repoRoot, "src/core/config.ts"),
+    resolve(repoRoot, "src/core/http.ts"),
+    resolve(repoRoot, "src/server.ts"),
+  ];
+  return builtMtime >= Math.max(...sourceInputs.map(latestMtimeMs));
 }
 
 function needsSiteInstall(): boolean {
@@ -52,7 +99,11 @@ function runNpm(args: readonly string[]): void {
   }
 }
 
-const action = parseAction(process.argv[2]);
+const { action, ifStale } = parseArgs(process.argv.slice(2));
+
+if (action === "build" && ifStale && isSiteDistFresh()) {
+  process.exit(0);
+}
 
 if (needsSiteInstall()) {
   runNpm(["--prefix", "site", "ci", "--no-audit", "--no-fund"]);

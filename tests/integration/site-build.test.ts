@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -8,48 +8,13 @@ import { DEFAULT_VERSION, PROJECT_REPO_URL } from "../../src/core/http.js";
 import { SERVER_NAME } from "../../src/server.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SITE_DIR = resolve(REPO_ROOT, "site");
-const SITE_DIST_DIR = resolve(SITE_DIR, "dist");
+const SITE_DIST_DIR = resolve(REPO_ROOT, "site/dist");
 const SITE_ORIGIN = "https://opende.dev";
 const EXPECTED_MCP_URL = `${SITE_ORIGIN}/mcp`;
 
-function latestMtimeMs(targetPath: string): number {
-  if (!existsSync(targetPath)) {
-    return 0;
-  }
-  const stat = statSync(targetPath);
-  if (!stat.isDirectory()) {
-    return stat.mtimeMs;
-  }
-  let latest = stat.mtimeMs;
-  for (const entry of readdirSync(targetPath, { withFileTypes: true })) {
-    const childLatest = latestMtimeMs(resolve(targetPath, entry.name));
-    if (childLatest > latest) {
-      latest = childLatest;
-    }
-  }
-  return latest;
-}
-
 function ensureFreshSiteBuild(): void {
-  const indexHtmlPath = resolve(SITE_DIST_DIR, "index.html");
-  const builtMtime = existsSync(indexHtmlPath) ? statSync(indexHtmlPath).mtimeMs : 0;
-  const sourceInputs = [
-    resolve(SITE_DIR, "src"),
-    resolve(SITE_DIR, "public"),
-    resolve(SITE_DIR, "astro.config.mjs"),
-    resolve(SITE_DIR, "site.config.json"),
-    resolve(REPO_ROOT, "src/core/config.ts"),
-    resolve(REPO_ROOT, "src/core/http.ts"),
-    resolve(REPO_ROOT, "src/server.ts"),
-  ];
-  const latestSourceMtime = Math.max(...sourceInputs.map(latestMtimeMs));
-  if (builtMtime >= latestSourceMtime && builtMtime > 0) {
-    return;
-  }
-
   const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npmBin, ["run", "site:build"], {
+  const result = spawnSync(npmBin, ["run", "site:build", "--", "--if-stale"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     shell: process.platform === "win32",
