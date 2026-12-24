@@ -4,7 +4,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { parseCliConfig, type ServerConfig } from "../../src/core/config.js";
 import type { ToolPack } from "../../src/core/registry.js";
 import { travelAdvisoryTool, weatherTool } from "../../src/packs/weather-safety/index.js";
 import {
@@ -13,49 +12,13 @@ import {
   definePrompt,
   registerPrompts,
 } from "../../src/prompts/index.js";
-import {
-  assembleMcpServer,
-  createMcpServer,
-  type CreateMcpServerOptions,
-} from "../../src/server.js";
+import { assembleMcpServer } from "../../src/server.js";
 import { readStatusResource } from "../helpers/mcp-tool-harness.js";
-
-function cliConfig(
-  argv: readonly string[] = [],
-  env: Readonly<Record<string, string | undefined>> = {},
-): ServerConfig {
-  const parsed = parseCliConfig(argv, env);
-  if (parsed.action !== "run") {
-    throw new Error(`Expected run config, got ${parsed.action}`);
-  }
-  return parsed.config;
-}
-
-async function connectClient(config: ServerConfig, options?: CreateMcpServerOptions) {
-  const server = createMcpServer(config, { edgeCache: null, ...options });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "server-prompts-integration-test", version: "0.1.0" });
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
-  return {
-    client,
-    server,
-    async close() {
-      await Promise.all([client.close(), server.close()]);
-    },
-  };
-}
-
-function getPromptMessageText(result: Awaited<ReturnType<Client["getPrompt"]>>): string {
-  expect(result.messages.length).toBeGreaterThanOrEqual(1);
-  for (const message of result.messages) {
-    expect(message.role).toBe("user");
-    expect(message.content.type).toBe("text");
-  }
-  return result.messages
-    .map((message) => (message.content.type === "text" ? message.content.text : ""))
-    .join("\n");
-}
+import {
+  cliConfig,
+  connectPromptTestClient,
+  getPromptMessageText,
+} from "../helpers/prompt-test-helpers.js";
 
 describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => {
   afterEach(() => {
@@ -65,10 +28,15 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
 
   it("additively exposes registeredPrompts on assembleMcpServer while keeping de://status backwards-compatible", async () => {
     const assembled = assembleMcpServer(cliConfig(), { edgeCache: null });
-    expect(assembled.registeredPrompts).toEqual(["de_morning_briefing", "de_pre_trip_check"]);
+    expect(assembled.registeredPrompts).toEqual([
+      "de_morning_briefing",
+      "de_road_trip_check",
+      "de_parliament_brief",
+      "de_pre_trip_check",
+    ]);
     expect(assembled.summary.registeredTools).toHaveLength(16);
 
-    const { client, close } = await connectClient(cliConfig());
+    const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       const status = await readStatusResource(client);
       expect(Object.keys(status.payload).sort()).toEqual([
@@ -86,14 +54,16 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     }
   });
 
-  it("advertises de_morning_briefing and de_pre_trip_check in canonical order with titles, descriptions, and typed argument metadata", async () => {
-    const { client, close } = await connectClient(cliConfig());
+  it("advertises built-in prompts in canonical relative order with titles, descriptions, and typed argument metadata", async () => {
+    const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       expect(client.getServerCapabilities()?.prompts).toBeDefined();
 
       const { prompts } = await client.listPrompts();
       expect(prompts.map((prompt) => prompt.name)).toEqual([
         "de_morning_briefing",
+        "de_road_trip_check",
+        "de_parliament_brief",
         "de_pre_trip_check",
       ]);
 
@@ -108,7 +78,31 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
         expect(arg.description).toBeTruthy();
       }
 
-      const preTrip = prompts[1];
+      const roadTrip = prompts[1];
+      expect(roadTrip?.title).toBeTruthy();
+      expect(roadTrip?.description).toBeTruthy();
+      expect(roadTrip?.arguments).toEqual([
+        expect.objectContaining({ name: "origin", required: true }),
+        expect.objectContaining({ name: "destination", required: true }),
+        expect.objectContaining({ name: "autobahnen", required: false }),
+        expect.objectContaining({ name: "date", required: false }),
+      ]);
+      for (const arg of roadTrip?.arguments ?? []) {
+        expect(arg.description).toBeTruthy();
+      }
+
+      const parliament = prompts[2];
+      expect(parliament?.title).toBeTruthy();
+      expect(parliament?.description).toBeTruthy();
+      expect(parliament?.arguments).toEqual([
+        expect.objectContaining({ name: "topic", required: true }),
+        expect.objectContaining({ name: "politician", required: false }),
+      ]);
+      for (const arg of parliament?.arguments ?? []) {
+        expect(arg.description).toBeTruthy();
+      }
+
+      const preTrip = prompts[3];
       expect(preTrip?.title).toBeTruthy();
       expect(preTrip?.description).toBeTruthy();
       expect(preTrip?.arguments).toEqual([
@@ -128,7 +122,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { client, close } = await connectClient(cliConfig());
+    const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       const result = await client.getPrompt({
         name: "de_morning_briefing",
@@ -157,7 +151,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { client, close } = await connectClient(cliConfig());
+    const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       const result = await client.getPrompt({
         name: "de_morning_briefing",
@@ -189,7 +183,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { client, close } = await connectClient(cliConfig());
+    const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       const result = await client.getPrompt({
         name: "de_pre_trip_check",
@@ -215,7 +209,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { client, close } = await connectClient(cliConfig());
+    const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       const result = await client.getPrompt({
         name: "de_pre_trip_check",
@@ -233,7 +227,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
   });
 
   it("omits de_news when civic is disabled and omits eu_exchange_rates when business is disabled", async () => {
-    const { client, close } = await connectClient(cliConfig(["--packs", "weather"]));
+    const { client, close } = await connectPromptTestClient(cliConfig(["--packs", "weather"]));
     try {
       const { prompts } = await client.listPrompts();
       expect(prompts.map((prompt) => prompt.name)).toEqual([
@@ -262,7 +256,9 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
   });
 
   it("includes de_news and omits eu_exchange_rates under --packs weather,civic", async () => {
-    const { client, close } = await connectClient(cliConfig(["--packs", "weather,civic"]));
+    const { client, close } = await connectPromptTestClient(
+      cliConfig(["--packs", "weather,civic"]),
+    );
     try {
       const morning = await client.getPrompt({
         name: "de_morning_briefing",
@@ -284,7 +280,9 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
   });
 
   it("includes eu_exchange_rates and omits de_news under --packs weather,business", async () => {
-    const { client, close } = await connectClient(cliConfig(["--packs", "weather,business"]));
+    const { client, close } = await connectPromptTestClient(
+      cliConfig(["--packs", "weather,business"]),
+    );
     try {
       const morning = await client.getPrompt({
         name: "de_morning_briefing",
@@ -313,7 +311,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
       const assembled = assembleMcpServer(config, { edgeCache: null });
       expect(assembled.registeredPrompts).toEqual([]);
 
-      const { client, close } = await connectClient(config);
+      const { client, close } = await connectPromptTestClient(config);
       try {
         expect(client.getServerCapabilities()?.prompts).toBeUndefined();
       } finally {
@@ -335,7 +333,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     });
     expect(assembled.registeredPrompts).toEqual(["de_pre_trip_check"]);
 
-    const { client, close } = await connectClient(cliConfig(["--packs", "weather"]), {
+    const { client, close } = await connectPromptTestClient(cliConfig(["--packs", "weather"]), {
       packs: [partialWeatherPack],
     });
     try {
@@ -358,7 +356,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     });
     expect(assembled.registeredPrompts).toEqual([]);
 
-    const { client, close } = await connectClient(cliConfig(["--packs", "weather"]), {
+    const { client, close } = await connectPromptTestClient(cliConfig(["--packs", "weather"]), {
       packs: [weatherOnlyPack],
     });
     try {
@@ -474,12 +472,23 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
   ])(
     "rejects invalid prompts/get request via MCP InvalidParams error (%s)",
     async (_label, name, args) => {
-      const { client, close } = await connectClient(cliConfig());
+      const secretValue = "secret-never-leak-on-error-42";
+      const { client, close } = await connectPromptTestClient(
+        cliConfig([], {
+          TANKERKOENIG_API_KEY: secretValue,
+          BUNDESTAG_DIP_API_KEY: secretValue,
+          LOBBYREGISTER_API_KEY: secretValue,
+        }),
+      );
       try {
         await expect(
           client.getPrompt(args === undefined ? { name } : { name, arguments: args }),
         ).rejects.toSatisfy((error: unknown) => {
-          return error instanceof McpError && error.code === ErrorCode.InvalidParams;
+          return (
+            error instanceof McpError &&
+            error.code === ErrorCode.InvalidParams &&
+            !error.message.includes(secretValue)
+          );
         });
       } finally {
         await close();
