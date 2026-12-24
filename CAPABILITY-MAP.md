@@ -7,7 +7,7 @@ Zero-install Cloudflare Workers remote MCP server and `npx`-ready TypeScript CLI
 | Module ID | Responsibility | Depends on | Spec |
 |---|---|---|---|
 | `mcp-core` | Shared HTTP client (timeout, TTL cache, per-host rate limiter), `zod` validation, LLM response formatter/truncator, pack registry, CLI & env config parser | — | [SPEC-mcp-core.md](./SPEC-mcp-core.md) |
-| `pack-geo-calendar` | Geo & holiday tools (`openplzapi.org`, `photon.komoot.io`, `feiertage-api.de`, `mehr-schulferien.de`) | `mcp-core` | [SPEC-pack-geo-calendar.md](./SPEC-pack-geo-calendar.md) |
+| `pack-geo-calendar` | Geo & holiday tools (`openplzapi.org`, `photon.komoot.io`, `feiertage-api.de`, `mehr-schulferien.de`, `openholidaysapi.org`) | `mcp-core` | [SPEC-pack-geo-calendar.md](./SPEC-pack-geo-calendar.md) |
 | `pack-weather-safety` | Weather, warnings, environment, recalls & travel tools (`brightsky.dev`, `warnung.bund.de`, `pegelonline.wsv.de`, `umweltbundesamt.de`, `lebensmittelwarnung.de`, `auswaertiges-amt.de`) | `mcp-core` | [SPEC-pack-weather-safety.md](./SPEC-pack-weather-safety.md) |
 | `pack-mobility-energy` | Autobahn & electricity grid tools (`verkehr.autobahn.de`, `smard.de`) | `mcp-core` | [SPEC-pack-mobility-energy.md](./SPEC-pack-mobility-energy.md) |
 | `pack-business-civic` | Finance, VAT, news & civic tools (`frankfurter.dev`, EU VIES, `tagesschau.de/api2u`, `abgeordnetenwatch.de`) | `mcp-core` | [SPEC-pack-business-civic.md](./SPEC-pack-business-civic.md) |
@@ -61,7 +61,7 @@ src/
 │   ├── config.ts
 │   └── registry.ts
 ├── packs/
-│   ├── geo-calendar/          # openplzapi, photon, feiertage, mehr-schulferien
+│   ├── geo-calendar/          # openplzapi, photon, feiertage, mehr-schulferien, openholidays
 │   ├── weather-safety/        # brightsky, nina, pegelonline, uba, lebensmittelwarnung, auswaertiges-amt
 │   ├── mobility-energy/       # verkehr.autobahn.de, smard.de
 │   ├── business-civic/        # frankfurter, eu vies, tagesschau, abgeordnetenwatch
