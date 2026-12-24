@@ -14,7 +14,11 @@ export {
   type BundeslandInfo,
 } from "./bundesland.js";
 export { getBerlinDateHour, isoCalendarDateSchema, type BerlinDateHour } from "./calendar-dates.js";
-export { publicHolidaysTool } from "./holidays.js";
+export {
+  PUBLIC_HOLIDAY_MAX_YEAR,
+  PUBLIC_HOLIDAY_MIN_YEAR,
+  publicHolidaysTool,
+} from "./holidays.js";
 export { lookupPostcodeTool } from "./openplz.js";
 export {
   germanLocationInputShape,

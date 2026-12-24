@@ -79,8 +79,10 @@ export {
   VIES_SOURCE,
   VIES_TTL_SECONDS,
   checkVatTool,
+  parseEuVatId,
   type CheckVatResponseData,
   type EuViesCountryCode,
+  type ParsedVatIdResult,
 } from "./vies.js";
 
 export const businessPack: ToolPack = Object.freeze({

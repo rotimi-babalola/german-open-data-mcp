@@ -6,12 +6,14 @@ import {
 } from "../../../src/packs/geo-calendar/index.js";
 import {
   MAX_PROMPT_TEXT_LENGTH,
+  createOptionalAmountSchema,
   createOptionalAutobahnenSchema,
   createOptionalBundeslandSchema,
   createOptionalCalendarDateSchema,
   createOptionalCurrencySchema,
   createOptionalPromptTextSchema,
   createPromptTextSchema,
+  createVatIdSchema,
 } from "../../../src/prompts/index.js";
 
 describe("prompt argument validators and normalizers", () => {
@@ -297,6 +299,151 @@ describe("prompt argument validators and normalizers", () => {
       }
 
       const newlineResult = optionalAutobahnen.safeParse("A9\nA7");
+      expect(newlineResult.success).toBe(false);
+      if (!newlineResult.success) {
+        expect(newlineResult.error.issues).toHaveLength(1);
+        expect(newlineResult.error.issues[0]?.message).toContain("control characters or newlines");
+      }
+    });
+  });
+
+  describe("createVatIdSchema", () => {
+    const requiredVatId = createVatIdSchema("Counterparty EU VAT ID");
+
+    it("preserves description metadata and required optionality on Zod schema", () => {
+      expect(requiredVatId.description).toBe("Counterparty EU VAT ID");
+      expect(requiredVatId.isOptional()).toBe(false);
+    });
+
+    it.each([
+      ["compact German VAT ID", "DE129274202", "DE129274202"],
+      ["spaced lowercase German VAT ID", "  de 129 274 202  ", "DE129274202"],
+      ["dashed German VAT ID", "DE-129-274-202", "DE129274202"],
+      ["Austrian VAT ID with space and letter", "at u18522105", "ATU18522105"],
+      ["Dutch VAT ID with dash", "NL-123456789B01", "NL123456789B01"],
+      ["Greek EL VAT ID", "el 094014201", "EL094014201"],
+      ["Northern Ireland XI VAT ID", "xi 123456789", "XI123456789"],
+      ["Belgian VAT ID with dots", "BE 0123.456.789", "BE0123456789"],
+    ])("normalizes valid EU VAT ID (%s)", (_label, raw, expected) => {
+      expect(requiredVatId.parse(raw)).toBe(expected);
+    });
+
+    it.each([
+      ["empty string", ""],
+      ["spaces only", "   "],
+      ["separators only", "---"],
+      ["missing country prefix", "123456789"],
+      ["single-letter prefix", "D123456789"],
+      ["prefix only without body", "DE"],
+      ["body too short", "DE1"],
+      ["body too long", "DE1234567890123456"],
+      ["invalid symbol in body", "DE12345!789"],
+      ["GR prefix instead of EL", "GR094014201"],
+      ["GB prefix instead of XI", "GB123456789"],
+      ["non-EU US prefix", "US123456789"],
+      ["non-EU CH prefix", "CH123456789"],
+      ["unknown XX prefix", "XX123456789"],
+      ["unicode case-folding prefix", "ß123456789"],
+      ["newline injection", "DE123456789\n"],
+      ["overlong padded VAT ID", `${" ".repeat(50)}DE123456789`],
+    ])("rejects invalid VAT ID (%s)", (_label, value) => {
+      expect(requiredVatId.safeParse(value).success).toBe(false);
+    });
+
+    it("provides actionable EU VIES guidance for GR and GB prefixes", () => {
+      const grResult = requiredVatId.safeParse("GR094014201");
+      expect(grResult.success).toBe(false);
+      if (!grResult.success) {
+        expect(grResult.error.issues[0]?.message).toContain("EL");
+      }
+
+      const gbResult = requiredVatId.safeParse("GB123456789");
+      expect(gbResult.success).toBe(false);
+      if (!gbResult.success) {
+        expect(gbResult.error.issues[0]?.message).toContain("XI");
+      }
+    });
+
+    it("short-circuits whitespace-only and control-char VAT ID inputs with a single validation issue", () => {
+      const blankResult = requiredVatId.safeParse("   ");
+      expect(blankResult.success).toBe(false);
+      if (!blankResult.success) {
+        expect(blankResult.error.issues).toHaveLength(1);
+        expect(blankResult.error.issues[0]?.message).toContain("empty or whitespace-only");
+      }
+
+      const newlineResult = requiredVatId.safeParse("DE123456789\n");
+      expect(newlineResult.success).toBe(false);
+      if (!newlineResult.success) {
+        expect(newlineResult.error.issues).toHaveLength(1);
+        expect(newlineResult.error.issues[0]?.message).toContain("control characters or newlines");
+      }
+    });
+  });
+
+  describe("createOptionalAmountSchema", () => {
+    const optionalAmount = createOptionalAmountSchema("Optional positive invoice amount");
+
+    it("allows omitted amount and preserves optional schema metadata", () => {
+      expect(optionalAmount.parse(undefined)).toBeUndefined();
+      expect(optionalAmount.isOptional()).toBe(true);
+      expect(optionalAmount.description).toBe("Optional positive invoice amount");
+    });
+
+    it.each([
+      ["integer", "1500", "1500"],
+      ["trimmed decimal preserving trailing cents", "  2499.50  ", "2499.50"],
+      ["small positive decimal", "0.01", "0.01"],
+      ["leading zeros before decimal", "00.50", "0.50"],
+      ["leading zeros on integer", "001500", "1500"],
+      ["leading zeros on decimal", "001500.50", "1500.50"],
+      ["large invoice amount", "999999999999.99", "999999999999.99"],
+    ])("accepts and normalizes positive finite decimal string (%s)", (_label, raw, expected) => {
+      expect(optionalAmount.parse(raw)).toBe(expected);
+    });
+
+    it.each([
+      ["empty string", ""],
+      ["spaces only", "   "],
+      ["zero", "0"],
+      ["decimal zero", "0.00"],
+      ["leading-zero decimal zero", "000.000"],
+      ["negative zero", "-0"],
+      ["positive zero", "+0"],
+      ["negative integer", "-10"],
+      ["negative decimal", "-0.01"],
+      ["NaN", "NaN"],
+      ["Infinity", "Infinity"],
+      ["negative Infinity", "-Infinity"],
+      ["positive Infinity", "+Infinity"],
+      ["scientific notation", "1e5"],
+      ["overflow scientific notation", "1e309"],
+      ["hex literal", "0x10"],
+      ["binary literal", "0b10"],
+      ["octal literal", "0o10"],
+      ["leading plus sign", "+100"],
+      ["missing leading digit", ".50"],
+      ["trailing decimal dot", "100."],
+      ["multiple decimal dots", "10.20.30"],
+      ["comma grouping", "1,500.00"],
+      ["non-numeric text", "abc"],
+      ["amount with currency suffix", "100 EUR"],
+      ["amount with currency prefix", "$100"],
+      ["newline injection", "100\n"],
+      ["overlong decimal string", "1".repeat(40)],
+    ])("rejects invalid amount (%s)", (_label, value) => {
+      expect(optionalAmount.safeParse(value).success).toBe(false);
+    });
+
+    it("short-circuits whitespace-only and control-char amount inputs with a single validation issue", () => {
+      const blankResult = optionalAmount.safeParse("   ");
+      expect(blankResult.success).toBe(false);
+      if (!blankResult.success) {
+        expect(blankResult.error.issues).toHaveLength(1);
+        expect(blankResult.error.issues[0]?.message).toContain("empty or whitespace-only");
+      }
+
+      const newlineResult = optionalAmount.safeParse("100\n");
       expect(newlineResult.success).toBe(false);
       if (!newlineResult.success) {
         expect(newlineResult.error.issues).toHaveLength(1);

@@ -9,6 +9,7 @@
     "src/**/*.ts",
     "src/types/worker-configuration.d.ts",
     "scripts/worker-smoke.ts",
+    "tests/helpers/prompt-test-helpers.ts",
     "tests/helpers/web-test-helpers.ts",
     "tests/helpers/worker-test-harness.ts",
     "tests/types/raw-imports.d.ts",

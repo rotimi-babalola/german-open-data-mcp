@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RegistrationSummary } from "../core/registry.js";
+import { invoiceCheckPrompt } from "./business.js";
 import { parliamentBriefPrompt, roadTripCheckPrompt } from "./mobility-civic.js";
 import {
   planPrompts,
@@ -11,12 +12,14 @@ import { morningBriefingPrompt, preTripCheckPrompt } from "./weather-travel.js";
 
 export {
   MAX_PROMPT_TEXT_LENGTH,
+  createOptionalAmountSchema,
   createOptionalAutobahnenSchema,
   createOptionalBundeslandSchema,
   createOptionalCalendarDateSchema,
   createOptionalCurrencySchema,
   createOptionalPromptTextSchema,
   createPromptTextSchema,
+  createVatIdSchema,
 } from "./args.js";
 export {
   KEYED_AVAILABILITY_NOTE_HEADING,
@@ -35,12 +38,14 @@ export {
   type PromptRenderContext,
   type ResolvedKeyedToolSteps,
 } from "./registry.js";
+export { invoiceCheckPrompt } from "./business.js";
 export { parliamentBriefPrompt, roadTripCheckPrompt } from "./mobility-civic.js";
 export { morningBriefingPrompt, preTripCheckPrompt } from "./weather-travel.js";
 
 export const BUILT_IN_PROMPTS: readonly BuiltInPromptDefinition[] = Object.freeze([
   morningBriefingPrompt,
   roadTripCheckPrompt,
+  invoiceCheckPrompt,
   parliamentBriefPrompt,
   preTripCheckPrompt,
 ]);

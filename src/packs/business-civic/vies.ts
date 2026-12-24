@@ -50,7 +50,7 @@ function isEuViesCountryCode(code: string): code is EuViesCountryCode {
   return EU_VIES_COUNTRY_CODE_SET.has(code);
 }
 
-type ParsedVatIdResult =
+export type ParsedVatIdResult =
   | {
       ok: true;
       countryCode: EuViesCountryCode;
@@ -62,7 +62,7 @@ type ParsedVatIdResult =
       hint: string;
     };
 
-function parseEuVatId(rawVatId: string): ParsedVatIdResult {
+export function parseEuVatId(rawVatId: string): ParsedVatIdResult {
   // Validate ASCII prefix/body before uppercasing so Unicode case folding (e.g. 'ß' -> 'SS', 'ﬁ' -> 'FI') cannot slip through.
   const compact = rawVatId.replace(VAT_SEPARATORS_REGEX, "");
   if (compact.length === 0) {

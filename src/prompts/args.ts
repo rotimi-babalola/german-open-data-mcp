@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isValidCalendarDate } from "../core/dates.js";
+import { parseEuVatId } from "../packs/business-civic/index.js";
 import {
   BUNDESLAND_CODES,
   resolveBundeslandCode,
@@ -10,6 +11,7 @@ export const MAX_PROMPT_TEXT_LENGTH = 120;
 
 const ISO_4217_CURRENCY_REGEX = /^[A-Za-z]{3}$/;
 const AUTOBAHN_TOKEN_REGEX = /^[aA]\s*([1-9]\d{0,2})$/;
+const POSITIVE_DECIMAL_REGEX = /^\d+(?:\.\d+)?$/;
 
 function hasControlCharacters(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -128,6 +130,53 @@ export function createOptionalAutobahnenSchema(description: string) {
         }
 
         return normalized;
+      }),
+    )
+    .optional()
+    .describe(description);
+}
+
+export function createVatIdSchema(description: string) {
+  return createSingleLineTextSchema("vatId", 48)
+    .pipe(
+      z.string().transform((value, ctx): string => {
+        const parsed = parseEuVatId(value);
+        if (!parsed.ok) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `${parsed.message} ${parsed.hint}`,
+          });
+          return z.NEVER;
+        }
+        return `${parsed.countryCode}${parsed.vatNumber}`;
+      }),
+    )
+    .describe(description);
+}
+
+export function createOptionalAmountSchema(description: string) {
+  return createSingleLineTextSchema("amount", 32)
+    .pipe(
+      z.string().transform((value, ctx): string => {
+        if (!POSITIVE_DECIMAL_REGEX.test(value)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message:
+              "amount must be a positive finite decimal string (e.g. '1500' or '2499.50') without signs, commas, or currency symbols.",
+          });
+          return z.NEVER;
+        }
+
+        const numeric = Number(value);
+        if (!Number.isFinite(numeric) || numeric <= 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "amount must be a finite number strictly greater than zero.",
+          });
+          return z.NEVER;
+        }
+
+        return value.replace(/^0+(?=\d)/, "");
       }),
     )
     .optional()

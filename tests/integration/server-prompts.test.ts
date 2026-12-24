@@ -5,6 +5,7 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ToolPack } from "../../src/core/registry.js";
+import { checkVatTool, exchangeRatesTool } from "../../src/packs/business-civic/index.js";
 import { travelAdvisoryTool, weatherTool } from "../../src/packs/weather-safety/index.js";
 import {
   MAX_PROMPT_TEXT_LENGTH,
@@ -31,6 +32,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     expect(assembled.registeredPrompts).toEqual([
       "de_morning_briefing",
       "de_road_trip_check",
+      "eu_invoice_check",
       "de_parliament_brief",
       "de_pre_trip_check",
     ]);
@@ -54,7 +56,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     }
   });
 
-  it("advertises built-in prompts in canonical relative order with titles, descriptions, and typed argument metadata", async () => {
+  it("advertises all five built-in prompts in exact canonical order with titles, descriptions, and typed argument metadata", async () => {
     const { client, close } = await connectPromptTestClient(cliConfig());
     try {
       expect(client.getServerCapabilities()?.prompts).toBeDefined();
@@ -63,6 +65,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
       expect(prompts.map((prompt) => prompt.name)).toEqual([
         "de_morning_briefing",
         "de_road_trip_check",
+        "eu_invoice_check",
         "de_parliament_brief",
         "de_pre_trip_check",
       ]);
@@ -91,7 +94,21 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
         expect(arg.description).toBeTruthy();
       }
 
-      const parliament = prompts[2];
+      const invoice = prompts[2];
+      expect(invoice?.title).toBeTruthy();
+      expect(invoice?.description).toBeTruthy();
+      expect(invoice?.arguments).toEqual([
+        expect.objectContaining({ name: "vatId", required: true }),
+        expect.objectContaining({ name: "amount", required: false }),
+        expect.objectContaining({ name: "currency", required: false }),
+        expect.objectContaining({ name: "date", required: false }),
+        expect.objectContaining({ name: "state", required: false }),
+      ]);
+      for (const arg of invoice?.arguments ?? []) {
+        expect(arg.description).toBeTruthy();
+      }
+
+      const parliament = prompts[3];
       expect(parliament?.title).toBeTruthy();
       expect(parliament?.description).toBeTruthy();
       expect(parliament?.arguments).toEqual([
@@ -102,7 +119,7 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
         expect(arg.description).toBeTruthy();
       }
 
-      const preTrip = prompts[3];
+      const preTrip = prompts[4];
       expect(preTrip?.title).toBeTruthy();
       expect(preTrip?.description).toBeTruthy();
       expect(preTrip?.arguments).toEqual([
@@ -302,6 +319,104 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     }
   });
 
+  it("executes prompts/get for eu_invoice_check under default config with zero upstream HTTP calls and includes de_public_holidays", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { client, close } = await connectPromptTestClient(cliConfig());
+    try {
+      const result = await client.getPrompt({
+        name: "eu_invoice_check",
+        arguments: {
+          vatId: "  de 129-274 202  ",
+          amount: "  2499.50  ",
+          currency: " usd ",
+          date: "2026-07-15",
+          state: "Bavaria",
+        },
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(result.description).toContain("DE129274202");
+      expect(result.description).toContain("2499.50 USD");
+
+      const text = getPromptMessageText(result);
+      expect(text).toContain('vatId: "DE129274202"');
+      expect(text).toContain("eu_check_vat");
+      expect(text).toMatch(/Germany.*omit|omit.*Germany/i);
+      expect(text).toContain("eu_exchange_rates");
+      expect(text).toContain('base: "USD"');
+      expect(text).toContain("amount: 2499.50");
+      expect(text).toContain('date: "2026-07-15"');
+      expect(text).toContain("de_public_holidays");
+      expect(text).toContain("year: 2026");
+      expect(text).toContain('state: "BY"');
+      expect(text).toContain("source");
+      expect(text).toContain("retrievedAt");
+    } finally {
+      await close();
+    }
+  });
+
+  it("exposes only eu_invoice_check under --packs business and omits de_public_holidays completely", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("Unexpected fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { client, close } = await connectPromptTestClient(cliConfig(["--packs", "business"]));
+    try {
+      const { prompts } = await client.listPrompts();
+      expect(prompts.map((prompt) => prompt.name)).toEqual(["eu_invoice_check"]);
+
+      const result = await client.getPrompt({
+        name: "eu_invoice_check",
+        arguments: {
+          vatId: "AT U18522105",
+          amount: "1500",
+          currency: "CHF",
+          date: "2026-05-01",
+          state: "Bayern",
+        },
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      const text = getPromptMessageText(result);
+      expect(text).toContain("eu_check_vat");
+      expect(text).toContain('vatId: "ATU18522105"');
+      expect(text).toContain("eu_exchange_rates");
+      expect(text).toContain('base: "CHF"');
+      expect(text).not.toContain("de_public_holidays");
+      expect(text).not.toContain("SEPA");
+    } finally {
+      await close();
+    }
+  });
+
+  it("omits eu_invoice_check when a custom business ToolPack lacks either eu_check_vat or eu_exchange_rates", () => {
+    const businessVatOnly: ToolPack = {
+      id: "business",
+      description: "Business pack without exchange rates",
+      tools: [checkVatTool],
+    };
+    const businessRatesOnly: ToolPack = {
+      id: "business",
+      description: "Business pack without VAT check",
+      tools: [exchangeRatesTool],
+    };
+
+    expect(
+      assembleMcpServer(cliConfig(["--packs", "business"]), {
+        edgeCache: null,
+        packs: [businessVatOnly],
+      }).registeredPrompts,
+    ).toEqual([]);
+    expect(
+      assembleMcpServer(cliConfig(["--packs", "business"]), {
+        edgeCache: null,
+        packs: [businessRatesOnly],
+      }).registeredPrompts,
+    ).toEqual([]);
+  });
+
   it.each([
     ["--packs geo", cliConfig(["--packs", "geo"])],
     ["--packs keyed", cliConfig(["--packs", "keyed"], { TANKERKOENIG_API_KEY: "test-key" })],
@@ -468,6 +583,42 @@ describe("MCP built-in prompts protocol integration (InMemoryTransport)", () => 
     ["blank optional currency", "de_pre_trip_check", { country: "Japan", currency: "" }],
     ["invalid currency length", "de_pre_trip_check", { country: "Japan", currency: "EURO" }],
     ["numeric currency", "de_pre_trip_check", { country: "Japan", currency: "123" }],
+    ["missing vatId on invoice check", "eu_invoice_check", {}],
+    ["blank vatId on invoice check", "eu_invoice_check", { vatId: "   " }],
+    ["malformed vatId on invoice check", "eu_invoice_check", { vatId: "123456789" }],
+    ["unsupported GR prefix on invoice check", "eu_invoice_check", { vatId: "GR094014201" }],
+    ["zero amount on invoice check", "eu_invoice_check", { vatId: "DE129274202", amount: "0" }],
+    [
+      "negative amount on invoice check",
+      "eu_invoice_check",
+      { vatId: "DE129274202", amount: "-25.50" },
+    ],
+    ["NaN amount on invoice check", "eu_invoice_check", { vatId: "DE129274202", amount: "NaN" }],
+    [
+      "Infinity amount on invoice check",
+      "eu_invoice_check",
+      { vatId: "DE129274202", amount: "Infinity" },
+    ],
+    [
+      "non-numeric amount on invoice check",
+      "eu_invoice_check",
+      { vatId: "DE129274202", amount: "one hundred" },
+    ],
+    [
+      "invalid currency on invoice check",
+      "eu_invoice_check",
+      { vatId: "DE129274202", currency: "EURO" },
+    ],
+    [
+      "impossible date on invoice check",
+      "eu_invoice_check",
+      { vatId: "DE129274202", date: "2026-02-30" },
+    ],
+    [
+      "unknown state on invoice check",
+      "eu_invoice_check",
+      { vatId: "DE129274202", state: "Atlantis" },
+    ],
     ["unknown prompt name", "de_unknown_prompt", {}],
   ])(
     "rejects invalid prompts/get request via MCP InvalidParams error (%s)",
