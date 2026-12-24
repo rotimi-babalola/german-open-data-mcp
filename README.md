@@ -305,12 +305,12 @@ Every tool is read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempo
 
 ### `geo` — Geography & Holidays (4 zero-key tools)
 
-| Tool                 | Purpose & Key Inputs                                                                                                                                   | Upstream Source                                      | Cache TTL |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- | --------- |
-| `de_lookup_postcode` | Look up German postcodes (PLZ), municipalities, districts, federal states, and streets (`postalCode`, `locality`, `street`, `limit`).                  | [OpenPLZ API](https://openplzapi.org/)               | 24h       |
-| `de_geocode`         | Forward (`mode: "forward"`, `query`) and reverse (`mode: "reverse"`, `lat`, `lon`) geocoding bounded to Germany (`lang`, `germanyOnly`, `limit`).      | [Photon (Komoot)](https://photon.komoot.io/)         | 1h        |
-| `de_public_holidays` | Chronological national or state public holidays (`year` 2020–2035, `state` `BW`–`TH` or `"NATIONAL"`) with `isTodayHoliday` and `nextHoliday` helpers. | [Feiertage API](https://feiertage-api.de/)           | 24h       |
-| `de_school_holidays` | State school vacation periods (`state` `BW`–`TH`, optional `startDate` / `endDate`) with duration and active-today flags.                              | [Mehr-Schulferien](https://www.mehr-schulferien.de/) | 24h       |
+| Tool                 | Purpose & Key Inputs                                                                                                                                   | Upstream Source                                                                                                 | Cache TTL |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------- |
+| `de_lookup_postcode` | Look up German postcodes (PLZ), municipalities, districts, federal states, and streets (`postalCode`, `locality`, `street`, `limit`).                  | [OpenPLZ API](https://openplzapi.org/)                                                                          | 24h       |
+| `de_geocode`         | Forward (`mode: "forward"`, `query`) and reverse (`mode: "reverse"`, `lat`, `lon`) geocoding bounded to Germany (`lang`, `germanyOnly`, `limit`).      | [Photon (Komoot)](https://photon.komoot.io/)                                                                    | 1h        |
+| `de_public_holidays` | Chronological national or state public holidays (`year` 2020–2035, `state` `BW`–`TH` or `"NATIONAL"`) with `isTodayHoliday` and `nextHoliday` helpers. | [Feiertage API](https://feiertage-api.de/)                                                                      | 24h       |
+| `de_school_holidays` | State school vacation periods (`state` `BW`–`TH`, optional `startDate` / `endDate`) with duration and active-today flags.                              | [Mehr-Schulferien](https://www.mehr-schulferien.de/), fallback [OpenHolidays](https://www.openholidaysapi.org/) | 24h       |
 
 ### `weather` — Weather, Civil Protection, Environment & Safety (6 zero-key tools)
 

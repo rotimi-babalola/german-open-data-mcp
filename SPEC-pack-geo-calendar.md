@@ -11,6 +11,7 @@ Provide zero-key German geographic lookup (postcodes, streets, localities, geoco
 2. **Photon (Komoot):** `https://photon.komoot.io/api/` & `/reverse` (bounded to Germany `bbox=5.86,47.27,15.04,55.06`)
 3. **Feiertage API:** `https://feiertage-api.de/api/?jahr={year}&nur_land={state}`
 4. **Mehr-Schulferien:** `https://www.mehr-schulferien.de/api/v2.1/federal-states/{slug}/periods`
+5. **OpenHolidays (school-holiday fallback):** `https://openholidaysapi.org/SchoolHolidays?countryIsoCode=DE&subdivisionCode=DE-{state}`
 
 ## Tools Exposed (4)
 
@@ -32,6 +33,7 @@ Provide zero-key German geographic lookup (postcodes, streets, localities, geoco
 ### 4. `de_school_holidays`
 - **Input:** `{ state: BundeslandCode, startDate?: string (YYYY-MM-DD), endDate?: string (YYYY-MM-DD) }`
 - **Behavior:** Maps `BundeslandCode` (e.g., `BY` → `bayern`, `NW` → `nordrhein-westfalen`) to `mehr-schulferien.de` slug, fetches `type=vacation` periods, and returns `{ name, startDate, endDate, durationDays, isActiveToday }[]`.
+- **Fallback:** If mehr-schulferien.de fails with a 5xx/52x, 429, timeout, network, or schema error (but not other 4xx), query OpenHolidays instead with the same output shape, `source: "openholidaysapi.org"`, and `data.fallback: { primarySource, reason }`. OpenHolidays requires both `validFrom` and `validTo` (max 1095 days): default to today → +1 year, or `endDate` − 1 year → `endDate` when only a past `endDate` is given. If the fallback also fails, surface the original mehr-schulferien.de error. Motivation: mehr-schulferien.de rejects TLS handshakes from Cloudflare's network (every Worker subrequest returns HTTP 525).
 - **Cache TTL:** 24h.
 
 ## Testing & Success Criteria

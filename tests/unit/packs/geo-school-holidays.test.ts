@@ -494,7 +494,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
     const timeoutError = new Error("Request timed out");
     timeoutError.name = "TimeoutError";
 
-    const fetchMock = vi
+    const primaryMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: "not found" }, 404))
       .mockResolvedValueOnce(jsonResponse({ error: "unavailable" }, 503))
@@ -515,6 +515,12 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
           200,
         ),
       );
+    // The OpenHolidays fallback is also down, so the primary error must surface unchanged.
+    const fetchMock = vi.fn((input: unknown) =>
+      String(input).startsWith(OPENHOLIDAYS_URL_PREFIX)
+        ? Promise.resolve(jsonResponse({ error: "down" }, 525))
+        : primaryMock(input),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createGeoPackHarness();
@@ -580,6 +586,230 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       }>(errInvertedDates);
       expect(errInvertedPayload.source).toBe("mehr-schulferien.de");
       expect(errInvertedPayload.error.code).toBe("UPSTREAM_SCHEMA_ERROR");
+
+      // 404 skips the fallback; 503, timeout, and both schema errors each try it once.
+      const fallbackCalls = fetchMock.mock.calls.filter(([input]) =>
+        String(input).startsWith(OPENHOLIDAYS_URL_PREFIX),
+      );
+      expect(fallbackCalls).toHaveLength(4);
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+const OPENHOLIDAYS_URL_PREFIX = "https://openholidaysapi.org/SchoolHolidays";
+
+function routeFetch(primary: () => Promise<Response>, fallback: () => Promise<Response>) {
+  return vi.fn((input: unknown) =>
+    String(input).startsWith(OPENHOLIDAYS_URL_PREFIX) ? fallback() : primary(),
+  );
+}
+
+describe("de_school_holidays openholidaysapi.org fallback", () => {
+  it("uses openholidaysapi.org when mehr-schulferien.de returns HTTP 525 and attributes the backup source", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T11:00:00.000Z"));
+
+    const nwFixture = loadJsonFixture("geo-calendar/openholidays-nw-2027.json");
+    const fetchMock = routeFetch(
+      () => Promise.resolve(new Response("error code: 525", { status: 525 })),
+      () => Promise.resolve(jsonResponse(nwFixture)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_school_holidays",
+        arguments: { state: "NW" },
+      });
+
+      expect(result.isError).toBeUndefined();
+      const payload = parseToolPayload<{
+        source: string;
+        data: {
+          count: number;
+          periods: Array<{ name: string; startDate: string; isActiveToday: boolean }>;
+          fallback: unknown;
+        };
+      }>(result);
+      expect(payload.source).toBe("openholidaysapi.org");
+      expect(payload.data.fallback).toEqual({
+        primarySource: "mehr-schulferien.de",
+        reason: "HTTP 525",
+      });
+      expect(payload.data.count).toBe(6);
+      expect(payload.data.periods[0]).toEqual({
+        name: "Weihnachtsferien",
+        startDate: "2026-12-23",
+        endDate: "2027-01-06",
+        durationDays: 15,
+        isActiveToday: true,
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("builds the OpenHolidays URL with DE-<state>, German names, and a default today..+1 year window", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T11:00:00.000Z"));
+
+    const fetchMock = routeFetch(
+      () => Promise.resolve(jsonResponse({ error: "unavailable" }, 503)),
+      () => Promise.resolve(jsonResponse([])),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      await harness.client.callTool({ name: "de_school_holidays", arguments: { state: "BY" } });
+
+      const fallbackUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
+      expect(fallbackUrl.origin + fallbackUrl.pathname).toBe(OPENHOLIDAYS_URL_PREFIX);
+      expect(Object.fromEntries(fallbackUrl.searchParams)).toEqual({
+        countryIsoCode: "DE",
+        subdivisionCode: "DE-BY",
+        languageIsoCode: "DE",
+        validFrom: "2026-12-24",
+        validTo: "2027-12-24",
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("forwards an explicit startDate/endDate range to OpenHolidays", async () => {
+    const fetchMock = routeFetch(
+      () => Promise.resolve(jsonResponse({ error: "unavailable" }, 502)),
+      () => Promise.resolve(jsonResponse([])),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      await harness.client.callTool({
+        name: "de_school_holidays",
+        arguments: { state: "HE", startDate: "2027-01-01", endDate: "2027-03-01" },
+      });
+
+      const fallbackUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
+      expect(fallbackUrl.searchParams.get("validFrom")).toBe("2027-01-01");
+      expect(fallbackUrl.searchParams.get("validTo")).toBe("2027-03-01");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("looks back one year when only a past endDate is given, so the window is never inverted", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T11:00:00.000Z"));
+
+    const fetchMock = routeFetch(
+      () => Promise.resolve(jsonResponse({ error: "unavailable" }, 503)),
+      () => Promise.resolve(jsonResponse([])),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      await harness.client.callTool({
+        name: "de_school_holidays",
+        arguments: { state: "BE", endDate: "2026-06-30" },
+      });
+
+      const fallbackUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
+      expect(fallbackUrl.searchParams.get("validFrom")).toBe("2025-06-30");
+      expect(fallbackUrl.searchParams.get("validTo")).toBe("2026-06-30");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("prefers the German name, falls back to the first translation, and drops out-of-range periods", async () => {
+    const fetchMock = routeFetch(
+      () => Promise.resolve(jsonResponse({ error: "unavailable" }, 503)),
+      () =>
+        Promise.resolve(
+          jsonResponse([
+            {
+              startDate: "2027-03-22",
+              endDate: "2027-04-03",
+              type: "School",
+              name: [
+                { language: "EN", text: "Easter holidays" },
+                { language: "DE", text: " Osterferien " },
+              ],
+            },
+            {
+              startDate: "2027-05-18",
+              endDate: "2027-05-18",
+              type: "School",
+              name: [{ language: "EN", text: "Whitsun" }],
+            },
+            {
+              startDate: "2027-07-19",
+              endDate: "2027-08-31",
+              type: "School",
+              name: [{ language: "DE", text: "Sommerferien" }],
+            },
+          ]),
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      const payload = parseToolPayload<{ data: { periods: Array<{ name: string }> } }>(
+        await harness.client.callTool({
+          name: "de_school_holidays",
+          arguments: { state: "NW", startDate: "2027-03-01", endDate: "2027-06-01" },
+        }),
+      );
+      expect(payload.data.periods.map((p) => p.name)).toEqual(["Osterferien", "Whitsun"]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("does not call the fallback on a 4xx client error from mehr-schulferien.de", async () => {
+    const fetchMock = routeFetch(
+      () => Promise.resolve(jsonResponse({ error: "not found" }, 404)),
+      () => Promise.resolve(jsonResponse([])),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_school_holidays",
+        arguments: { state: "SN" },
+      });
+      expect(result.isError).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("reports the original mehr-schulferien.de error when the fallback returns a malformed payload", async () => {
+    const fetchMock = routeFetch(
+      () => Promise.resolve(new Response("error code: 525", { status: 525 })),
+      () => Promise.resolve(jsonResponse({ unexpected: true })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_school_holidays",
+        arguments: { state: "TH" },
+      });
+      expect(result.isError).toBe(true);
+      const payload = parseToolPayload<{ source: string; error: { status: number } }>(result);
+      expect(payload.source).toBe("mehr-schulferien.de");
+      expect(payload.error.status).toBe(525);
     } finally {
       await harness.close();
     }
