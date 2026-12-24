@@ -2,11 +2,13 @@ import { z } from "zod";
 import { formatToolResult } from "../../core/format.js";
 import { READ_ONLY_TOOL_ANNOTATIONS, defineTool, type ToolContext } from "../../core/registry.js";
 import {
+  BUNDESLAND_TO_TAGESSCHAU_REGION_ID,
   TAGESSCHAU_MODES,
   TAGESSCHAU_REGION_NAMES,
   TAGESSCHAU_RESSORTS,
   isTagesschauRegionId,
   normalizeTagesschauItems,
+  resolveTagesschauRegionId,
   resolveTagesschauRegionName,
   tagesschauFeedResponseSchema,
   tagesschauSearchResponseSchema,
@@ -20,9 +22,11 @@ import {
 } from "./tagesschau-normalize.js";
 
 export {
+  BUNDESLAND_TO_TAGESSCHAU_REGION_ID,
   TAGESSCHAU_MODES,
   TAGESSCHAU_REGION_NAMES,
   TAGESSCHAU_RESSORTS,
+  resolveTagesschauRegionId,
   resolveTagesschauRegionName,
   type NewsResponseData,
   type NormalizedNewsItem,
