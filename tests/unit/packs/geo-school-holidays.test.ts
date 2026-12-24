@@ -6,6 +6,8 @@ import {
   type ToolPack,
 } from "../../../src/core/registry.js";
 import { geoCalendarPack, schoolHolidaysTool } from "../../../src/packs/geo-calendar/index.js";
+import { createSchoolHolidaysTool } from "../../../src/packs/geo-calendar/school-holidays.js";
+import { SOURCE_COOLDOWN_MS } from "../../../src/packs/geo-calendar/school-vacation-sources.js";
 import {
   createToolTestHarness,
   jsonResponse,
@@ -17,8 +19,15 @@ function createGeoPackHarness(options?: {
   enabledPacks?: string;
   extraPacks?: readonly ToolPack[];
 }) {
+  // A fresh de_school_holidays instance per harness, so source cooldowns never leak between tests.
+  const freshGeoPack: ToolPack = {
+    ...geoCalendarPack,
+    tools: geoCalendarPack.tools.map((tool) =>
+      tool.name === "de_school_holidays" ? createSchoolHolidaysTool() : tool,
+    ),
+  };
   return createToolTestHarness({
-    packs: [geoCalendarPack, ...(options?.extraPacks ?? [])],
+    packs: [freshGeoPack, ...(options?.extraPacks ?? [])],
     serverName: "test-geo-pack",
     ...(options?.enabledPacks !== undefined ? { enabledPacks: options.enabledPacks } : {}),
   });
@@ -115,24 +124,19 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         "https://www.mehr-schulferien.de/api/v2.1/federal-states/bayern/periods",
       );
       expect(calledUrl.searchParams.get("type")).toBe("vacation");
-      expect(calledUrl.searchParams.has("start_date")).toBe(false);
-      expect(calledUrl.searchParams.has("end_date")).toBe(false);
+      // Default window: today .. today + 1 year, sent explicitly so both sources get the same range.
+      expect(calledUrl.searchParams.get("start_date")).toBe("2026-04-01");
+      expect(calledUrl.searchParams.get("end_date")).toBe("2027-04-01");
 
       const payload = parseToolPayload(result);
       expect(payload.source).toBe("mehr-schulferien.de");
       expect(payload.cached).toBe(false);
+      // Weihnachtsferien (ended 2026-01-05) falls before the default window and is dropped.
       expect(payload.data).toEqual({
         state: "BY",
         stateName: "Bayern",
-        count: 4,
+        count: 3,
         periods: [
-          {
-            name: "Weihnachtsferien",
-            startDate: "2025-12-22",
-            endDate: "2026-01-05",
-            durationDays: 15,
-            isActiveToday: false,
-          },
           {
             name: "Osterferien",
             startDate: "2026-03-28",
@@ -309,7 +313,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       });
       const startOnlyUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
       expect(startOnlyUrl.searchParams.get("start_date")).toBe("2026-09-01");
-      expect(startOnlyUrl.searchParams.has("end_date")).toBe(false);
+      expect(startOnlyUrl.searchParams.get("end_date")).toBe("2027-09-01");
       const startOnlyPayload = parseToolPayload<{
         data: { startDate?: string; endDate?: string; periods: Array<{ name: string }> };
       }>(startOnlyResult);
@@ -326,7 +330,8 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
         arguments: { state: "BY", endDate: "2026-01-01" },
       });
       const endOnlyUrl = new URL(String(fetchMock.mock.calls[2]?.[0]));
-      expect(endOnlyUrl.searchParams.has("start_date")).toBe(false);
+      // Past endDate only: look back one year from it.
+      expect(endOnlyUrl.searchParams.get("start_date")).toBe("2025-01-01");
       expect(endOnlyUrl.searchParams.get("end_date")).toBe("2026-01-01");
       const endOnlyPayload = parseToolPayload<{
         data: { startDate?: string; endDate?: string; periods: Array<{ name: string }> };
@@ -355,7 +360,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       }>(
         await lastDayHarness.client.callTool({
           name: "de_school_holidays",
-          arguments: { state: "BY" },
+          arguments: { state: "BY", startDate: "2026-04-01" },
         }),
       );
       expect(payload.data.periods.find((p) => p.name === "Osterferien")?.isActiveToday).toBe(true);
@@ -372,7 +377,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
       }>(
         await afterHarness.client.callTool({
           name: "de_school_holidays",
-          arguments: { state: "BY" },
+          arguments: { state: "BY", startDate: "2026-04-01" },
         }),
       );
       expect(payload.data.periods.find((p) => p.name === "Osterferien")?.isActiveToday).toBe(false);
@@ -455,22 +460,18 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
     vi.stubGlobal("fetch", fetchMock);
 
     const harness = await createGeoPackHarness();
+    // Explicit dates keep the cache key stable when the clock crosses midnight.
+    const args = { state: "BY", startDate: "2026-03-01", endDate: "2027-03-01" };
     try {
       const first = parseToolPayload(
-        await harness.client.callTool({
-          name: "de_school_holidays",
-          arguments: { state: "BY" },
-        }),
+        await harness.client.callTool({ name: "de_school_holidays", arguments: args }),
       );
       expect(first.cached).toBe(false);
       expect(first.retrievedAt).toBe("2026-03-01T10:00:00.000Z");
 
       vi.advanceTimersByTime(86_399_000);
       const second = parseToolPayload(
-        await harness.client.callTool({
-          name: "de_school_holidays",
-          arguments: { state: "BY" },
-        }),
+        await harness.client.callTool({ name: "de_school_holidays", arguments: args }),
       );
       expect(second.cached).toBe(true);
       expect(second.retrievedAt).toBe("2026-03-01T10:00:00.000Z");
@@ -478,10 +479,7 @@ describe("de_school_holidays via assembled geoCalendarPack + McpServer + InMemor
 
       vi.advanceTimersByTime(2_000);
       const third = parseToolPayload(
-        await harness.client.callTool({
-          name: "de_school_holidays",
-          arguments: { state: "BY" },
-        }),
+        await harness.client.callTool({ name: "de_school_holidays", arguments: args }),
       );
       expect(third.cached).toBe(false);
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -810,6 +808,160 @@ describe("de_school_holidays openholidaysapi.org fallback", () => {
       const payload = parseToolPayload<{ source: string; error: { status: number } }>(result);
       expect(payload.source).toBe("mehr-schulferien.de");
       expect(payload.error.status).toBe(525);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it.each([
+    ["a network failure", () => Promise.reject(new TypeError("fetch failed")), "NETWORK_ERROR"],
+    ["an upstream 429", () => Promise.resolve(jsonResponse({}, 429)), "HTTP 429"],
+    [
+      "a malformed payload",
+      () => Promise.resolve(jsonResponse({ notData: [] })),
+      "UPSTREAM_SCHEMA_ERROR",
+    ],
+  ])("falls back on %s and reports the reason", async (_label, primary, reason) => {
+    vi.stubGlobal(
+      "fetch",
+      routeFetch(primary, () => Promise.resolve(jsonResponse([]))),
+    );
+
+    const harness = await createGeoPackHarness();
+    try {
+      const payload = parseToolPayload<{ source: string; data: { fallback: unknown } }>(
+        await harness.client.callTool({ name: "de_school_holidays", arguments: { state: "SL" } }),
+      );
+      expect(payload.source).toBe("openholidaysapi.org");
+      expect(payload.data.fallback).toEqual({ primarySource: "mehr-schulferien.de", reason });
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+describe("de_school_holidays source cooldown", () => {
+  const isFallbackCall = (input: unknown) => String(input).startsWith(OPENHOLIDAYS_URL_PREFIX);
+
+  it("skips mehr-schulferien.de while it is cooling down, then tries it again after the cooldown", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T11:00:00.000Z"));
+
+    const fetchMock = routeFetch(
+      () => Promise.resolve(new Response("error code: 525", { status: 525 })),
+      () => Promise.resolve(jsonResponse([])),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    const call = (state: string) =>
+      harness.client.callTool({ name: "de_school_holidays", arguments: { state } });
+    const primaryCalls = () => fetchMock.mock.calls.filter(([input]) => !isFallbackCall(input));
+    try {
+      await call("NW");
+      expect(primaryCalls()).toHaveLength(1);
+
+      // Within the cooldown: straight to the backup, still reporting the remembered reason.
+      const cooled = parseToolPayload<{ source: string; data: { fallback: unknown } }>(
+        await call("BY"),
+      );
+      expect(primaryCalls()).toHaveLength(1);
+      expect(cooled.source).toBe("openholidaysapi.org");
+      expect(cooled.data.fallback).toEqual({
+        primarySource: "mehr-schulferien.de",
+        reason: "HTTP 525",
+      });
+
+      vi.advanceTimersByTime(SOURCE_COOLDOWN_MS);
+      await call("HE");
+      expect(primaryCalls()).toHaveLength(2);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("retries mehr-schulferien.de as a last resort when the backup fails during the cooldown", async () => {
+    const primary = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("error code: 525", { status: 525 }))
+      .mockImplementation(() =>
+        Promise.resolve(jsonResponse(loadJsonFixture("geo-calendar/mehr-schulferien-empty.json"))),
+      );
+    const backup = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockImplementation(() => Promise.resolve(jsonResponse({ error: "down" }, 503)));
+    vi.stubGlobal("fetch", routeFetch(primary, backup));
+
+    const harness = await createGeoPackHarness();
+    const call = async (state: string) =>
+      parseToolPayload<{ source: string; data: { fallback?: unknown } }>(
+        await harness.client.callTool({ name: "de_school_holidays", arguments: { state } }),
+      );
+    try {
+      expect((await call("NW")).source).toBe("openholidaysapi.org");
+
+      const lastResort = await call("BY");
+      expect(lastResort.source).toBe("mehr-schulferien.de");
+      expect(lastResort.data.fallback).toBeUndefined();
+      expect(backup).toHaveBeenCalledTimes(2);
+
+      // The primary's success cleared the cooldown, so the next call goes to it first.
+      expect((await call("HE")).source).toBe("mehr-schulferien.de");
+      expect(backup).toHaveBeenCalledTimes(2);
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+describe("de_school_holidays date window limit", () => {
+  it("rejects windows longer than 1095 days before touching the network", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T11:00:00.000Z"));
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      for (const args of [
+        { state: "BY", startDate: "2026-01-01", endDate: "2029-12-31" },
+        // endDate-only in the future: the window runs from today, so it is too long as well.
+        { state: "BY", endDate: "2035-01-01" },
+      ]) {
+        const result = await harness.client.callTool({
+          name: "de_school_holidays",
+          arguments: args,
+        });
+        expect(result.isError).toBe(true);
+        const payload = parseToolPayload<{
+          source: string;
+          error: { code: string; issues: Array<{ path: string }> };
+        }>(result);
+        expect(payload.source).toBe("mehr-schulferien.de");
+        expect(payload.error.code).toBe("INVALID_INPUT");
+        expect(payload.error.issues[0]?.path).toBe("endDate");
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("accepts a window of exactly 1095 days (inclusive)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(loadJsonFixture("geo-calendar/mehr-schulferien-empty.json")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const harness = await createGeoPackHarness();
+    try {
+      const result = await harness.client.callTool({
+        name: "de_school_holidays",
+        arguments: { state: "BY", startDate: "2027-01-01", endDate: "2029-12-30" },
+      });
+      expect(result.isError).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
       await harness.close();
     }

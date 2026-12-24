@@ -310,7 +310,7 @@ Every tool is read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempo
 | `de_lookup_postcode` | Look up German postcodes (PLZ), municipalities, districts, federal states, and streets (`postalCode`, `locality`, `street`, `limit`).                  | [OpenPLZ API](https://openplzapi.org/)                                                                          | 24h       |
 | `de_geocode`         | Forward (`mode: "forward"`, `query`) and reverse (`mode: "reverse"`, `lat`, `lon`) geocoding bounded to Germany (`lang`, `germanyOnly`, `limit`).      | [Photon (Komoot)](https://photon.komoot.io/)                                                                    | 1h        |
 | `de_public_holidays` | Chronological national or state public holidays (`year` 2020–2035, `state` `BW`–`TH` or `"NATIONAL"`) with `isTodayHoliday` and `nextHoliday` helpers. | [Feiertage API](https://feiertage-api.de/)                                                                      | 24h       |
-| `de_school_holidays` | State school vacation periods (`state` `BW`–`TH`, optional `startDate` / `endDate`) with duration and active-today flags.                              | [Mehr-Schulferien](https://www.mehr-schulferien.de/), fallback [OpenHolidays](https://www.openholidaysapi.org/) | 24h       |
+| `de_school_holidays` | State school vacation periods (`state` `BW`–`TH`, optional `startDate` / `endDate`, range ≤ 1095 days) with duration and active-today flags.           | [Mehr-Schulferien](https://www.mehr-schulferien.de/), fallback [OpenHolidays](https://www.openholidaysapi.org/) | 24h       |
 
 ### `weather` — Weather, Civil Protection, Environment & Safety (6 zero-key tools)
 
@@ -414,7 +414,7 @@ opende-mcp/
 │   ├── core/                # Web-Standard HTTP client, LRU+TTL/edge cache, rate limiter,
 │   │                        # response formatter/truncator, config parser, pack registry
 │   ├── packs/
-│   │   ├── geo-calendar/    # OpenPLZ, Photon, Feiertage, Mehr-Schulferien
+│   │   ├── geo-calendar/    # OpenPLZ, Photon, Feiertage, Mehr-Schulferien, OpenHolidays
 │   │   ├── weather-safety/  # Bright Sky (DWD), NINA, PEGELONLINE, UBA, recalls, Foreign Office
 │   │   ├── mobility-energy/ # Autobahn App API, SMARD electricity grid
 │   │   ├── business-civic/  # Frankfurter (ECB), EU VIES, Tagesschau, Abgeordnetenwatch

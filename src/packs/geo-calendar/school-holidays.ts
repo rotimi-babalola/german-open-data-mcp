@@ -1,24 +1,30 @@
 import { z } from "zod";
-import { UpstreamHttpError, isTimeoutError } from "../../core/errors.js";
+import { ToolInputError } from "../../core/errors.js";
 import { formatToolResult } from "../../core/format.js";
-import type { HttpClient } from "../../core/http.js";
-import { READ_ONLY_TOOL_ANNOTATIONS, defineTool } from "../../core/registry.js";
+import {
+  READ_ONLY_TOOL_ANNOTATIONS,
+  defineTool,
+  type AnyToolDefinition,
+} from "../../core/registry.js";
 import { BUNDESLAENDER, BundeslandCode } from "./bundesland.js";
 import {
   computeInclusiveCalendarDays,
   getBerlinToday,
   isoCalendarDateSchema,
 } from "./calendar-dates.js";
+import { MEHR_SCHULFERIEN_SOURCE, mehrSchulferienSource } from "./mehr-schulferien.js";
+import { openHolidaysSource } from "./openholidays.js";
 import {
-  OPENHOLIDAYS_SOURCE,
-  fetchOpenHolidaysSchoolVacations,
-  type SchoolVacationFetchResult,
+  SourceCooldown,
+  fetchWithFallback,
   type SchoolVacationPeriod,
-} from "./openholidays.js";
+  type VacationWindow,
+} from "./school-vacation-sources.js";
 
-export const MEHR_SCHULFERIEN_SOURCE = "mehr-schulferien.de";
-const MEHR_SCHULFERIEN_BASE_URL = "https://www.mehr-schulferien.de/api/v2.1/federal-states";
-export const MEHR_SCHULFERIEN_TTL_SECONDS = 86_400;
+export { MEHR_SCHULFERIEN_SOURCE };
+
+/** OpenHolidays rejects longer windows, so every source gets the same limit. */
+export const MAX_WINDOW_DAYS = 1095;
 
 export interface NormalizedSchoolHoliday {
   name: string;
@@ -33,12 +39,12 @@ const schoolHolidaysInputShape = {
   startDate: isoCalendarDateSchema
     .optional()
     .describe(
-      "Optional range start date in YYYY-MM-DD format (upstream defaults to today; required when querying an endDate in the past)",
+      "Optional range start date in YYYY-MM-DD format (defaults to today, or to one year before endDate when only a past endDate is given)",
     ),
   endDate: isoCalendarDateSchema
     .optional()
     .describe(
-      "Optional range end date in YYYY-MM-DD format (upstream defaults to 1 year after startDate)",
+      `Optional range end date in YYYY-MM-DD format (defaults to 1 year after startDate; the range may span at most ${MAX_WINDOW_DAYS} days)`,
     ),
 };
 
@@ -55,48 +61,34 @@ const schoolHolidaysValidatedSchema = z
     },
   );
 
-const mehrSchulferienPeriodSchema = z
-  .object({
-    name: z.string(),
-    starts_on: isoCalendarDateSchema,
-    ends_on: isoCalendarDateSchema,
-    type: z.string().nullish(),
-    is_school_vacation: z.boolean().nullish(),
-    is_public_holiday: z.boolean().nullish(),
-  })
-  .refine((period) => period.starts_on <= period.ends_on, {
-    message: "starts_on must be on or before ends_on.",
-  });
-
-const mehrSchulferienResponseSchema = z.object({
-  data: z.array(mehrSchulferienPeriodSchema),
-});
-
-type MehrSchulferienPeriod = z.infer<typeof mehrSchulferienPeriodSchema>;
-
-function isSchoolVacationPeriod(period: MehrSchulferienPeriod): boolean {
-  if (period.is_school_vacation === false || period.is_public_holiday === true) {
-    return false;
-  }
-  const normalizedType = period.type?.trim().toLowerCase();
-  if (normalizedType === "public_holiday" || normalizedType === "holiday") {
-    return false;
-  }
-  return true;
+function shiftYears(isoDate: string, years: number): string {
+  const date = new Date(`${isoDate}T00:00:00.000Z`);
+  date.setUTCFullYear(date.getUTCFullYear() + years);
+  return date.toISOString().slice(0, 10);
 }
 
-function overlapsRequestedRange(
-  period: SchoolVacationPeriod,
+/**
+ * Turns optional user bounds into one explicit window shared by every source: start defaults to
+ * today, end to start + 1 year. When only a past `endDate` is given, look back one year from it
+ * so the window is never inverted.
+ */
+export function resolveVacationWindow(
   startDate: string | undefined,
   endDate: string | undefined,
-): boolean {
-  if (startDate !== undefined && period.endDate < startDate) {
-    return false;
+  today: string,
+): VacationWindow {
+  const from =
+    startDate ?? (endDate !== undefined && endDate < today ? shiftYears(endDate, -1) : today);
+  const to = endDate ?? shiftYears(from, 1);
+  if (computeInclusiveCalendarDays(from, to) > MAX_WINDOW_DAYS) {
+    const message = `The date range ${from}..${to} spans more than ${MAX_WINDOW_DAYS} days.`;
+    throw new ToolInputError(message, [{ path: "endDate", message }]);
   }
-  if (endDate !== undefined && period.startDate > endDate) {
-    return false;
-  }
-  return true;
+  return { from, to };
+}
+
+function overlapsWindow(period: SchoolVacationPeriod, window: VacationWindow): boolean {
+  return period.endDate >= window.from && period.startDate <= window.to;
 }
 
 function compareCodeUnits(a: string, b: string): number {
@@ -111,140 +103,59 @@ function compareSchoolHolidays(a: NormalizedSchoolHoliday, b: NormalizedSchoolHo
   );
 }
 
-function buildMehrSchulferienUrl(
-  slug: string,
-  startDate: string | undefined,
-  endDate: string | undefined,
-): string {
-  const url = new URL(`${MEHR_SCHULFERIEN_BASE_URL}/${slug}/periods`);
-  url.searchParams.set("type", "vacation");
-  if (startDate !== undefined) {
-    url.searchParams.set("start_date", startDate);
-  }
-  if (endDate !== undefined) {
-    url.searchParams.set("end_date", endDate);
-  }
-  return url.toString();
-}
+export function createSchoolHolidaysTool(
+  cooldown: SourceCooldown = new SourceCooldown(),
+): AnyToolDefinition {
+  return defineTool({
+    name: "de_school_holidays",
+    pack: "geo",
+    title: "German School Holidays",
+    description:
+      "Look up German state-specific school vacation periods (Schulferien) via mehr-schulferien.de API v2.1, falling back to openholidaysapi.org when it is unreachable.",
+    source: MEHR_SCHULFERIEN_SOURCE,
+    inputSchema: schoolHolidaysInputShape,
+    validateInput: schoolHolidaysValidatedSchema,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    async execute(input, ctx) {
+      const { state, startDate, endDate } = input;
+      const todayBerlin = getBerlinToday().date;
+      const window = resolveVacationWindow(startDate, endDate, todayBerlin);
 
-async function fetchMehrSchulferienVacations(
-  http: HttpClient,
-  slug: string,
-  startDate: string | undefined,
-  endDate: string | undefined,
-): Promise<SchoolVacationFetchResult> {
-  const response = await http.fetchJson(buildMehrSchulferienUrl(slug, startDate, endDate), {
-    schema: mehrSchulferienResponseSchema,
-    ttlSeconds: MEHR_SCHULFERIEN_TTL_SECONDS,
-  });
-  return {
-    periods: response.data.data.filter(isSchoolVacationPeriod).map((period) => ({
-      name: period.name,
-      startDate: period.starts_on,
-      endDate: period.ends_on,
-    })),
-    retrievedAt: response.retrievedAt,
-    cached: response.cached,
-  };
-}
-
-/** A 4xx (other than 429) means the request itself is wrong, so a second source won't help. */
-function shouldUseFallback(error: unknown): boolean {
-  return !(
-    error instanceof UpstreamHttpError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 429
-  );
-}
-
-function describeFailure(error: unknown): string {
-  if (error instanceof UpstreamHttpError) return `HTTP ${error.status}`;
-  if (isTimeoutError(error)) return "timeout";
-  if (error instanceof z.ZodError) return "unexpected response format";
-  return error instanceof Error ? error.name : "unknown error";
-}
-
-export const schoolHolidaysTool = defineTool({
-  name: "de_school_holidays",
-  pack: "geo",
-  title: "German School Holidays",
-  description:
-    "Look up German state-specific school vacation periods (Schulferien) via mehr-schulferien.de API v2.1, falling back to openholidaysapi.org when it is unreachable.",
-  source: MEHR_SCHULFERIEN_SOURCE,
-  inputSchema: schoolHolidaysInputShape,
-  validateInput: schoolHolidaysValidatedSchema,
-  annotations: READ_ONLY_TOOL_ANNOTATIONS,
-  async execute(input, ctx) {
-    const { state, startDate, endDate } = input;
-    const stateInfo = BUNDESLAENDER[state];
-    const todayBerlin = getBerlinToday().date;
-
-    let source = MEHR_SCHULFERIEN_SOURCE;
-    let fallbackReason: string | undefined;
-    let response: SchoolVacationFetchResult;
-    try {
-      response = await fetchMehrSchulferienVacations(
-        ctx.http,
-        stateInfo.schulferienSlug,
-        startDate,
-        endDate,
+      const { result, source, fallback } = await fetchWithFallback(
+        mehrSchulferienSource,
+        openHolidaysSource,
+        { http: ctx.http, logger: ctx.logger, cooldown, state, window },
       );
-    } catch (primaryError: unknown) {
-      if (!shouldUseFallback(primaryError)) {
-        throw primaryError;
-      }
-      fallbackReason = describeFailure(primaryError);
-      ctx.logger.warn("mehr-schulferien.de failed; trying openholidaysapi.org", {
-        state,
-        reason: fallbackReason,
+
+      const periods: NormalizedSchoolHoliday[] = result.data
+        .filter((period) => overlapsWindow(period, window))
+        .map((period) => ({
+          name: period.name.trim(),
+          startDate: period.startDate,
+          endDate: period.endDate,
+          durationDays: computeInclusiveCalendarDays(period.startDate, period.endDate),
+          isActiveToday: period.startDate <= todayBerlin && todayBerlin <= period.endDate,
+        }))
+        .sort(compareSchoolHolidays);
+
+      return formatToolResult({
+        source,
+        retrievedAt: result.retrievedAt,
+        cached: result.cached,
+        maxResponseChars: ctx.config.maxResponseChars,
+        data: {
+          state,
+          stateName: BUNDESLAENDER[state].nameDe,
+          ...(startDate !== undefined ? { startDate } : {}),
+          ...(endDate !== undefined ? { endDate } : {}),
+          count: periods.length,
+          periods,
+          ...(fallback !== undefined ? { fallback } : {}),
+        },
       });
-      try {
-        response = await fetchOpenHolidaysSchoolVacations(
-          ctx.http,
-          state,
-          startDate,
-          endDate,
-          todayBerlin,
-        );
-      } catch (fallbackError: unknown) {
-        ctx.logger.warn("openholidaysapi.org fallback also failed", {
-          state,
-          reason: describeFailure(fallbackError),
-        });
-        // Report the primary failure: it is the documented source for this tool.
-        throw primaryError;
-      }
-      source = OPENHOLIDAYS_SOURCE;
-    }
+    },
+  });
+}
 
-    const periods: NormalizedSchoolHoliday[] = response.periods
-      .filter((period) => overlapsRequestedRange(period, startDate, endDate))
-      .map((period) => ({
-        name: period.name.trim(),
-        startDate: period.startDate,
-        endDate: period.endDate,
-        durationDays: computeInclusiveCalendarDays(period.startDate, period.endDate),
-        isActiveToday: period.startDate <= todayBerlin && todayBerlin <= period.endDate,
-      }))
-      .sort(compareSchoolHolidays);
-
-    return formatToolResult({
-      source,
-      retrievedAt: response.retrievedAt,
-      cached: response.cached,
-      maxResponseChars: ctx.config.maxResponseChars,
-      data: {
-        state,
-        stateName: stateInfo.nameDe,
-        ...(startDate !== undefined ? { startDate } : {}),
-        ...(endDate !== undefined ? { endDate } : {}),
-        count: periods.length,
-        periods,
-        ...(fallbackReason !== undefined
-          ? { fallback: { primarySource: MEHR_SCHULFERIEN_SOURCE, reason: fallbackReason } }
-          : {}),
-      },
-    });
-  },
-});
+/** Shared instance: its source cooldown lasts as long as the process or Worker isolate. */
+export const schoolHolidaysTool = createSchoolHolidaysTool();
